@@ -1,0 +1,99 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// USER MODEL
+// ============================================================================
+model User {
+  id          String   @id @default(uuid())
+  phoneNumber String   @unique @map("phone_number")
+  passwordHash String  @map("password_hash")
+  handle      String   @unique
+  firstName   String   @map("first_name")
+  lastName    String   @map("last_name")
+  age         Int
+  college     String
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relationships
+  friendshipsRequested      Friendship[]      @relation("Requester")
+  friendshipsReceived       Friendship[]      @relation("Addressee")
+  closeFriendshipsRequested CloseFriendship[] @relation("CloseFriendRequester")
+  closeFriendshipsReceived  CloseFriendship[] @relation("CloseFriendAddressee")
+
+  @@map("users")
+}
+
+// ============================================================================
+// FRIENDSHIP MODEL
+// ============================================================================
+model Friendship {
+  id          String   @id @default(uuid())
+  requesterId String   @map("requester_id")
+  addresseeId String   @map("addressee_id")
+  status      FriendshipStatus
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  requester User @relation("Requester", fields: [requesterId], references: [id], onDelete: Cascade)
+  addressee User @relation("Addressee", fields: [addresseeId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, addresseeId])
+  @@map("friendships")
+}
+
+// ============================================================================
+// CLOSE FRIENDSHIP MODEL
+// ============================================================================
+model CloseFriendship {
+  id          String   @id @default(uuid())
+  requesterId String   @map("requester_id")
+  addresseeId String   @map("addressee_id")
+  status      FriendshipStatus
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  requester User @relation("CloseFriendRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  addressee User @relation("CloseFriendAddressee", fields: [addresseeId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, addresseeId])
+  @@map("close_friendships")
+}
+
+// ============================================================================
+// VENUE MODEL
+// ============================================================================
+model Venue {
+  id        String   @id @default(uuid())
+  name      String
+  address   String
+  city      String
+  state     String
+  zipCode   String?  @map("zip_code")
+  latitude  Float?
+  longitude Float?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("venues")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+enum FriendshipStatus {
+  pending
+  accepted
+}
