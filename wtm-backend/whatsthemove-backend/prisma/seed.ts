@@ -41,22 +41,23 @@ async function main() {
     },
   ];
 
-  for (const venue of venues) {
-    await prisma.venue.upsert({
-      where: { name: venue.name },
-      update: {},
-      create: venue,
+  // Check if venues already exist
+  const existingVenues = await prisma.venue.count();
+  
+  if (existingVenues === 0) {
+    await prisma.venue.createMany({
+      data: venues,
     });
+    console.log('✅ Seeded 4 venues');
+  } else {
+    console.log('ℹ️  Venues already exist, skipping seed');
   }
-
-  console.log('✅ Seeded 4 venues');
   console.log('🎉 Database seeded successfully!');
 }
 
 main()
   .catch((e) => {
     console.error('❌ Error seeding database:', e);
-    process.exit(1);
   })
   .finally(async () => {
     await prisma.$disconnect();
