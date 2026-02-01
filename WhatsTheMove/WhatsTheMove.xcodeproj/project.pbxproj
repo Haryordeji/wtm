@@ -6,17 +6,27 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		2E6A06E42F2F91F700F3E327 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2E6A06DB2F2F91F700F3E327 /* Assets.xcassets */; };
+		2E6A06E52F2F91F700F3E327 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6A06DF2F2F91F700F3E327 /* ProfileView.swift */; };
+		2E6A06E62F2F91F700F3E327 /* RecommendationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6A06E02F2F91F700F3E327 /* RecommendationView.swift */; };
+		2E6A06E72F2F91F700F3E327 /* ClosefriendsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6A06DC2F2F91F700F3E327 /* ClosefriendsView.swift */; };
+		2E6A06E82F2F91F700F3E327 /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6A06DD2F2F91F700F3E327 /* MainTabView.swift */; };
+		2E6A06E92F2F91F700F3E327 /* TheMoveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6A06E12F2F91F700F3E327 /* TheMoveApp.swift */; };
+		2E6A06EA2F2F91F700F3E327 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6A06DE2F2F91F700F3E327 /* Models.swift */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		2E58AF4D2EFB696D0006FD84 /* WhatsTheMove.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WhatsTheMove.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2E6A06DB2F2F91F700F3E327 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		2E6A06DC2F2F91F700F3E327 /* ClosefriendsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClosefriendsView.swift; sourceTree = "<group>"; };
+		2E6A06DD2F2F91F700F3E327 /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainTabView.swift; sourceTree = "<group>"; };
+		2E6A06DE2F2F91F700F3E327 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		2E6A06DF2F2F91F700F3E327 /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
+		2E6A06E02F2F91F700F3E327 /* RecommendationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecommendationView.swift; sourceTree = "<group>"; };
+		2E6A06E12F2F91F700F3E327 /* TheMoveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TheMoveApp.swift; sourceTree = "<group>"; };
+		2E6A06E22F2F91F700F3E327 /* WhatsTheMove-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "WhatsTheMove-Bridging-Header.h"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
-
-/* Begin PBXFileSystemSynchronizedRootGroup section */
-		2E58AF4F2EFB696D0006FD84 /* WhatsTheMove */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = WhatsTheMove;
-			sourceTree = "<group>";
-		};
-/* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		2E58AF4A2EFB696D0006FD84 /* Frameworks */ = {
@@ -32,7 +42,7 @@
 		2E58AF442EFB696D0006FD84 = {
 			isa = PBXGroup;
 			children = (
-				2E58AF4F2EFB696D0006FD84 /* WhatsTheMove */,
+				2E6A06E32F2F91F700F3E327 /* WhatsTheMove */,
 				2E58AF4E2EFB696D0006FD84 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -43,6 +53,21 @@
 				2E58AF4D2EFB696D0006FD84 /* WhatsTheMove.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		2E6A06E32F2F91F700F3E327 /* WhatsTheMove */ = {
+			isa = PBXGroup;
+			children = (
+				2E6A06DB2F2F91F700F3E327 /* Assets.xcassets */,
+				2E6A06DC2F2F91F700F3E327 /* ClosefriendsView.swift */,
+				2E6A06DD2F2F91F700F3E327 /* MainTabView.swift */,
+				2E6A06DE2F2F91F700F3E327 /* Models.swift */,
+				2E6A06DF2F2F91F700F3E327 /* ProfileView.swift */,
+				2E6A06E02F2F91F700F3E327 /* RecommendationView.swift */,
+				2E6A06E12F2F91F700F3E327 /* TheMoveApp.swift */,
+				2E6A06E22F2F91F700F3E327 /* WhatsTheMove-Bridging-Header.h */,
+			);
+			path = WhatsTheMove;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -59,9 +84,6 @@
 			buildRules = (
 			);
 			dependencies = (
-			);
-			fileSystemSynchronizedGroups = (
-				2E58AF4F2EFB696D0006FD84 /* WhatsTheMove */,
 			);
 			name = WhatsTheMove;
 			packageProductDependencies = (
@@ -110,6 +132,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				2E6A06E42F2F91F700F3E327 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -120,6 +143,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				2E6A06E52F2F91F700F3E327 /* ProfileView.swift in Sources */,
+				2E6A06E62F2F91F700F3E327 /* RecommendationView.swift in Sources */,
+				2E6A06E72F2F91F700F3E327 /* ClosefriendsView.swift in Sources */,
+				2E6A06E82F2F91F700F3E327 /* MainTabView.swift in Sources */,
+				2E6A06E92F2F91F700F3E327 /* TheMoveApp.swift in Sources */,
+				2E6A06EA2F2F91F700F3E327 /* Models.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
