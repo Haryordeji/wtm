@@ -25,7 +25,7 @@ struct MainTabView: View {
                 }
                 .tag(1)
             
-            ProfileView(users: $users)
+            ProfileView()
                 .tabItem {
                     Image(systemName: "person.circle")
                     Text("Profile")

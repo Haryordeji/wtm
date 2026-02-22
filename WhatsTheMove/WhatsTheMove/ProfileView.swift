@@ -1,17 +1,26 @@
 //
 //  ProfileView.swift
-//  TheMove
+//  WhatsTheMove
+//
+//  Updated ProfileView with real API integration
 //
 
 import SwiftUI
 
 struct ProfileView: View {
-    @Binding var users: [User]
-    @State private var currentProfile = SampleData.currentUserProfile
+    @State private var users: [User] = []
+    @State private var currentProfile: UserProfile?
     @State private var selectedUser: User? = nil
     @State private var showingUserDetail = false
     @State private var showingSearch = false
-    @State private var searchText = ""
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    
+    // Friendship tracking
+    @State private var friendshipIdMap: [String: String] = [:] // userId -> friendshipId
+    @State private var closeFriendshipIdMap: [String: String] = [:] // userId -> closeFriendshipId
+    
+    @Environment(AuthenticationManager.self) private var authManager
     
     var friends: [User] {
         users.filter { $0.isFriend }
@@ -31,36 +40,40 @@ struct ProfileView: View {
     
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    // Profile Header
-                    profileHeader
-                    
-                    // Edit Profile Button
-                    Button(action: {}) {
-                        Text("Edit Profile")
-                            .font(.headline)
-                            .foregroundColor(.tmOrange)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color.tmOrange.opacity(0.1))
-                            .cornerRadius(12)
+            ZStack {
+                if isLoading && users.isEmpty {
+                    ProgressView("Loading...")
+                } else {
+                    ScrollView {
+                        VStack(spacing: 20) {
+                            // Profile Header
+                            profileHeader
+                            
+                            // Edit Profile Button
+                            Button(action: {}) {
+                                Text("Edit Profile")
+                                    .font(.headline)
+                                    .foregroundColor(.tmOrange)
+                                    .frame(maxWidth: .infinity)
+                                    .padding()
+                                    .background(Color.tmOrange.opacity(0.1))
+                                    .cornerRadius(12)
+                            }
+                            .padding(.horizontal, 40)
+                            
+                            // Incoming Requests Section
+                            if hasIncomingRequests {
+                                requestsSection
+                            }
+                            
+                            // Friends Section
+                            friendsSection
+                        }
+                        .padding(.top)
                     }
-                    .padding(.horizontal, 40)
-                    
-                    // Incoming Requests Section
-                    if hasIncomingRequests {
-                        requestsSection
-                    }
-                    
-                    // Friends Section
-                    friendsSection
                 }
-                .padding(.bottom, 20)
             }
-            .background(Color.tmBackground)
             .navigationTitle("Profile")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: { showingSearch = true }) {
@@ -68,14 +81,40 @@ struct ProfileView: View {
                             .foregroundColor(.tmOrange)
                     }
                 }
+                
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: logout) {
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                            .foregroundColor(.tmOrange)
+                    }
+                }
             }
             .sheet(isPresented: $showingSearch) {
-                UserSearchView(users: $users)
+                UserSearchView(
+                    friendshipIdMap: $friendshipIdMap,
+                    closeFriendshipIdMap: $closeFriendshipIdMap
+                )
             }
             .sheet(item: $selectedUser) { user in
                 if let index = users.firstIndex(where: { $0.id == user.id }) {
-                    UserProfileCard(user: $users[index], isFriend: user.isFriend)
+                    UserProfileCard(
+                        user: $users[index],
+                        friendshipId: friendshipIdMap[user.id.uuidString],
+                        closeFriendshipId: closeFriendshipIdMap[user.id.uuidString],
+                        onFriendshipChange: {
+                            Task {
+                                await fetchFriends()
+                            }
+                        }
+                    )
                 }
+            }
+            .task {
+                print("ProfileView .task fired")
+                await loadData()
+            }
+            .refreshable {
+                await loadData()
             }
         }
     }
@@ -90,25 +129,32 @@ struct ProfileView: View {
                         .font(.system(size: 45))
                         .foregroundColor(.tmOrange)
                 )
-                .padding(.top, 20)
             
-            VStack(spacing: 8) {
-                Text(currentProfile.displayName)
+            if let profile = currentProfile ?? authManager.currentUser {
+                Text(profile.displayName)
                     .font(.title2)
                     .fontWeight(.bold)
                 
-                Text("@\(currentProfile.username)")
+                Text("@\(profile.username)")
                     .font(.subheadline)
                     .foregroundColor(.gray)
                 
-                HStack(spacing: 16) {
-                    Label("\(currentProfile.age)", systemImage: "calendar")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
+                HStack(spacing: 30) {
+                    VStack(spacing: 4) {
+                        Text("\(profile.age)")
+                            .font(.headline)
+                        Text("Age")
+                            .font(.caption)
+                            .foregroundColor(.gray)
+                    }
                     
-                    Label(currentProfile.college, systemImage: "graduationcap.fill")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
+                    VStack(spacing: 4) {
+                        Text(profile.college)
+                            .font(.headline)
+                        Text("College")
+                            .font(.caption)
+                            .foregroundColor(.gray)
+                    }
                 }
                 .padding(.top, 4)
             }
@@ -200,92 +246,154 @@ struct ProfileView: View {
         .padding(.top, 8)
     }
     
-    // MARK: - Actions
+    // MARK: - API Calls
+    
+    @MainActor
+    private func loadData() async {
+        currentProfile = authManager.currentUser
+        await fetchFriends()
+    }
+    
+    @MainActor
+    private func fetchFriends() async {
+        isLoading = true
+        errorMessage = nil
+        
+        do {
+            let response = try await APIClient.shared.getFriends()
+            
+            // Convert API users to User models and build ID maps
+            var newUsers: [User] = []
+            var newFriendshipIdMap: [String: String] = [:]
+            var newCloseFriendshipIdMap: [String: String] = [:]
+            
+            // Friends (accepted)
+            for apiUser in response.friends {
+                let user = apiUser.toUser()
+                newUsers.append(user)
+                if let fId = apiUser.friendshipId {
+                    newFriendshipIdMap[user.backendId] = fId
+                }
+            }
+            
+            // Incoming requests
+            for request in response.incomingRequests {
+                let user = User(
+                    backendId: request.id,
+                    username: request.handle,
+                    displayName: request.displayName,
+                    age: request.age,
+                    college: request.college,
+                    friendshipStatus: .pendingIncoming,
+                    closeFriendStatus: .none
+                )
+                newUsers.append(user)
+                newFriendshipIdMap[user.backendId] = request.friendshipId
+            }
+            
+            // Outgoing requests
+            for request in response.outgoingRequests {
+                let user = User(
+                    backendId: request.id,
+                    username: request.handle,
+                    displayName: request.displayName,
+                    age: request.age,
+                    college: request.college,
+                    friendshipStatus: .pendingOutgoing,
+                    closeFriendStatus: .none
+                )
+                newUsers.append(user)
+                newFriendshipIdMap[user.id.uuidString] = request.friendshipId
+            }
+            
+            users = newUsers
+            friendshipIdMap = newFriendshipIdMap
+            closeFriendshipIdMap = newCloseFriendshipIdMap
+            
+        } catch {
+            errorMessage = error.localizedDescription
+            print("Failed to fetch friends: \(error)")
+        }
+        
+        isLoading = false
+    }
+    
     private func acceptFriendRequest(_ user: User) {
-        if let index = users.firstIndex(where: { $0.id == user.id }) {
-            users[index].friendshipStatus = .friends
+        guard let friendshipId = friendshipIdMap[user.backendId] else {
+            print("No friendshipId found for user: \(user.displayName)")
+            return
+        }
+        
+        Task {
+            do {
+                _ = try await APIClient.shared.acceptFriendRequest(friendshipId: friendshipId)
+                await fetchFriends()
+            } catch {
+                errorMessage = error.localizedDescription
+                print("Failed to accept friend request: \(error)")
+            }
         }
     }
     
     private func declineFriendRequest(_ user: User) {
-        if let index = users.firstIndex(where: { $0.id == user.id }) {
-            users[index].friendshipStatus = .none
+        guard let friendshipId = friendshipIdMap[user.backendId] else {
+            print("No friendshipId found for user: \(user.displayName)")
+            return
+        }
+        
+        Task {
+            do {
+                try await APIClient.shared.deleteFriendship(friendshipId: friendshipId)
+                await fetchFriends()
+            } catch {
+                errorMessage = error.localizedDescription
+                print("Failed to decline friend request: \(error)")
+            }
         }
     }
     
     private func acceptCloseFriendRequest(_ user: User) {
-        if let index = users.firstIndex(where: { $0.id == user.id }) {
-            users[index].closeFriendStatus = .closeFriends
+        guard let closeFriendshipId = closeFriendshipIdMap[user.id.uuidString] else {
+            print("No closeFriendshipId found for user: \(user.displayName)")
+            return
+        }
+        
+        Task {
+            do {
+                _ = try await APIClient.shared.acceptCloseFriendRequest(closeFriendshipId: closeFriendshipId)
+                await fetchFriends()
+            } catch {
+                errorMessage = error.localizedDescription
+                print("Failed to accept close friend request: \(error)")
+            }
         }
     }
+
     
     private func declineCloseFriendRequest(_ user: User) {
-        if let index = users.firstIndex(where: { $0.id == user.id }) {
-            users[index].closeFriendStatus = .none
+        guard let closeFriendshipId = closeFriendshipIdMap[user.id.uuidString] else {
+            print("No closeFriendshipId found for user: \(user.displayName)")
+            return
+        }
+        
+        Task {
+            do {
+                try await APIClient.shared.deleteCloseFriendship(closeFriendshipId: closeFriendshipId)
+                await fetchFriends()
+            } catch {
+                errorMessage = error.localizedDescription
+                print("Failed to decline close friend request: \(error)")
+            }
         }
     }
-}
-
-// MARK: - Request Row
-enum RequestType {
-    case friend
-    case closeFriend
-}
-
-struct RequestRow: View {
-    let user: User
-    let requestType: RequestType
-    let onAccept: () -> Void
-    let onDecline: () -> Void
     
-    var body: some View {
-        HStack(spacing: 12) {
-            Circle()
-                .fill(Color.tmOrange.opacity(0.2))
-                .frame(width: 50, height: 50)
-                .overlay(
-                    Image(systemName: "person.fill")
-                        .foregroundColor(.tmOrange)
-                )
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(user.displayName)
-                    .font(.headline)
-                
-                Text(requestType == .friend ? "wants to be friends" : "wants to be close friends")
-                    .font(.caption)
-                    .foregroundColor(.gray)
-            }
-            
-            Spacer()
-            
-            HStack(spacing: 8) {
-                Button(action: onDecline) {
-                    Image(systemName: "xmark")
-                        .font(.subheadline)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.gray)
-                        .frame(width: 36, height: 36)
-                        .background(Color.gray.opacity(0.15))
-                        .clipShape(Circle())
-                }
-                
-                Button(action: onAccept) {
-                    Image(systemName: "checkmark")
-                        .font(.subheadline)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.tmOrange)
-                        .clipShape(Circle())
-                }
-            }
-        }
-        .padding()
+    private func logout() {
+        authManager.logout()
     }
 }
 
-// MARK: - Friend Row
+// MARK: - FriendRow Component
+
 struct FriendRow: View {
     let user: User
     let onTap: () -> Void
@@ -345,116 +453,20 @@ struct FriendRow: View {
     }
 }
 
-// MARK: - User Search View
-struct UserSearchView: View {
-    @Binding var users: [User]
-    @State private var searchText = ""
-    @Environment(\.dismiss) private var dismiss
-    @State private var selectedUser: User? = nil
-    
-    var searchResults: [User] {
-        guard !searchText.isEmpty else { return [] }
-        return users.filter {
-            $0.username.lowercased().contains(searchText.lowercased()) ||
-            $0.displayName.lowercased().contains(searchText.lowercased())
-        }
-    }
-    
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                // Search Bar
-                HStack {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundColor(.gray)
-                    
-                    TextField("Search by username", text: $searchText)
-                        .autocapitalization(.none)
-                    
-                    if !searchText.isEmpty {
-                        Button(action: { searchText = "" }) {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundColor(.gray)
-                        }
-                    }
-                }
-                .padding()
-                .background(Color.gray.opacity(0.1))
-                .cornerRadius(10)
-                .padding()
-                
-                if searchText.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 40))
-                            .foregroundColor(.gray.opacity(0.5))
-                        Text("Search for users")
-                            .font(.headline)
-                            .foregroundColor(.gray)
-                        Text("Find friends by username or name")
-                            .font(.subheadline)
-                            .foregroundColor(.gray.opacity(0.8))
-                    }
-                    .frame(maxHeight: .infinity)
-                } else if searchResults.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "person.slash")
-                            .font(.system(size: 40))
-                            .foregroundColor(.gray.opacity(0.5))
-                        Text("No users found")
-                            .font(.headline)
-                            .foregroundColor(.gray)
-                    }
-                    .frame(maxHeight: .infinity)
-                } else {
-                    List {
-                        ForEach(searchResults) { user in
-                            SearchResultRow(user: user) {
-                                selectedUser = user
-                            }
-                        }
-                    }
-                    .listStyle(.plain)
-                }
-            }
-            .navigationTitle("Find Users")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
-                        .foregroundColor(.tmOrange)
-                }
-            }
-            .sheet(item: $selectedUser) { user in
-                if let index = users.firstIndex(where: { $0.id == user.id }) {
-                    UserProfileCard(user: $users[index], isFriend: user.isFriend)
-                }
-            }
-        }
-    }
+// MARK: - RequestType Enum
+
+enum RequestType {
+    case friend
+    case closeFriend
 }
 
-struct SearchResultRow: View {
+// MARK: - Request Row
+
+struct RequestRow: View {
     let user: User
-    let onTap: () -> Void
-    
-    var statusText: String? {
-        switch user.friendshipStatus {
-        case .friends: return "Friends"
-        case .pendingOutgoing: return "Requested"
-        case .pendingIncoming: return "Respond"
-        case .none: return nil
-        }
-    }
-    
-    var statusColor: Color {
-        switch user.friendshipStatus {
-        case .friends: return .green
-        case .pendingOutgoing: return .orange
-        case .pendingIncoming: return .blue
-        case .none: return .gray
-        }
-    }
+    let requestType: RequestType
+    let onAccept: () -> Void
+    let onDecline: () -> Void
     
     var body: some View {
         HStack(spacing: 12) {
@@ -470,331 +482,40 @@ struct SearchResultRow: View {
                 Text(user.displayName)
                     .font(.headline)
                 
-                Text("@\(user.username)")
-                    .font(.subheadline)
+                Text(requestType == .friend ? "wants to be friends" : "wants to be close friends")
+                    .font(.caption)
                     .foregroundColor(.gray)
             }
             
             Spacer()
             
-            if let status = statusText {
-                Text(status)
-                    .font(.caption)
-                    .fontWeight(.medium)
-                    .foregroundColor(statusColor)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(statusColor.opacity(0.15))
-                    .cornerRadius(12)
-            }
-            
-            Image(systemName: "chevron.right")
-                .font(.caption)
-                .foregroundColor(.gray)
-        }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture { onTap() }
-    }
-}
-
-// MARK: - User Profile Card
-struct UserProfileCard: View {
-    @Binding var user: User
-    let isFriend: Bool
-    @Environment(\.dismiss) private var dismiss
-    
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 24) {
-                // Profile Picture
-                ZStack(alignment: .bottomTrailing) {
-                    Circle()
-                        .fill(Color.tmOrange.opacity(0.2))
-                        .frame(width: 120, height: 120)
-                        .overlay(
-                            Image(systemName: "person.fill")
-                                .font(.system(size: 55))
-                                .foregroundColor(.tmOrange)
-                        )
-                    
-                    if user.isCloseFriend {
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 36, height: 36)
-                            .overlay(
-                                Image(systemName: "heart.fill")
-                                    .foregroundColor(.tmOrange)
-                            )
-                            .shadow(color: .black.opacity(0.1), radius: 2)
-                            .offset(x: 8, y: 8)
-                    }
-                }
-                .padding(.top, 30)
-                
-                // Status Badge
-                statusBadge
-                
-                // Profile Info
-                VStack(spacing: 20) {
-                    InfoRow(label: "Name", value: user.displayName)
-                    InfoRow(label: "Username", value: "@\(user.username)")
-                    
-                    HStack(spacing: 40) {
-                        InfoColumn(label: "Age", value: "\(user.age)")
-                        InfoColumn(label: "College", value: user.college)
-                    }
-                }
-                .padding(.horizontal, 30)
-                
-                Spacer()
-                
-                // Action Buttons
-                actionButtons
-                    .padding(.horizontal, 30)
-                    .padding(.bottom, 30)
-            }
-            .navigationTitle("Profile")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .foregroundColor(.tmOrange)
-                }
-            }
-        }
-    }
-    
-    @ViewBuilder
-    private var statusBadge: some View {
-        if user.isCloseFriend {
-            Label("Close Friend", systemImage: "heart.fill")
-                .font(.subheadline)
-                .fontWeight(.medium)
-                .foregroundColor(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Color.tmOrange)
-                .cornerRadius(20)
-        } else if user.isFriend {
-            Label("Friend", systemImage: "person.fill.checkmark")
-                .font(.subheadline)
-                .fontWeight(.medium)
-                .foregroundColor(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Color.green)
-                .cornerRadius(20)
-        }
-    }
-    
-    @ViewBuilder
-    private var actionButtons: some View {
-        VStack(spacing: 12) {
-            switch user.friendshipStatus {
-            case .none:
-                Button(action: sendFriendRequest) {
-                    Label("Add Friend", systemImage: "person.badge.plus")
-                        .font(.headline)
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(Color.tmOrange)
-                        .cornerRadius(12)
-                }
-                
-            case .pendingOutgoing:
-                Button(action: cancelFriendRequest) {
-                    Label("Cancel Request", systemImage: "xmark")
-                        .font(.headline)
-                        .foregroundColor(.tmOrange)
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(Color.tmOrange.opacity(0.1))
-                        .cornerRadius(12)
-                }
-                
-            case .pendingIncoming:
-                HStack(spacing: 12) {
-                    Button(action: declineFriendRequest) {
-                        Text("Decline")
-                            .font(.headline)
-                            .foregroundColor(.gray)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color.gray.opacity(0.15))
-                            .cornerRadius(12)
-                    }
-                    
-                    Button(action: acceptFriendRequest) {
-                        Text("Accept")
-                            .font(.headline)
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color.tmOrange)
-                            .cornerRadius(12)
-                    }
-                }
-                
-            case .friends:
-                // Close friend actions
-                closeFriendButton
-                
-                Button(action: removeFriend) {
-                    Label("Remove Friend", systemImage: "person.badge.minus")
+            HStack(spacing: 8) {
+                Button(action: onDecline) {
+                    Image(systemName: "xmark")
                         .font(.subheadline)
-                        .foregroundColor(.red)
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(Color.red.opacity(0.1))
-                        .cornerRadius(12)
-                }
-            }
-        }
-    }
-    
-    @ViewBuilder
-    private var closeFriendButton: some View {
-        switch user.closeFriendStatus {
-        case .none:
-            Button(action: sendCloseFriendRequest) {
-                Label("Request Close Friend", systemImage: "heart")
-                    .font(.headline)
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(Color.tmOrange)
-                    .cornerRadius(12)
-            }
-            
-        case .pendingOutgoing:
-            Button(action: cancelCloseFriendRequest) {
-                Label("Close Friend Requested", systemImage: "clock")
-                    .font(.headline)
-                    .foregroundColor(.tmOrange)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(Color.tmOrange.opacity(0.1))
-                    .cornerRadius(12)
-            }
-            
-        case .pendingIncoming:
-            HStack(spacing: 12) {
-                Button(action: declineCloseFriendRequest) {
-                    Text("Decline")
-                        .font(.headline)
+                        .fontWeight(.semibold)
                         .foregroundColor(.gray)
-                        .frame(maxWidth: .infinity)
-                        .padding()
+                        .frame(width: 36, height: 36)
                         .background(Color.gray.opacity(0.15))
-                        .cornerRadius(12)
+                        .clipShape(Circle())
                 }
                 
-                Button(action: acceptCloseFriendRequest) {
-                    Label("Accept", systemImage: "heart.fill")
-                        .font(.headline)
+                Button(action: onAccept) {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
                         .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding()
+                        .frame(width: 36, height: 36)
                         .background(Color.tmOrange)
-                        .cornerRadius(12)
+                        .clipShape(Circle())
                 }
             }
-            
-        case .closeFriends:
-            Button(action: removeCloseFriend) {
-                Label("Remove Close Friend", systemImage: "heart.slash")
-                    .font(.headline)
-                    .foregroundColor(.tmOrange)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(Color.tmOrange.opacity(0.1))
-                    .cornerRadius(12)
-            }
         }
-    }
-    
-    // MARK: - Actions
-    private func sendFriendRequest() {
-        user.friendshipStatus = .pendingOutgoing
-    }
-    
-    private func cancelFriendRequest() {
-        user.friendshipStatus = .none
-    }
-    
-    private func acceptFriendRequest() {
-        user.friendshipStatus = .friends
-    }
-    
-    private func declineFriendRequest() {
-        user.friendshipStatus = .none
-    }
-    
-    private func removeFriend() {
-        user.friendshipStatus = .none
-        user.closeFriendStatus = .none
-    }
-    
-    private func sendCloseFriendRequest() {
-        user.closeFriendStatus = .pendingOutgoing
-    }
-    
-    private func cancelCloseFriendRequest() {
-        user.closeFriendStatus = .none
-    }
-    
-    private func acceptCloseFriendRequest() {
-        user.closeFriendStatus = .closeFriends
-    }
-    
-    private func declineCloseFriendRequest() {
-        user.closeFriendStatus = .none
-    }
-    
-    private func removeCloseFriend() {
-        user.closeFriendStatus = .none
-    }
-}
-
-struct InfoRow: View {
-    let label: String
-    let value: String
-    
-    var body: some View {
-        VStack(spacing: 4) {
-            Text(label)
-                .font(.caption)
-                .foregroundColor(.gray)
-            Text(value)
-                .font(.title3)
-                .fontWeight(.semibold)
-        }
-    }
-}
-
-struct InfoColumn: View {
-    let label: String
-    let value: String
-    
-    var body: some View {
-        VStack(spacing: 4) {
-            Text(label)
-                .font(.caption)
-                .foregroundColor(.gray)
-            Text(value)
-                .font(.headline)
-        }
+        .padding()
     }
 }
 
 #Preview {
-    struct PreviewWrapper: View {
-        @State var users = SampleData.users
-        var body: some View {
-            ProfileView(users: $users)
-        }
-    }
-    return PreviewWrapper()
+    ProfileView()
+        .environment(AuthenticationManager.shared)
 }

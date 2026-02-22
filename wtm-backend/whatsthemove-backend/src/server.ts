@@ -6,6 +6,7 @@ import userRoutes from './routes/user.routes';
 import friendRoutes from './routes/friend.routes';
 import closeFriendRoutes from './routes/close-friend.routes';
 import venueRoutes from './routes/venue.routes';
+import { convertRequestToCamelCase } from './middleware/case-converter.middleware';
 
 // Load environment variables
 dotenv.config();
@@ -16,6 +17,7 @@ const PORT = process.env.PORT || 3000;
 // Middleware
 app.use(cors());
 app.use(express.json());
+app.use(convertRequestToCamelCase);
 
 // Request logging middleware
 app.use((req, res, next) => {

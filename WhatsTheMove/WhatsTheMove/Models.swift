@@ -30,6 +30,7 @@ enum CloseFriendStatus: Equatable {
 
 struct User: Identifiable {
     let id = UUID()
+    let backendId: String
     let username: String
     let displayName: String
     let age: Int
@@ -65,20 +66,20 @@ struct SampleData {
     
     static var users: [User] = [
         // Existing friends
-        User(username: "eva_m", displayName: "Eva Midura", age: 22, college: "NYU", friendshipStatus: .friends, closeFriendStatus: .closeFriends),
-        User(username: "clay_glov", displayName: "Clay Glovier", age: 23, college: "Columbia", friendshipStatus: .friends, closeFriendStatus: .none),
-        User(username: "max_steinart", displayName: "Max Steinart", age: 21, college: "Princeton", friendshipStatus: .friends, closeFriendStatus: .closeFriends),
+        User(backendId: "1", username: "eva_m", displayName: "Eva Midura", age: 22, college: "NYU", friendshipStatus: .friends, closeFriendStatus: .closeFriends),
+        User(backendId: "2", username: "clay_glov", displayName: "Clay Glovier", age: 23, college: "Columbia", friendshipStatus: .friends, closeFriendStatus: .none),
+        User(backendId: "3", username: "max_steinart", displayName: "Max Steinart", age: 21, college: "Princeton", friendshipStatus: .friends, closeFriendStatus: .closeFriends),
         
         // Pending requests
-        User(username: "john_d", displayName: "John Doe", age: 24, college: "Cornell", friendshipStatus: .pendingOutgoing, closeFriendStatus: .none),
-        User(username: "jordan_k", displayName: "Jordan Kim", age: 22, college: "Penn", friendshipStatus: .pendingIncoming, closeFriendStatus: .none),
+        User(backendId: "4", username: "john_d", displayName: "John Doe", age: 24, college: "Cornell", friendshipStatus: .pendingOutgoing, closeFriendStatus: .none),
+        User(backendId: "5", username: "jordan_k", displayName: "Jordan Kim", age: 22, college: "Penn", friendshipStatus: .pendingIncoming, closeFriendStatus: .none),
         
         // Close friend request pending
-        User(username: "sarah_l", displayName: "Sarah Lee", age: 23, college: "Brown", friendshipStatus: .friends, closeFriendStatus: .pendingIncoming),
+        User(backendId: "6", username: "sarah_l", displayName: "Sarah Lee", age: 23, college: "Brown", friendshipStatus: .friends, closeFriendStatus: .pendingIncoming),
         
         // Not friends yet (discoverable)
-        User(username: "mike_chen", displayName: "Mike Chen", age: 22, college: "Stanford", friendshipStatus: .none, closeFriendStatus: .none),
-        User(username: "alex_rivera", displayName: "Alex Rivera", age: 21, college: "MIT", friendshipStatus: .none, closeFriendStatus: .none),
+        User(backendId: "7", username: "mike_chen", displayName: "Mike Chen", age: 22, college: "Stanford", friendshipStatus: .none, closeFriendStatus: .none),
+        User(backendId: "8", username: "alex_rivera", displayName: "Alex Rivera", age: 21, college: "MIT", friendshipStatus: .none, closeFriendStatus: .none),
     ]
     
     static var currentUserProfile = UserProfile(

@@ -55,17 +55,21 @@ export const getCloseFriends = async (req: Request, res: Response) => {
       };
 
       if (closeFriendship.status === 'accepted') {
-        closeFriends.push(userData);
+        closeFriends.push({...userData,
+          closeFriendshipId: closeFriendship.id,
+        });
       } else {
         // Pending request
         if (isRequester) {
           outgoingRequests.push({
             ...userData,
+            closeFriendshipId: closeFriendship.id,
             requestedAt: closeFriendship.createdAt,
           });
         } else {
           incomingRequests.push({
             ...userData,
+            closeFriendshipId: closeFriendship.id,
             requestedAt: closeFriendship.createdAt,
           });
         }

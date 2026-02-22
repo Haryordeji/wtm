@@ -1,0 +1,323 @@
+//
+//  APIClient.swift
+//  WhatsTheMove
+//
+//  Main networking layer for API communication
+//
+
+import Foundation
+
+enum APIError: Error, LocalizedError {
+    case invalidURL
+    case networkError(Error)
+    case invalidResponse
+    case serverError(String, String) // message, code
+    case decodingError(Error)
+    case unauthorized
+    case notFound
+    
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL:
+            return "Invalid URL"
+        case .networkError(let error):
+            return "Network error: \(error.localizedDescription)"
+        case .invalidResponse:
+            return "Invalid response from server"
+        case .serverError(let message, _):
+            return message
+        case .decodingError(let error):
+            return "Failed to decode response: \(error.localizedDescription)"
+        case .unauthorized:
+            return "Unauthorized. Please login again."
+        case .notFound:
+            return "Resource not found"
+        }
+    }
+}
+
+// MARK: - Error Response Model
+private struct APIErrorResponse: Codable {
+    struct ErrorDetail: Codable {
+        let message: String
+        let code: String
+    }
+    let error: ErrorDetail
+}
+
+class APIClient {
+    
+    static let shared = APIClient()
+    
+    // MARK: - Configuration
+    
+    // Change this to your computer's local IP when testing on physical device
+    // Find your IP: System Settings > Network > Your Connection > Details > IP Address
+    private let baseURL = "http://localhost:3000/api"
+    
+    private let decoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }() as JSONDecoder
+    
+    private let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        return encoder
+    }()
+    
+    private init() {}
+    
+    // MARK: - Generic Request Method
+    
+    private func request<T: Codable>(
+        endpoint: String,
+        method: String = "GET",
+        body: Encodable? = nil,
+        requiresAuth: Bool = true
+    ) async throws -> T {
+        
+        guard let url = URL(string: baseURL + endpoint) else {
+            throw APIError.invalidURL
+        }
+        
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        
+        // Add auth token if required
+        if requiresAuth {
+            guard let token = KeychainHelper.shared.getToken() else {
+                throw APIError.unauthorized
+            }
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        
+        // Add body if present
+        if let body = body {
+            request.httpBody = try encoder.encode(body)
+        }
+        
+        // Make request
+        let (data, response) = try await URLSession.shared.data(for: request)
+        
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        
+        // Handle different status codes
+        switch httpResponse.statusCode {
+        case 200...299:
+            // Success - decode response
+            do {
+                return try decoder.decode(T.self, from: data)
+            } catch {
+                print("Decoding error: \(error)")
+                print("Response data: \(String(data: data, encoding: .utf8) ?? "nil")")
+                throw APIError.decodingError(error)
+            }
+            
+        case 401:
+            // Unauthorized - clear token
+            _ = KeychainHelper.shared.deleteToken()
+            throw APIError.unauthorized
+            
+        case 404:
+            throw APIError.notFound
+            
+        case 400...499, 500...599:
+            // Try to parse error response
+            if let errorResponse = try? decoder.decode(APIErrorResponse.self, from: data) {
+                throw APIError.serverError(errorResponse.error.message, errorResponse.error.code)
+            } else {
+                throw APIError.serverError("Server error: \(httpResponse.statusCode)", "HTTP_\(httpResponse.statusCode)")
+            }
+            
+        default:
+            throw APIError.invalidResponse
+        }
+    }
+    
+    // MARK: - Authentication
+    
+    func register(
+        phoneNumber: String,
+        password: String,
+        handle: String,
+        firstName: String,
+        lastName: String,
+        age: Int,
+        college: String
+    ) async throws -> AuthResponse {
+        let body = RegisterRequest(
+            phoneNumber: phoneNumber,
+            password: password,
+            handle: handle,
+            firstName: firstName,
+            lastName: lastName,
+            age: age,
+            college: college
+        )
+        
+        let response: AuthResponse = try await request(
+            endpoint: "/auth/register",
+            method: "POST",
+            body: body,
+            requiresAuth: false
+        )
+        
+        // Save token
+        _ = KeychainHelper.shared.saveToken(response.token)
+        
+        return response
+    }
+    
+    func login(phoneNumber: String, password: String) async throws -> AuthResponse {
+        let body = LoginRequest(phoneNumber: phoneNumber, password: password)
+        
+        let response: AuthResponse = try await request(
+            endpoint: "/auth/login",
+            method: "POST",
+            body: body,
+            requiresAuth: false
+        )
+        
+        // Save token
+        _ = KeychainHelper.shared.saveToken(response.token)
+        
+        return response
+    }
+    
+    func logout() {
+        _ = KeychainHelper.shared.deleteToken()
+    }
+    
+    // MARK: - User Profile
+    
+    func getCurrentUser() async throws -> APIUser {
+        return try await request(endpoint: "/users/me")
+    }
+    
+    func updateProfile(
+        firstName: String? = nil,
+        lastName: String? = nil,
+        age: Int? = nil,
+        college: String? = nil,
+        handle: String? = nil
+    ) async throws -> APIUser {
+        let body = UpdateProfileRequest(
+            firstName: firstName,
+            lastName: lastName,
+            age: age,
+            college: college,
+            handle: handle
+        )
+        
+        return try await request(
+            endpoint: "/users/me",
+            method: "PUT",
+            body: body
+        )
+    }
+    
+    func searchUsers(query: String) async throws -> [APIUserWithStatus] {
+        let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let response: SearchUsersResponse = try await request(endpoint: "/users/search?q=\(encodedQuery)")
+        return response.users
+    }
+    
+    func getUserById(_ userId: String) async throws -> APIUserWithStatus {
+        return try await request(endpoint: "/users/\(userId)")
+    }
+    
+    // MARK: - Friends
+    
+    func getFriends() async throws -> FriendsResponse {
+        return try await request(endpoint: "/friends")
+    }
+    
+    func sendFriendRequest(userId: String) async throws -> FriendRequestResponse {
+        let body = FriendRequestRequest(userId: userId)
+        return try await request(
+            endpoint: "/friends/request",
+            method: "POST",
+            body: body
+        )
+    }
+    
+    func acceptFriendRequest(friendshipId: String) async throws -> FriendshipActionResponse {
+        return try await request(
+            endpoint: "/friends/accept/\(friendshipId)",
+            method: "POST"
+        )
+    }
+    
+    func deleteFriendship(friendshipId: String) async throws {
+        struct EmptyResponse: Codable {}
+        let _: EmptyResponse = try await request(
+            endpoint: "/friends/\(friendshipId)",
+            method: "DELETE"
+        )
+    }
+    
+    // MARK: - Close Friends
+    
+    func getCloseFriends() async throws -> CloseFriendsResponse {
+        return try await request(endpoint: "/close-friends")
+    }
+    
+    func sendCloseFriendRequest(userId: String) async throws -> CloseFriendRequestResponse {
+        let body = FriendRequestRequest(userId: userId)
+        return try await request(
+            endpoint: "/close-friends/request",
+            method: "POST",
+            body: body
+        )
+    }
+    
+    func acceptCloseFriendRequest(closeFriendshipId: String) async throws -> FriendshipActionResponse {
+        return try await request(
+            endpoint: "/close-friends/accept/\(closeFriendshipId)",
+            method: "POST"
+        )
+    }
+    
+    func deleteCloseFriendship(closeFriendshipId: String) async throws {
+        struct EmptyResponse: Codable {}
+        let _: EmptyResponse = try await request(
+            endpoint: "/close-friends/\(closeFriendshipId)",
+            method: "DELETE"
+        )
+    }
+    
+    // MARK: - Venues
+    
+    func getRecommendations() async throws -> [APIVenue] {
+        let response: VenuesResponse = try await request(endpoint: "/venues/recommendations")
+        return response.venues
+    }
+}
+
+// MARK: - Testing Helper
+
+#if DEBUG
+extension APIClient {
+    func testConnection() async -> Bool {
+        // Try a simple health check
+        guard let url = URL(string: baseURL.replacingOccurrences(of: "/api", with: "/health")) else {
+            return false
+        }
+        
+        do {
+            let (_, response) = try await URLSession.shared.data(from: url)
+            if let httpResponse = response as? HTTPURLResponse {
+                return httpResponse.statusCode == 200
+            }
+            return false
+        } catch {
+            print("Connection test failed: \(error)")
+            return false
+        }
+    }
+}
+#endif

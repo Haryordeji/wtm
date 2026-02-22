@@ -76,6 +76,7 @@ export const getFriends = async (req: Request, res: Response) => {
 
         friends.push({
           ...userData,
+          friendshipId: friendship.id,
           friendshipStatus: 'friends',
           closeFriendStatus,
         });
@@ -84,11 +85,13 @@ export const getFriends = async (req: Request, res: Response) => {
         if (isRequester) {
           outgoingRequests.push({
             ...userData,
+            friendshipId: friendship.id,
             requestedAt: friendship.createdAt,
           });
         } else {
           incomingRequests.push({
             ...userData,
+            friendshipId: friendship.id,
             requestedAt: friendship.createdAt,
           });
         }

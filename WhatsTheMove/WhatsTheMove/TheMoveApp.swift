@@ -2,16 +2,25 @@
 //  TheMoveApp.swift
 //  TheMove
 //
-//  Created for demo - Week 1
+//  Updated with authentication flow
 //
 
 import SwiftUI
 
 @main
 struct TheMoveApp: App {
+    @State private var authManager = AuthenticationManager.shared
+    
     var body: some Scene {
         WindowGroup {
-            MainTabView()
+            Group {
+                if authManager.isAuthenticated {
+                    MainTabView()
+                } else {
+                    LoginView()
+                }
+            }
+            .environment(authManager)
         }
     }
 }

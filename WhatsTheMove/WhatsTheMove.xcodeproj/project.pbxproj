@@ -14,6 +14,14 @@
 		2E6A06E82F2F91F700F3E327 /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6A06DD2F2F91F700F3E327 /* MainTabView.swift */; };
 		2E6A06E92F2F91F700F3E327 /* TheMoveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6A06E12F2F91F700F3E327 /* TheMoveApp.swift */; };
 		2E6A06EA2F2F91F700F3E327 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6A06DE2F2F91F700F3E327 /* Models.swift */; };
+		2EF204F12F2F9A0700DED04C /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EF204F02F2F99F400DED04C /* KeychainHelper.swift */; };
+		2EF204F32F2F9A1600DED04C /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EF204F22F2F9A1200DED04C /* APIModels.swift */; };
+		2EF204F52F2F9A2200DED04C /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EF204F42F2F9A1F00DED04C /* APIClient.swift */; };
+		2EF204F72F2F9A3500DED04C /* AuthenticationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EF204F62F2F9A2B00DED04C /* AuthenticationManager.swift */; };
+		2EF204FB2F2F9A6300DED04C /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EF204FA2F2F9A6000DED04C /* LoginView.swift */; };
+		2EF204FD2F2F9A6D00DED04C /* RegisterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EF204FC2F2F9A6A00DED04C /* RegisterView.swift */; };
+		2EF204FF2F2FE3F200DED04C /* UserProfileCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EF204FE2F2FE3EC00DED04C /* UserProfileCard.swift */; };
+		2EF205012F2FE45900DED04C /* UserSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EF205002F2FE45200DED04C /* UserSearchView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,6 +34,14 @@
 		2E6A06E02F2F91F700F3E327 /* RecommendationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecommendationView.swift; sourceTree = "<group>"; };
 		2E6A06E12F2F91F700F3E327 /* TheMoveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TheMoveApp.swift; sourceTree = "<group>"; };
 		2E6A06E22F2F91F700F3E327 /* WhatsTheMove-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "WhatsTheMove-Bridging-Header.h"; sourceTree = "<group>"; };
+		2EF204F02F2F99F400DED04C /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
+		2EF204F22F2F9A1200DED04C /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIModels.swift; sourceTree = "<group>"; };
+		2EF204F42F2F9A1F00DED04C /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
+		2EF204F62F2F9A2B00DED04C /* AuthenticationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticationManager.swift; sourceTree = "<group>"; };
+		2EF204FA2F2F9A6000DED04C /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
+		2EF204FC2F2F9A6A00DED04C /* RegisterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegisterView.swift; sourceTree = "<group>"; };
+		2EF204FE2F2FE3EC00DED04C /* UserProfileCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserProfileCard.swift; sourceTree = "<group>"; };
+		2EF205002F2FE45200DED04C /* UserSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserSearchView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -58,6 +74,10 @@
 		2E6A06E32F2F91F700F3E327 /* WhatsTheMove */ = {
 			isa = PBXGroup;
 			children = (
+				2EF205002F2FE45200DED04C /* UserSearchView.swift */,
+				2EF204FE2F2FE3EC00DED04C /* UserProfileCard.swift */,
+				2EF204F82F2F9A3F00DED04C /* Authentication */,
+				2EF204EF2F2F958A00DED04C /* Networking */,
 				2E6A06DB2F2F91F700F3E327 /* Assets.xcassets */,
 				2E6A06DC2F2F91F700F3E327 /* ClosefriendsView.swift */,
 				2E6A06DD2F2F91F700F3E327 /* MainTabView.swift */,
@@ -68,6 +88,26 @@
 				2E6A06E22F2F91F700F3E327 /* WhatsTheMove-Bridging-Header.h */,
 			);
 			path = WhatsTheMove;
+			sourceTree = "<group>";
+		};
+		2EF204EF2F2F958A00DED04C /* Networking */ = {
+			isa = PBXGroup;
+			children = (
+				2EF204F62F2F9A2B00DED04C /* AuthenticationManager.swift */,
+				2EF204F42F2F9A1F00DED04C /* APIClient.swift */,
+				2EF204F22F2F9A1200DED04C /* APIModels.swift */,
+				2EF204F02F2F99F400DED04C /* KeychainHelper.swift */,
+			);
+			path = Networking;
+			sourceTree = "<group>";
+		};
+		2EF204F82F2F9A3F00DED04C /* Authentication */ = {
+			isa = PBXGroup;
+			children = (
+				2EF204FC2F2F9A6A00DED04C /* RegisterView.swift */,
+				2EF204FA2F2F9A6000DED04C /* LoginView.swift */,
+			);
+			path = Authentication;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -143,12 +183,20 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				2EF204F32F2F9A1600DED04C /* APIModels.swift in Sources */,
 				2E6A06E52F2F91F700F3E327 /* ProfileView.swift in Sources */,
 				2E6A06E62F2F91F700F3E327 /* RecommendationView.swift in Sources */,
+				2EF204F72F2F9A3500DED04C /* AuthenticationManager.swift in Sources */,
 				2E6A06E72F2F91F700F3E327 /* ClosefriendsView.swift in Sources */,
+				2EF205012F2FE45900DED04C /* UserSearchView.swift in Sources */,
 				2E6A06E82F2F91F700F3E327 /* MainTabView.swift in Sources */,
+				2EF204FF2F2FE3F200DED04C /* UserProfileCard.swift in Sources */,
+				2EF204F12F2F9A0700DED04C /* KeychainHelper.swift in Sources */,
 				2E6A06E92F2F91F700F3E327 /* TheMoveApp.swift in Sources */,
+				2EF204FB2F2F9A6300DED04C /* LoginView.swift in Sources */,
+				2EF204FD2F2F9A6D00DED04C /* RegisterView.swift in Sources */,
 				2E6A06EA2F2F91F700F3E327 /* Models.swift in Sources */,
+				2EF204F52F2F9A2200DED04C /* APIClient.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

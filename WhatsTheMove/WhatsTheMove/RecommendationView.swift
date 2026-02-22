@@ -1,12 +1,16 @@
 //
 //  RecommendationView.swift
-//  TheMove
+//  WhatsTheMove
+//
+//  Updated with API integration for venue recommendations
 //
 
 import SwiftUI
 
 struct RecommendationView: View {
-    let bars = SampleData.bars
+    @State private var bars: [Bar] = []
+    @State private var isLoading = false
+    @State private var errorMessage: String?
     
     var body: some View {
         NavigationStack {
@@ -38,22 +42,71 @@ struct RecommendationView: View {
                         .padding(.horizontal)
                         .padding(.top, 16)
                     
-                    ScrollView {
+                    if isLoading {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 40)
+                    } else if let error = errorMessage {
                         VStack(spacing: 12) {
-                            ForEach(bars) { bar in
-                                BarCard(bar: bar)
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.system(size: 40))
+                                .foregroundColor(.orange)
+                            Text(error)
+                                .font(.subheadline)
+                                .foregroundColor(.gray)
+                                .multilineTextAlignment(.center)
+                            Button("Retry") {
+                                Task {
+                                    await fetchRecommendations()
+                                }
                             }
+                            .foregroundColor(.tmOrange)
                         }
-                        .padding(.horizontal)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 40)
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 12) {
+                                ForEach(bars) { bar in
+                                    BarCard(bar: bar)
+                                }
+                            }
+                            .padding(.horizontal)
+                        }
                     }
                 }
                 .background(Color.white)
             }
             .navigationTitle("For You")
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                await fetchRecommendations()
+            }
+            .refreshable {
+                await fetchRecommendations()
+            }
         }
     }
+    
+    @MainActor
+    private func fetchRecommendations() async {
+        isLoading = true
+        errorMessage = nil
+        
+        do {
+            let apiVenues = try await APIClient.shared.getRecommendations()
+            bars = apiVenues.map { $0.toBar() }
+        } catch let error as APIError {
+            errorMessage = error.errorDescription
+        } catch {
+            errorMessage = "Failed to load recommendations"
+        }
+        
+        isLoading = false
+    }
 }
+
+// MARK: - BarCard Component
 
 struct BarCard: View {
     let bar: Bar

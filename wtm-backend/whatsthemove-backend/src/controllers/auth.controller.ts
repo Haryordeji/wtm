@@ -10,8 +10,10 @@ export const register = async (req: Request, res: Response) => {
   try {
     const { phoneNumber, password, handle, firstName, lastName, age, college } = req.body;
 
+    console.log('Register request body:', req.body);
     // Validation
     if (!phoneNumber || !password || !handle || !firstName || !lastName || !age || !college) {
+      console.log('Missing fields in registration bingo');
       return res.status(400).json({
         error: {
           message: 'All fields are required',
