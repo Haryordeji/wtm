@@ -1,4 +1,3 @@
-//
 //  UserProfileCard.swift
 //  WhatsTheMove
 //

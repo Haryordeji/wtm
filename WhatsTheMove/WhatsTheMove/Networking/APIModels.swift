@@ -57,26 +57,29 @@ struct SearchUsersResponse: Codable {
 
 struct APIUserWithStatus: Codable {
     let id: String
-    let friendshipId: String?
     let handle: String
     let displayName: String
     let age: Int
     let college: String
     let friendshipStatus: String
     let closeFriendStatus: String
+    // These are present when returned via /friends, absent from /users/search
+    let friendshipId: String?
+    let closeFriendshipId: String?
 }
 
 // MARK: - Friends
 
 struct FriendsResponse: Codable {
     let friends: [APIUserWithStatus]
-    let incomingRequests: [APIIncomingRequest]
-    let outgoingRequests: [APIOutgoingRequest]
+    let incomingRequests: [APIIncomingFriendRequest]
+    let outgoingRequests: [APIOutgoingFriendRequest]
 }
 
-struct APIIncomingRequest: Codable {
-    let id: String
-    let friendshipId: String
+// Renamed from APIIncomingRequest to be unambiguous
+struct APIIncomingFriendRequest: Codable {
+    let id: String           // the other user's backend ID
+    let friendshipId: String // FIXED: the Friendship record's ID
     let handle: String
     let displayName: String
     let age: Int
@@ -84,9 +87,9 @@ struct APIIncomingRequest: Codable {
     let requestedAt: String
 }
 
-struct APIOutgoingRequest: Codable {
-    let id: String
-    let friendshipId: String
+struct APIOutgoingFriendRequest: Codable {
+    let id: String           // the other user's backend ID
+    let friendshipId: String // FIXED: the Friendship record's ID
     let handle: String
     let displayName: String
     let age: Int
@@ -126,16 +129,37 @@ struct APIFriendshipUpdate: Codable {
 
 struct CloseFriendsResponse: Codable {
     let closeFriends: [APICloseFriend]
-    let incomingRequests: [APIIncomingRequest]
-    let outgoingRequests: [APIOutgoingRequest]
+    let incomingRequests: [APIIncomingCloseFriendRequest]
+    let outgoingRequests: [APIOutgoingCloseFriendRequest]
 }
 
 struct APICloseFriend: Codable {
-    let id: String
+    let id: String                 // other user's backend ID
+    let closeFriendshipId: String  // FIXED: the CloseFriendship record's ID
     let handle: String
     let displayName: String
     let age: Int
     let college: String
+}
+
+struct APIIncomingCloseFriendRequest: Codable {
+    let id: String                 // other user's backend ID
+    let closeFriendshipId: String  // FIXED: the CloseFriendship record's ID
+    let handle: String
+    let displayName: String
+    let age: Int
+    let college: String
+    let requestedAt: String
+}
+
+struct APIOutgoingCloseFriendRequest: Codable {
+    let id: String                 // other user's backend ID
+    let closeFriendshipId: String  // FIXED: the CloseFriendship record's ID
+    let handle: String
+    let displayName: String
+    let age: Int
+    let college: String
+    let requestedAt: String
 }
 
 struct CloseFriendRequestResponse: Codable {
@@ -161,10 +185,20 @@ struct APIVenue: Codable {
     let id: String
     let name: String
     let address: String
+    let neighborhood: String?
+    let latitude: Double
+    let longitude: Double
+    let rating: Double?
+    let totalRatings: Int?
+    let priceLevel: Int?
+    let types: [String]
+    let phoneNumber: String?
+    let website: String?
+    let openingHours: [String]?
     let matchPercentage: Int
 }
 
-// MARK: - Helper Extensions
+// MARK: - Mapping Extensions
 
 extension APIUserWithStatus {
     func toUser() -> User {
@@ -180,6 +214,20 @@ extension APIUserWithStatus {
     }
 }
 
+extension APICloseFriend {
+    func toUser() -> User {
+        User(
+            backendId: id,
+            username: handle,
+            displayName: displayName,
+            age: age,
+            college: college,
+            friendshipStatus: .friends,
+            closeFriendStatus: .closeFriends
+        )
+    }
+}
+
 extension FriendshipStatus {
     static func from(apiString: String) -> FriendshipStatus {
         switch apiString {
@@ -188,15 +236,6 @@ extension FriendshipStatus {
         case "pending_incoming": return .pendingIncoming
         case "friends": return .friends
         default: return .none
-        }
-    }
-    
-    func toAPIString() -> String {
-        switch self {
-        case .none: return "none"
-        case .pendingOutgoing: return "pending_outgoing"
-        case .pendingIncoming: return "pending_incoming"
-        case .friends: return "friends"
         }
     }
 }
@@ -211,20 +250,26 @@ extension CloseFriendStatus {
         default: return .none
         }
     }
-    
-    func toAPIString() -> String {
-        switch self {
-        case .none: return "none"
-        case .pendingOutgoing: return "pending_outgoing"
-        case .pendingIncoming: return "pending_incoming"
-        case .closeFriends: return "close_friends"
-        }
-    }
 }
 
 extension APIVenue {
     func toBar() -> Bar {
-        Bar(name: name, address: address, matchPercentage: matchPercentage)
+        Bar(
+            backendId: id,
+            name: name,
+            address: address,
+            neighborhood: neighborhood,
+            latitude: latitude,
+            longitude: longitude,
+            rating: rating,
+            totalRatings: totalRatings,
+            priceLevel: priceLevel,
+            types: types,
+            phoneNumber: phoneNumber,
+            website: website,
+            openingHours: openingHours,
+            matchPercentage: matchPercentage
+        )
     }
 }
 

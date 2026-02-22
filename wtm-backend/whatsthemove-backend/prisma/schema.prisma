@@ -14,16 +14,16 @@ datasource db {
 // USER MODEL
 // ============================================================================
 model User {
-  id          String   @id @default(uuid())
-  phoneNumber String   @unique @map("phone_number")
-  passwordHash String  @map("password_hash")
-  handle      String   @unique
-  firstName   String   @map("first_name")
-  lastName    String   @map("last_name")
-  age         Int
-  college     String
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  id           String   @id @default(uuid())
+  phoneNumber  String   @unique @map("phone_number")
+  passwordHash String   @map("password_hash")
+  handle       String   @unique
+  firstName    String   @map("first_name")
+  lastName     String   @map("last_name")
+  age          Int
+  college      String
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
   // Relationships
   friendshipsRequested      Friendship[]      @relation("Requester")
@@ -38,14 +38,13 @@ model User {
 // FRIENDSHIP MODEL
 // ============================================================================
 model Friendship {
-  id          String   @id @default(uuid())
-  requesterId String   @map("requester_id")
-  addresseeId String   @map("addressee_id")
+  id          String           @id @default(uuid())
+  requesterId String           @map("requester_id")
+  addresseeId String           @map("addressee_id")
   status      FriendshipStatus
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
 
-  // Relations
   requester User @relation("Requester", fields: [requesterId], references: [id], onDelete: Cascade)
   addressee User @relation("Addressee", fields: [addresseeId], references: [id], onDelete: Cascade)
 
@@ -57,14 +56,13 @@ model Friendship {
 // CLOSE FRIENDSHIP MODEL
 // ============================================================================
 model CloseFriendship {
-  id          String   @id @default(uuid())
-  requesterId String   @map("requester_id")
-  addresseeId String   @map("addressee_id")
+  id          String           @id @default(uuid())
+  requesterId String           @map("requester_id")
+  addresseeId String           @map("addressee_id")
   status      FriendshipStatus
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
 
-  // Relations
   requester User @relation("CloseFriendRequester", fields: [requesterId], references: [id], onDelete: Cascade)
   addressee User @relation("CloseFriendAddressee", fields: [addresseeId], references: [id], onDelete: Cascade)
 
@@ -76,16 +74,46 @@ model CloseFriendship {
 // VENUE MODEL
 // ============================================================================
 model Venue {
-  id        String   @id @default(uuid())
-  name      String
-  address   String
-  city      String
-  state     String
-  zipCode   String?  @map("zip_code")
-  latitude  Float?
-  longitude Float?
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id             String   @id @default(uuid())
+
+  // Google Places identity — used as the upsert key during seeding
+  placeId        String   @unique @map("place_id")
+
+  // Core info
+  name           String
+  address        String
+  neighborhood   String?
+
+  // Coordinates — non-nullable now that we have real data
+  latitude       Float
+  longitude      Float
+
+  // Quality signals — used by recommendation logic
+  rating         Float?
+  totalRatings   Int?     @map("total_ratings")
+
+  // Price level — Google scale: 0 (free) → 4 (very expensive)
+  // Useful for user preference matching later
+  priceLevel     Int?     @map("price_level")
+
+  // Venue categories — generic Google types filtered out at seed time
+  // e.g. ["bar", "restaurant"] not ["food", "point_of_interest", "establishment"]
+  types          String[]
+
+  // Operational state — filter out CLOSED_PERMANENTLY at query time
+  businessStatus String   @default("OPERATIONAL") @map("business_status")
+
+  // Contact / discovery
+  phoneNumber    String?  @map("phone_number")
+  website        String?
+
+  // Hours stored as a JSON array of day strings:
+  // ["Monday: 10:30 AM – 12:00 AM", "Tuesday: 10:30 AM – 12:00 AM", ...]
+  // Lets you check if a venue is open tonight without a separate table
+  openingHours   Json?    @map("opening_hours")
+
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
 
   @@map("venues")
 }

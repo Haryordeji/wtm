@@ -37,3 +37,7 @@ coverage/
 
 # Misc
 *.tsbuildinfo
+
+
+# seed 
+bars.csv

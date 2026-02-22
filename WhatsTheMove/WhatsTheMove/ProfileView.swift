@@ -2,8 +2,6 @@
 //  ProfileView.swift
 //  WhatsTheMove
 //
-//  Updated ProfileView with real API integration
-//
 
 import SwiftUI
 
@@ -11,33 +9,34 @@ struct ProfileView: View {
     @State private var users: [User] = []
     @State private var currentProfile: UserProfile?
     @State private var selectedUser: User? = nil
-    @State private var showingUserDetail = false
     @State private var showingSearch = false
     @State private var isLoading = false
     @State private var errorMessage: String?
-    
-    // Friendship tracking
-    @State private var friendshipIdMap: [String: String] = [:] // userId -> friendshipId
-    @State private var closeFriendshipIdMap: [String: String] = [:] // userId -> closeFriendshipId
-    
+
+    // Both maps keyed by backendId (the other user's UUID from the DB)
+    @State private var friendshipIdMap: [String: String] = [:]       // backendId → friendshipId
+    @State private var closeFriendshipIdMap: [String: String] = [:]  // backendId → closeFriendshipId
+
     @Environment(AuthenticationManager.self) private var authManager
-    
+
     var friends: [User] {
         users.filter { $0.isFriend }
     }
-    
+
     var incomingFriendRequests: [User] {
         users.filter { $0.friendshipStatus == .pendingIncoming }
     }
-    
+
     var incomingCloseFriendRequests: [User] {
         users.filter { $0.closeFriendStatus == .pendingIncoming }
     }
-    
+
     var hasIncomingRequests: Bool {
         !incomingFriendRequests.isEmpty || !incomingCloseFriendRequests.isEmpty
     }
-    
+
+    // MARK: - Body
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -46,10 +45,8 @@ struct ProfileView: View {
                 } else {
                     ScrollView {
                         VStack(spacing: 20) {
-                            // Profile Header
                             profileHeader
-                            
-                            // Edit Profile Button
+
                             Button(action: {}) {
                                 Text("Edit Profile")
                                     .font(.headline)
@@ -60,13 +57,11 @@ struct ProfileView: View {
                                     .cornerRadius(12)
                             }
                             .padding(.horizontal, 40)
-                            
-                            // Incoming Requests Section
+
                             if hasIncomingRequests {
                                 requestsSection
                             }
-                            
-                            // Friends Section
+
                             friendsSection
                         }
                         .padding(.top)
@@ -81,7 +76,6 @@ struct ProfileView: View {
                             .foregroundColor(.tmOrange)
                     }
                 }
-                
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: logout) {
                         Image(systemName: "rectangle.portrait.and.arrow.right")
@@ -99,18 +93,15 @@ struct ProfileView: View {
                 if let index = users.firstIndex(where: { $0.id == user.id }) {
                     UserProfileCard(
                         user: $users[index],
-                        friendshipId: friendshipIdMap[user.id.uuidString],
-                        closeFriendshipId: closeFriendshipIdMap[user.id.uuidString],
+                        friendshipId: friendshipIdMap[user.backendId],
+                        closeFriendshipId: closeFriendshipIdMap[user.backendId],
                         onFriendshipChange: {
-                            Task {
-                                await fetchFriends()
-                            }
+                            Task { await loadData() }
                         }
                     )
                 }
             }
             .task {
-                print("ProfileView .task fired")
                 await loadData()
             }
             .refreshable {
@@ -118,7 +109,9 @@ struct ProfileView: View {
             }
         }
     }
-    
+
+    // MARK: - Profile Header
+
     private var profileHeader: some View {
         VStack(spacing: 12) {
             Circle()
@@ -129,16 +122,16 @@ struct ProfileView: View {
                         .font(.system(size: 45))
                         .foregroundColor(.tmOrange)
                 )
-            
+
             if let profile = currentProfile ?? authManager.currentUser {
                 Text(profile.displayName)
                     .font(.title2)
                     .fontWeight(.bold)
-                
+
                 Text("@\(profile.username)")
                     .font(.subheadline)
                     .foregroundColor(.gray)
-                
+
                 HStack(spacing: 30) {
                     VStack(spacing: 4) {
                         Text("\(profile.age)")
@@ -147,7 +140,6 @@ struct ProfileView: View {
                             .font(.caption)
                             .foregroundColor(.gray)
                     }
-                    
                     VStack(spacing: 4) {
                         Text(profile.college)
                             .font(.headline)
@@ -160,16 +152,17 @@ struct ProfileView: View {
             }
         }
     }
-    
+
+    // MARK: - Requests Section
+
     private var requestsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Requests")
                 .font(.title3)
                 .fontWeight(.bold)
                 .padding(.horizontal)
-            
+
             VStack(spacing: 0) {
-                // Friend Requests
                 ForEach(incomingFriendRequests) { user in
                     RequestRow(
                         user: user,
@@ -179,8 +172,7 @@ struct ProfileView: View {
                     )
                     Divider().padding(.leading, 70)
                 }
-                
-                // Close Friend Requests
+
                 ForEach(incomingCloseFriendRequests) { user in
                     RequestRow(
                         user: user,
@@ -199,22 +191,22 @@ struct ProfileView: View {
             .padding(.horizontal)
         }
     }
-    
+
+    // MARK: - Friends Section
+
     private var friendsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Friends")
                     .font(.title3)
                     .fontWeight(.bold)
-                
                 Text("(\(friends.count))")
                     .font(.title3)
                     .foregroundColor(.gray)
-                
                 Spacer()
             }
             .padding(.horizontal)
-            
+
             if friends.isEmpty {
                 VStack(spacing: 8) {
                     Text("No friends yet")
@@ -229,9 +221,7 @@ struct ProfileView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(friends) { user in
-                        FriendRow(user: user) {
-                            selectedUser = user
-                        }
+                        FriendRow(user: user) { selectedUser = user }
                         if user.id != friends.last?.id {
                             Divider().padding(.leading, 70)
                         }
@@ -245,29 +235,28 @@ struct ProfileView: View {
         }
         .padding(.top, 8)
     }
-    
-    // MARK: - API Calls
-    
+
+    // MARK: - Data Loading
+
     @MainActor
     private func loadData() async {
         currentProfile = authManager.currentUser
         await fetchFriends()
+        await fetchCloseFriendships()
     }
-    
+
     @MainActor
     private func fetchFriends() async {
         isLoading = true
         errorMessage = nil
-        
+
         do {
             let response = try await APIClient.shared.getFriends()
-            
-            // Convert API users to User models and build ID maps
+
             var newUsers: [User] = []
             var newFriendshipIdMap: [String: String] = [:]
-            var newCloseFriendshipIdMap: [String: String] = [:]
-            
-            // Friends (accepted)
+
+            // Accepted friends — include friendshipId for remove/close-friend actions
             for apiUser in response.friends {
                 let user = apiUser.toUser()
                 newUsers.append(user)
@@ -275,8 +264,8 @@ struct ProfileView: View {
                     newFriendshipIdMap[user.backendId] = fId
                 }
             }
-            
-            // Incoming requests
+
+            // Incoming friend requests
             for request in response.incomingRequests {
                 let user = User(
                     backendId: request.id,
@@ -288,10 +277,10 @@ struct ProfileView: View {
                     closeFriendStatus: .none
                 )
                 newUsers.append(user)
-                newFriendshipIdMap[user.backendId] = request.friendshipId
+                newFriendshipIdMap[user.backendId] = request.friendshipId // FIXED
             }
-            
-            // Outgoing requests
+
+            // Outgoing friend requests
             for request in response.outgoingRequests {
                 let user = User(
                     backendId: request.id,
@@ -303,101 +292,132 @@ struct ProfileView: View {
                     closeFriendStatus: .none
                 )
                 newUsers.append(user)
-                newFriendshipIdMap[user.id.uuidString] = request.friendshipId
+                newFriendshipIdMap[user.backendId] = request.friendshipId // FIXED
             }
-            
+
             users = newUsers
             friendshipIdMap = newFriendshipIdMap
-            closeFriendshipIdMap = newCloseFriendshipIdMap
-            
+
         } catch {
             errorMessage = error.localizedDescription
             print("Failed to fetch friends: \(error)")
         }
-        
+
         isLoading = false
     }
-    
+
+    /// Fetches close friend data separately to build the closeFriendshipIdMap.
+    /// Called after fetchFriends() so that accepted friends are already in `users`.
+    @MainActor
+    private func fetchCloseFriendships() async {
+        do {
+            let response = try await APIClient.shared.getCloseFriends()
+
+            var newCloseFriendshipIdMap: [String: String] = [:]
+
+            // Accepted close friends
+            for cf in response.closeFriends {
+                newCloseFriendshipIdMap[cf.id] = cf.closeFriendshipId
+                // Also update the closeFriendStatus on the matching User in our array
+                if let idx = users.firstIndex(where: { $0.backendId == cf.id }) {
+                    users[idx].closeFriendStatus = .closeFriends
+                }
+            }
+
+            // Incoming close friend requests
+            for request in response.incomingRequests {
+                newCloseFriendshipIdMap[request.id] = request.closeFriendshipId
+                if let idx = users.firstIndex(where: { $0.backendId == request.id }) {
+                    users[idx].closeFriendStatus = .pendingIncoming
+                }
+            }
+
+            // Outgoing close friend requests
+            for request in response.outgoingRequests {
+                newCloseFriendshipIdMap[request.id] = request.closeFriendshipId
+                if let idx = users.firstIndex(where: { $0.backendId == request.id }) {
+                    users[idx].closeFriendStatus = .pendingOutgoing
+                }
+            }
+
+            closeFriendshipIdMap = newCloseFriendshipIdMap
+
+        } catch {
+            print("Failed to fetch close friendships: \(error)")
+        }
+    }
+
+    // MARK: - Friend Actions
+
     private func acceptFriendRequest(_ user: User) {
         guard let friendshipId = friendshipIdMap[user.backendId] else {
-            print("No friendshipId found for user: \(user.displayName)")
+            print("No friendshipId for \(user.displayName)")
             return
         }
-        
         Task {
             do {
                 _ = try await APIClient.shared.acceptFriendRequest(friendshipId: friendshipId)
-                await fetchFriends()
+                await loadData()
             } catch {
                 errorMessage = error.localizedDescription
-                print("Failed to accept friend request: \(error)")
-            }
-        }
-    }
-    
-    private func declineFriendRequest(_ user: User) {
-        guard let friendshipId = friendshipIdMap[user.backendId] else {
-            print("No friendshipId found for user: \(user.displayName)")
-            return
-        }
-        
-        Task {
-            do {
-                try await APIClient.shared.deleteFriendship(friendshipId: friendshipId)
-                await fetchFriends()
-            } catch {
-                errorMessage = error.localizedDescription
-                print("Failed to decline friend request: \(error)")
-            }
-        }
-    }
-    
-    private func acceptCloseFriendRequest(_ user: User) {
-        guard let closeFriendshipId = closeFriendshipIdMap[user.id.uuidString] else {
-            print("No closeFriendshipId found for user: \(user.displayName)")
-            return
-        }
-        
-        Task {
-            do {
-                _ = try await APIClient.shared.acceptCloseFriendRequest(closeFriendshipId: closeFriendshipId)
-                await fetchFriends()
-            } catch {
-                errorMessage = error.localizedDescription
-                print("Failed to accept close friend request: \(error)")
             }
         }
     }
 
-    
-    private func declineCloseFriendRequest(_ user: User) {
-        guard let closeFriendshipId = closeFriendshipIdMap[user.id.uuidString] else {
-            print("No closeFriendshipId found for user: \(user.displayName)")
-            return
-        }
-        
+    private func declineFriendRequest(_ user: User) {
+        guard let friendshipId = friendshipIdMap[user.backendId] else { return }
         Task {
             do {
-                try await APIClient.shared.deleteCloseFriendship(closeFriendshipId: closeFriendshipId)
-                await fetchFriends()
+                try await APIClient.shared.deleteFriendship(friendshipId: friendshipId)
+                await loadData()
             } catch {
                 errorMessage = error.localizedDescription
-                print("Failed to decline close friend request: \(error)")
             }
         }
     }
-    
+
+    // MARK: - Close Friend Actions
+
+    private func acceptCloseFriendRequest(_ user: User) {
+        guard let closeFriendshipId = closeFriendshipIdMap[user.backendId] else { // FIXED: was user.id.uuidString
+            print("No closeFriendshipId for \(user.displayName)")
+            return
+        }
+        Task {
+            do {
+                _ = try await APIClient.shared.acceptCloseFriendRequest(closeFriendshipId: closeFriendshipId)
+                await loadData()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func declineCloseFriendRequest(_ user: User) {
+        guard let closeFriendshipId = closeFriendshipIdMap[user.backendId] else { // FIXED
+            return
+        }
+        Task {
+            do {
+                try await APIClient.shared.deleteCloseFriendship(closeFriendshipId: closeFriendshipId)
+                await loadData()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     private func logout() {
         authManager.logout()
     }
 }
 
-// MARK: - FriendRow Component
+// MARK: - FriendRow
 
 struct FriendRow: View {
     let user: User
     let onTap: () -> Void
-    
+
     var body: some View {
         HStack(spacing: 12) {
             ZStack(alignment: .bottomTrailing) {
@@ -408,7 +428,7 @@ struct FriendRow: View {
                         Image(systemName: "person.fill")
                             .foregroundColor(.tmOrange)
                     )
-                
+
                 if user.isCloseFriend {
                     Circle()
                         .fill(Color.white)
@@ -421,18 +441,17 @@ struct FriendRow: View {
                         .offset(x: 4, y: 4)
                 }
             }
-            
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(user.displayName)
                     .font(.headline)
-                
                 Text("@\(user.username)")
                     .font(.subheadline)
                     .foregroundColor(.gray)
             }
-            
+
             Spacer()
-            
+
             if user.closeFriendStatus == .pendingOutgoing {
                 Text("Pending")
                     .font(.caption)
@@ -442,7 +461,7 @@ struct FriendRow: View {
                     .background(Color.tmOrange.opacity(0.1))
                     .cornerRadius(8)
             }
-            
+
             Image(systemName: "chevron.right")
                 .font(.caption)
                 .foregroundColor(.gray)
@@ -453,21 +472,21 @@ struct FriendRow: View {
     }
 }
 
-// MARK: - RequestType Enum
+// MARK: - RequestType
 
 enum RequestType {
     case friend
     case closeFriend
 }
 
-// MARK: - Request Row
+// MARK: - RequestRow
 
 struct RequestRow: View {
     let user: User
     let requestType: RequestType
     let onAccept: () -> Void
     let onDecline: () -> Void
-    
+
     var body: some View {
         HStack(spacing: 12) {
             Circle()
@@ -477,18 +496,17 @@ struct RequestRow: View {
                     Image(systemName: "person.fill")
                         .foregroundColor(.tmOrange)
                 )
-            
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(user.displayName)
                     .font(.headline)
-                
                 Text(requestType == .friend ? "wants to be friends" : "wants to be close friends")
                     .font(.caption)
                     .foregroundColor(.gray)
             }
-            
+
             Spacer()
-            
+
             HStack(spacing: 8) {
                 Button(action: onDecline) {
                     Image(systemName: "xmark")
@@ -499,7 +517,7 @@ struct RequestRow: View {
                         .background(Color.gray.opacity(0.15))
                         .clipShape(Circle())
                 }
-                
+
                 Button(action: onAccept) {
                     Image(systemName: "checkmark")
                         .font(.subheadline)

@@ -1,14 +1,13 @@
 //
 //  MainTabView.swift
-//  TheMove
+//  WhatsTheMove
 //
 
 import SwiftUI
 
 struct MainTabView: View {
     @State private var selectedTab = 0
-    @State private var users = SampleData.users
-    
+
     var body: some View {
         TabView(selection: $selectedTab) {
             RecommendationView()
@@ -17,14 +16,14 @@ struct MainTabView: View {
                     Text("For You")
                 }
                 .tag(0)
-            
-            CloseFriendsView(users: $users)
+
+            CloseFriendsView()
                 .tabItem {
                     Image(systemName: "heart.circle.fill")
                     Text("Close Friends")
                 }
                 .tag(1)
-            
+
             ProfileView()
                 .tabItem {
                     Image(systemName: "person.circle")
@@ -38,4 +37,5 @@ struct MainTabView: View {
 
 #Preview {
     MainTabView()
+        .environment(AuthenticationManager.shared)
 }
