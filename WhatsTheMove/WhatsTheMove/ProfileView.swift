@@ -268,33 +268,31 @@ struct ProfileView: View {
 
     @MainActor
     private func loadData() async {
-        currentProfile = authManager.currentUser
-        await fetchFriends()
-        await fetchCloseFriendships()
-    }
-
-    @MainActor
-    private func fetchFriends() async {
         isLoading = true
         errorMessage = nil
+        currentProfile = authManager.currentUser
 
         do {
-            let response = try await APIClient.shared.getFriends()
+            // Fire both requests in parallel
+            async let friendsResp = APIClient.shared.getFriends()
+            async let closeResp   = APIClient.shared.getCloseFriends()
 
+            let (friends, close) = try await (friendsResp, closeResp)
+
+            // Build all maps + user array in local vars first, then assign once
             var newUsers: [User] = []
             var newFriendshipIdMap: [String: String] = [:]
+            var newCloseFriendshipIdMap: [String: String] = [:]
 
-            // Accepted friends — include friendshipId for remove/close-friend actions
-            for apiUser in response.friends {
+            // Accepted friends
+            for apiUser in friends.friends {
                 let user = apiUser.toUser()
                 newUsers.append(user)
-                if let fId = apiUser.friendshipId {
-                    newFriendshipIdMap[user.backendId] = fId
-                }
+                if let fId = apiUser.friendshipId { newFriendshipIdMap[user.backendId] = fId }
             }
 
             // Incoming friend requests
-            for request in response.incomingRequests {
+            for request in friends.incomingRequests {
                 let user = User(
                     backendId: request.id,
                     username: request.handle,
@@ -305,11 +303,11 @@ struct ProfileView: View {
                     closeFriendStatus: .none
                 )
                 newUsers.append(user)
-                newFriendshipIdMap[user.backendId] = request.friendshipId // FIXED
+                newFriendshipIdMap[user.backendId] = request.friendshipId
             }
 
             // Outgoing friend requests
-            for request in response.outgoingRequests {
+            for request in friends.outgoingRequests {
                 let user = User(
                     backendId: request.id,
                     username: request.handle,
@@ -320,60 +318,42 @@ struct ProfileView: View {
                     closeFriendStatus: .none
                 )
                 newUsers.append(user)
-                newFriendshipIdMap[user.backendId] = request.friendshipId // FIXED
+                newFriendshipIdMap[user.backendId] = request.friendshipId
             }
 
-            users = newUsers
-            friendshipIdMap = newFriendshipIdMap
+            // Overlay close-friend status
+            for cf in close.closeFriends {
+                newCloseFriendshipIdMap[cf.id] = cf.closeFriendshipId
+                if let idx = newUsers.firstIndex(where: { $0.backendId == cf.id }) {
+                    newUsers[idx].closeFriendStatus = .closeFriends
+                }
+            }
+            for request in close.incomingRequests {
+                newCloseFriendshipIdMap[request.id] = request.closeFriendshipId
+                if let idx = newUsers.firstIndex(where: { $0.backendId == request.id }) {
+                    newUsers[idx].closeFriendStatus = .pendingIncoming
+                }
+            }
+            for request in close.outgoingRequests {
+                newCloseFriendshipIdMap[request.id] = request.closeFriendshipId
+                if let idx = newUsers.firstIndex(where: { $0.backendId == request.id }) {
+                    newUsers[idx].closeFriendStatus = .pendingOutgoing
+                }
+            }
 
+            // Single state commit — one view update instead of four
+            users                = newUsers
+            friendshipIdMap      = newFriendshipIdMap
+            closeFriendshipIdMap = newCloseFriendshipIdMap
+
+        } catch is CancellationError {
+            // Task was cancelled during a concurrent refresh — not an error worth surfacing
         } catch {
             errorMessage = error.localizedDescription
-            print("Failed to fetch friends: \(error)")
+            print("Failed to load data: \(error)")
         }
 
         isLoading = false
-    }
-
-    /// Fetches close friend data separately to build the closeFriendshipIdMap.
-    /// Called after fetchFriends() so that accepted friends are already in `users`.
-    @MainActor
-    private func fetchCloseFriendships() async {
-        do {
-            let response = try await APIClient.shared.getCloseFriends()
-
-            var newCloseFriendshipIdMap: [String: String] = [:]
-
-            // Accepted close friends
-            for cf in response.closeFriends {
-                newCloseFriendshipIdMap[cf.id] = cf.closeFriendshipId
-                // Also update the closeFriendStatus on the matching User in our array
-                if let idx = users.firstIndex(where: { $0.backendId == cf.id }) {
-                    users[idx].closeFriendStatus = .closeFriends
-                }
-            }
-
-            // Incoming close friend requests
-            for request in response.incomingRequests {
-                newCloseFriendshipIdMap[request.id] = request.closeFriendshipId
-                if let idx = users.firstIndex(where: { $0.backendId == request.id }) {
-                    users[idx].closeFriendStatus = .pendingIncoming
-                }
-            }
-
-            // Outgoing close friend requests
-            for request in response.outgoingRequests {
-                newCloseFriendshipIdMap[request.id] = request.closeFriendshipId
-                if let idx = users.firstIndex(where: { $0.backendId == request.id }) {
-                    users[idx].closeFriendStatus = .pendingOutgoing
-                }
-            }
-
-            closeFriendshipIdMap = newCloseFriendshipIdMap
-
-        } catch {
-            errorMessage = error.localizedDescription
-            print("Failed to fetch close friendships: \(error)")
-        }
     }
 
     // MARK: - Friend Actions
