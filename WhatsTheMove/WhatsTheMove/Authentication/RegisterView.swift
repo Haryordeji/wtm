@@ -22,14 +22,6 @@ struct RegisterView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AuthenticationManager.self) private var authManager
     
-    // List of common colleges - you can expand this
-    private let colleges = [
-        "Princeton", "Harvard", "Yale", "Columbia", "MIT",
-        "Stanford", "Penn", "Cornell", "Brown", "Dartmouth",
-        "Duke", "Northwestern", "Vanderbilt", "Rice", "Notre Dame",
-        "UC Berkeley", "UCLA", "USC", "NYU", "Boston University"
-    ].sorted()
-    
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -189,7 +181,7 @@ struct RegisterView: View {
                 }
             }
             .sheet(isPresented: $showingCollegePicker) {
-                CollegePicker(colleges: colleges, selection: $selectedCollege)
+                CollegePicker(selection: $selectedCollege)
             }
         }
     }
@@ -265,56 +257,6 @@ struct FormField: View {
                 .padding()
                 .background(Color.gray.opacity(0.1))
                 .cornerRadius(10)
-        }
-    }
-}
-
-// MARK: - College Picker
-
-struct CollegePicker: View {
-    let colleges: [String]
-    @Binding var selection: String?
-    @Environment(\.dismiss) private var dismiss
-    @State private var searchText = ""
-    
-    var filteredColleges: [String] {
-        if searchText.isEmpty {
-            return colleges
-        }
-        return colleges.filter { $0.localizedCaseInsensitiveContains(searchText) }
-    }
-    
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(filteredColleges, id: \.self) { college in
-                    Button(action: {
-                        selection = college
-                        dismiss()
-                    }) {
-                        HStack {
-                            Text(college)
-                                .foregroundColor(.primary)
-                            Spacer()
-                            if selection == college {
-                                Image(systemName: "checkmark")
-                                    .foregroundColor(.tmOrange)
-                            }
-                        }
-                    }
-                }
-            }
-            .searchable(text: $searchText, prompt: "Search colleges")
-            .navigationTitle("Select College")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                    .foregroundColor(.tmOrange)
-                }
-            }
         }
     }
 }

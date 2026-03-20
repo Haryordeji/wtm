@@ -255,7 +255,7 @@ extension CloseFriendStatus {
 extension APIVenue {
     func toBar() -> Bar {
         Bar(
-            backendId: id,
+            id: id,
             name: name,
             address: address,
             neighborhood: neighborhood,

@@ -2,15 +2,46 @@ import { Request, Response } from 'express';
 import prisma from '../utils/prisma.util';
 
 // ============================================================================
-// GET VENUE RECOMMENDATIONS
+// HAVERSINE DISTANCE HELPER
+// Returns the great-circle distance between two coordinates in miles.
 // ============================================================================
+function haversineDistanceMiles(
+  lat1: number, lon1: number,
+  lat2: number, lon2: number
+): number {
+  const R = 3958.8; // Earth's radius in miles
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// ============================================================================
+// GET VENUE RECOMMENDATIONS
+//
+// Query params (both optional):
+//   lat  — user's current latitude  (float)
+//   lng  — user's current longitude (float)
+//
+// When lat/lng are provided, only venues within RADIUS_MILES are considered.
+// When omitted (no location permission yet), falls back to the full venue set
+// so the screen never shows empty.
+// ============================================================================
+const RADIUS_MILES = 3;
+const RECOMMENDATION_COUNT = 4;
+
 export const getRecommendations = async (req: Request, res: Response) => {
   try {
-    // Only surface venues that are operational and have valid coordinates
     const allVenues = await prisma.venue.findMany({
       where: {
         businessStatus: 'OPERATIONAL',
-        latitude: { not: undefined },
+        latitude:  { not: undefined },
         longitude: { not: undefined },
       },
       select: {
@@ -30,11 +61,47 @@ export const getRecommendations = async (req: Request, res: Response) => {
       },
     });
 
-    // Shuffle and take 4
-    const shuffled = allVenues.sort(() => Math.random() - 0.5);
-    const selected = shuffled.slice(0, 4);
+    // Parse optional location query params.
+    const userLat = req.query.lat ? parseFloat(req.query.lat as string) : null;
+    const userLng = req.query.lng ? parseFloat(req.query.lng as string) : null;
 
-    // Attach a placeholder matchPercentage until real recommendation logic exists
+    const hasValidCoords =
+      userLat !== null && userLng !== null &&
+      !isNaN(userLat) && !isNaN(userLng);
+
+    // Filter to venues within RADIUS_MILES when we have a user location.
+    // Fall back to the full set if coords are missing or invalid so the screen
+    // is never left empty just because location permission hasn't been granted.
+    let candidateVenues = allVenues;
+
+    if (hasValidCoords) {
+      const nearby = allVenues.filter((venue) => {
+        const dist = haversineDistanceMiles(
+          userLat!, userLng!,
+          venue.latitude, venue.longitude
+        );
+        return dist <= RADIUS_MILES;
+      });
+
+      // Only apply the geo-filter if it still leaves enough venues to fill
+      // the recommendation card list.  If the user is somewhere with very few
+      // bars (e.g. rural area, or seed data doesn't cover their city yet),
+      // gracefully widen back to the full set rather than showing <4 results.
+      if (nearby.length >= RECOMMENDATION_COUNT) {
+        candidateVenues = nearby;
+      } else {
+        console.log(
+          `Only ${nearby.length} venues within ${RADIUS_MILES} mi — ` +
+          `falling back to full set of ${allVenues.length}`
+        );
+      }
+    }
+
+    // Shuffle and take the top N.
+    const shuffled = candidateVenues.sort(() => Math.random() - 0.5);
+    const selected = shuffled.slice(0, RECOMMENDATION_COUNT);
+
+    // Placeholder matchPercentage until real recommendation scoring lands.
     const venuesWithMatch = selected.map((venue) => ({
       ...venue,
       matchPercentage: Math.floor(Math.random() * 36) + 60,

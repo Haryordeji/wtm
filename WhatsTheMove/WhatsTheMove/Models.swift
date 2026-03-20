@@ -6,8 +6,7 @@
 import Foundation
 
 struct Bar: Identifiable {
-    let id: UUID = UUID()
-    let backendId: String
+    let id: String          // backend UUID — stable across refreshes
     let name: String
     let address: String
     let neighborhood: String?

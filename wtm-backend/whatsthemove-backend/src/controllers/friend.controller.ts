@@ -37,6 +37,16 @@ export const getFriends = async (req: Request, res: Response) => {
       },
     });
 
+    // Batch-fetch all close friendships to avoid N+1 queries
+    const allCloseFriendships = await prisma.closeFriendship.findMany({
+      where: { OR: [{ requesterId: userId }, { addresseeId: userId }] },
+    });
+    const closeFriendshipByPeer = new Map<string, typeof allCloseFriendships[0]>();
+    for (const cf of allCloseFriendships) {
+      const peer = cf.requesterId === userId ? cf.addresseeId : cf.requesterId;
+      closeFriendshipByPeer.set(peer, cf);
+    }
+
     // Separate into categories
     const friends = [];
     const incomingRequests = [];
@@ -55,15 +65,7 @@ export const getFriends = async (req: Request, res: Response) => {
       };
 
       if (friendship.status === 'accepted') {
-        // Check close friend status for accepted friends
-        const closeFriendship = await prisma.closeFriendship.findFirst({
-          where: {
-            OR: [
-              { requesterId: userId, addresseeId: otherUser.id },
-              { requesterId: otherUser.id, addresseeId: userId },
-            ],
-          },
-        });
+        const closeFriendship = closeFriendshipByPeer.get(otherUser.id);
 
         let closeFriendStatus = 'none';
         if (closeFriendship) {

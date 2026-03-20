@@ -10,6 +10,7 @@ struct ProfileView: View {
     @State private var currentProfile: UserProfile?
     @State private var selectedUser: User? = nil
     @State private var showingSearch = false
+    @State private var showingEditProfile = false
     @State private var isLoading = false
     @State private var errorMessage: String?
 
@@ -47,7 +48,7 @@ struct ProfileView: View {
                         VStack(spacing: 20) {
                             profileHeader
 
-                            Button(action: {}) {
+                            Button(action: { showingEditProfile = true }) {
                                 Text("Edit Profile")
                                     .font(.headline)
                                     .foregroundColor(.tmOrange)
@@ -57,6 +58,9 @@ struct ProfileView: View {
                                     .cornerRadius(12)
                             }
                             .padding(.horizontal, 40)
+                            .sheet(isPresented: $showingEditProfile) {
+                                EditProfileView()
+                            }
 
                             if hasIncomingRequests {
                                 requestsSection
@@ -83,7 +87,9 @@ struct ProfileView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showingSearch) {
+            .sheet(isPresented: $showingSearch, onDismiss: {
+                Task { await loadData() }
+            }) {
                 UserSearchView(
                     friendshipIdMap: $friendshipIdMap,
                     closeFriendshipIdMap: $closeFriendshipIdMap
