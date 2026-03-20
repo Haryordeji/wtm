@@ -59,6 +59,7 @@ struct User: Identifiable {
 
 // MARK: - Current User Profile
 struct UserProfile {
+    var id: String
     var displayName: String
     var username: String
     var age: Int

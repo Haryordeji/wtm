@@ -276,6 +276,7 @@ extension APIVenue {
 extension APIUser {
     func toUserProfile() -> UserProfile {
         UserProfile(
+            id: id,
             displayName: "\(firstName) \(lastName)",
             username: handle,
             age: age,

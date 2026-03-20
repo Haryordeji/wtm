@@ -10,6 +10,7 @@ struct ProfileView: View {
     @State private var currentProfile: UserProfile?
     @State private var selectedUser: User? = nil
     @State private var showingSearch = false
+    @State private var showingQR = false
     @State private var showingEditProfile = false
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -94,6 +95,10 @@ struct ProfileView: View {
                             ProgressView()
                                 .scaleEffect(0.75)
                         }
+                        Button(action: { showingQR = true }) {
+                            Image(systemName: "qrcode")
+                                .foregroundColor(.tmOrange)
+                        }
                         Button(action: { showingSearch = true }) {
                             Image(systemName: "magnifyingglass")
                                 .foregroundColor(.tmOrange)
@@ -106,6 +111,10 @@ struct ProfileView: View {
                             .foregroundColor(.tmOrange)
                     }
                 }
+            }
+            .sheet(isPresented: $showingQR) {
+                QRCodeSheet()
+                    .environment(authManager)
             }
             .sheet(isPresented: $showingSearch, onDismiss: {
                 Task { await loadData() }
