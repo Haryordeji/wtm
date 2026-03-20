@@ -11,6 +11,7 @@ struct LoginView: View {
     @State private var phoneNumber = ""
     @State private var password = ""
     @State private var showingRegister = false
+    @State private var showPassword = false
     
     @Environment(AuthenticationManager.self) private var authManager
     
@@ -45,6 +46,7 @@ struct LoginView: View {
                             .padding()
                             .background(Color.gray.opacity(0.1))
                             .cornerRadius(10)
+                            .onChange(of: phoneNumber) { _, _ in authManager.clearError() }
                     }
                     
                     // Password
@@ -52,12 +54,26 @@ struct LoginView: View {
                         Text("Password")
                             .font(.subheadline)
                             .fontWeight(.medium)
-                        
-                        SecureField("Enter password", text: $password)
-                            .textContentType(.password)
-                            .padding()
-                            .background(Color.gray.opacity(0.1))
-                            .cornerRadius(10)
+                        HStack {
+                            if showPassword {
+                                TextField("Enter password", text: $password)
+                                    .textContentType(.password)
+                                    .onSubmit { login() }
+                                    .onChange(of: password) { _, _ in authManager.clearError() }
+                            } else {
+                                SecureField("Enter password", text: $password)
+                                    .textContentType(.password)
+                                    .onSubmit { login() }
+                                    .onChange(of: password) { _, _ in authManager.clearError() }
+                            }
+                            Button(action: { showPassword.toggle() }) {
+                                Image(systemName: showPassword ? "eye.slash" : "eye")
+                                    .foregroundColor(.gray)
+                            }
+                        }
+                        .padding()
+                        .background(Color.gray.opacity(0.1))
+                        .cornerRadius(10)
                     }
                     
                     // Error Message
@@ -113,7 +129,8 @@ struct LoginView: View {
     }
     
     private var canLogin: Bool {
-        !phoneNumber.isEmpty && !password.isEmpty
+        !phoneNumber.trimmingCharacters(in: .whitespaces).isEmpty &&
+        !password.trimmingCharacters(in: .whitespaces).isEmpty
     }
     
     private func login() {

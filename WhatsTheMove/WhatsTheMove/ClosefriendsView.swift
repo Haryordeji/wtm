@@ -131,7 +131,7 @@ struct CloseFriendsView: View {
                 }
             }
         }
-        .frame(height: 140)
+        .frame(minHeight: 120, idealHeight: 140)
         .background(Color.white)
     }
 

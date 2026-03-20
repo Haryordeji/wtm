@@ -18,6 +18,9 @@ struct RegisterView: View {
     @State private var college = ""
     @State private var selectedCollege: String?
     @State private var showingCollegePicker = false
+    @State private var showPassword = false
+    @State private var showConfirmPassword = false
+    @FocusState private var ageFieldFocused: Bool
     
     @Environment(\.dismiss) private var dismiss
     @Environment(AuthenticationManager.self) private var authManager
@@ -44,8 +47,10 @@ struct RegisterView: View {
                             title: "Phone Number",
                             text: $phoneNumber,
                             placeholder: "1234567890",
-                            keyboardType: .phonePad
+                            keyboardType: .phonePad,
+                            textContentType: .telephoneNumber
                         )
+                        .onChange(of: phoneNumber) { _, _ in authManager.clearError() }
                         
                         // Handle
                         FormField(
@@ -55,6 +60,7 @@ struct RegisterView: View {
                             autocapitalization: .never
                         )
                         .onChange(of: handle) { oldValue, newValue in
+                            authManager.clearError()
                             // Remove spaces and special characters
                             handle = newValue.filter { $0.isLetter || $0.isNumber || $0 == "_" }
                         }
@@ -65,14 +71,16 @@ struct RegisterView: View {
                             text: $firstName,
                             placeholder: "John"
                         )
-                        
+                        .onChange(of: firstName) { _, _ in authManager.clearError() }
+
                         // Last Name
                         FormField(
                             title: "Last Name",
                             text: $lastName,
                             placeholder: "Doe"
                         )
-                        
+                        .onChange(of: lastName) { _, _ in authManager.clearError() }
+
                         // Age
                         FormField(
                             title: "Age",
@@ -80,6 +88,8 @@ struct RegisterView: View {
                             placeholder: "22",
                             keyboardType: .numberPad
                         )
+                        .focused($ageFieldFocused)
+                        .onChange(of: age) { _, _ in authManager.clearError() }
                         
                         // College Picker
                         VStack(alignment: .leading, spacing: 8) {
@@ -106,24 +116,46 @@ struct RegisterView: View {
                             Text("Password")
                                 .font(.subheadline)
                                 .fontWeight(.medium)
-                            
-                            SecureField("Enter password", text: $password)
-                                .padding()
-                                .background(Color.gray.opacity(0.1))
-                                .cornerRadius(10)
+                            HStack {
+                                if showPassword {
+                                    TextField("Enter password", text: $password)
+                                        .textContentType(.newPassword)
+                                } else {
+                                    SecureField("Enter password", text: $password)
+                                        .textContentType(.newPassword)
+                                }
+                                Button(action: { showPassword.toggle() }) {
+                                    Image(systemName: showPassword ? "eye.slash" : "eye")
+                                        .foregroundColor(.gray)
+                                }
+                            }
+                            .padding()
+                            .background(Color.gray.opacity(0.1))
+                            .cornerRadius(10)
                         }
-                        
+
                         // Confirm Password
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Confirm Password")
                                 .font(.subheadline)
                                 .fontWeight(.medium)
-                            
-                            SecureField("Re-enter password", text: $confirmPassword)
-                                .padding()
-                                .background(Color.gray.opacity(0.1))
-                                .cornerRadius(10)
-                            
+                            HStack {
+                                if showConfirmPassword {
+                                    TextField("Re-enter password", text: $confirmPassword)
+                                        .textContentType(.newPassword)
+                                } else {
+                                    SecureField("Re-enter password", text: $confirmPassword)
+                                        .textContentType(.newPassword)
+                                }
+                                Button(action: { showConfirmPassword.toggle() }) {
+                                    Image(systemName: showConfirmPassword ? "eye.slash" : "eye")
+                                        .foregroundColor(.gray)
+                                }
+                            }
+                            .padding()
+                            .background(Color.gray.opacity(0.1))
+                            .cornerRadius(10)
+
                             if !confirmPassword.isEmpty && password != confirmPassword {
                                 Text("Passwords don't match")
                                     .font(.caption)
@@ -178,6 +210,11 @@ struct RegisterView: View {
                         dismiss()
                     }
                     .foregroundColor(.tmOrange)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { ageFieldFocused = false }
+                        .foregroundColor(.tmOrange)
                 }
             }
             .sheet(isPresented: $showingCollegePicker) {
@@ -243,17 +280,19 @@ struct FormField: View {
     let placeholder: String
     var keyboardType: UIKeyboardType = .default
     var autocapitalization: TextInputAutocapitalization = .words
-    
+    var textContentType: UITextContentType? = nil
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.subheadline)
                 .fontWeight(.medium)
-            
+
             TextField(placeholder, text: $text)
                 .keyboardType(keyboardType)
                 .textInputAutocapitalization(autocapitalization)
                 .autocorrectionDisabled()
+                .textContentType(textContentType)
                 .padding()
                 .background(Color.gray.opacity(0.1))
                 .cornerRadius(10)

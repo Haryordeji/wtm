@@ -17,6 +17,7 @@ struct EditProfileView: View {
     @State private var showingCollegePicker = false
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @FocusState private var ageFieldFocused: Bool
 
     init() {
         let profile = AuthenticationManager.shared.currentUser
@@ -60,6 +61,7 @@ struct EditProfileView: View {
                             placeholder: "22",
                             keyboardType: .numberPad
                         )
+                        .focused($ageFieldFocused)
 
                         VStack(alignment: .leading, spacing: 8) {
                             Text("College")
@@ -115,6 +117,11 @@ struct EditProfileView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
+                        .foregroundColor(.tmOrange)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { ageFieldFocused = false }
                         .foregroundColor(.tmOrange)
                 }
             }

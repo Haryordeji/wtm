@@ -79,6 +79,7 @@ struct UserProfileCard: View {
                     actionButtons
                         .padding(.horizontal, 30)
                         .padding(.bottom, 30)
+                        .disabled(isLoading)
                 }
             }
             .navigationTitle("Profile")

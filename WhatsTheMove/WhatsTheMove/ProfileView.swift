@@ -13,6 +13,7 @@ struct ProfileView: View {
     @State private var showingEditProfile = false
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var actionInFlight: String? = nil
 
     // Both maps keyed by backendId (the other user's UUID from the DB)
     @State private var friendshipIdMap: [String: String] = [:]       // backendId → friendshipId
@@ -46,6 +47,19 @@ struct ProfileView: View {
                 } else {
                     ScrollView {
                         VStack(spacing: 20) {
+                            if let msg = errorMessage {
+                                Text(msg)
+                                    .font(.footnote)
+                                    .foregroundColor(.white)
+                                    .multilineTextAlignment(.center)
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity)
+                                    .background(Color.red.opacity(0.85))
+                                    .cornerRadius(8)
+                                    .padding(.horizontal)
+                                    .onTapGesture { errorMessage = nil }
+                            }
+
                             profileHeader
 
                             Button(action: { showingEditProfile = true }) {
@@ -75,9 +89,15 @@ struct ProfileView: View {
             .navigationTitle("Profile")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: { showingSearch = true }) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundColor(.tmOrange)
+                    HStack(spacing: 8) {
+                        if isLoading {
+                            ProgressView()
+                                .scaleEffect(0.75)
+                        }
+                        Button(action: { showingSearch = true }) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundColor(.tmOrange)
+                        }
                     }
                 }
                 ToolbarItem(placement: .topBarLeading) {
@@ -174,7 +194,8 @@ struct ProfileView: View {
                         user: user,
                         requestType: .friend,
                         onAccept: { acceptFriendRequest(user) },
-                        onDecline: { declineFriendRequest(user) }
+                        onDecline: { declineFriendRequest(user) },
+                        isDisabled: actionInFlight != nil
                     )
                     Divider().padding(.leading, 70)
                 }
@@ -184,7 +205,8 @@ struct ProfileView: View {
                         user: user,
                         requestType: .closeFriend,
                         onAccept: { acceptCloseFriendRequest(user) },
-                        onDecline: { declineCloseFriendRequest(user) }
+                        onDecline: { declineCloseFriendRequest(user) },
+                        isDisabled: actionInFlight != nil
                     )
                     if user.id != incomingCloseFriendRequests.last?.id {
                         Divider().padding(.leading, 70)
@@ -349,6 +371,7 @@ struct ProfileView: View {
             closeFriendshipIdMap = newCloseFriendshipIdMap
 
         } catch {
+            errorMessage = error.localizedDescription
             print("Failed to fetch close friendships: \(error)")
         }
     }
@@ -361,55 +384,63 @@ struct ProfileView: View {
             return
         }
         Task {
+            actionInFlight = user.backendId
             do {
                 _ = try await APIClient.shared.acceptFriendRequest(friendshipId: friendshipId)
                 await loadData()
             } catch {
                 errorMessage = error.localizedDescription
             }
+            actionInFlight = nil
         }
     }
 
     private func declineFriendRequest(_ user: User) {
         guard let friendshipId = friendshipIdMap[user.backendId] else { return }
         Task {
+            actionInFlight = user.backendId
             do {
                 try await APIClient.shared.deleteFriendship(friendshipId: friendshipId)
                 await loadData()
             } catch {
                 errorMessage = error.localizedDescription
             }
+            actionInFlight = nil
         }
     }
 
     // MARK: - Close Friend Actions
 
     private func acceptCloseFriendRequest(_ user: User) {
-        guard let closeFriendshipId = closeFriendshipIdMap[user.backendId] else { // FIXED: was user.id.uuidString
+        guard let closeFriendshipId = closeFriendshipIdMap[user.backendId] else {
             print("No closeFriendshipId for \(user.displayName)")
             return
         }
         Task {
+            actionInFlight = user.backendId
             do {
                 _ = try await APIClient.shared.acceptCloseFriendRequest(closeFriendshipId: closeFriendshipId)
                 await loadData()
             } catch {
                 errorMessage = error.localizedDescription
             }
+            actionInFlight = nil
         }
     }
 
     private func declineCloseFriendRequest(_ user: User) {
-        guard let closeFriendshipId = closeFriendshipIdMap[user.backendId] else { // FIXED
+        guard let closeFriendshipId = closeFriendshipIdMap[user.backendId] else {
             return
         }
         Task {
+            actionInFlight = user.backendId
             do {
                 try await APIClient.shared.deleteCloseFriendship(closeFriendshipId: closeFriendshipId)
                 await loadData()
             } catch {
                 errorMessage = error.localizedDescription
             }
+            actionInFlight = nil
         }
     }
 
@@ -492,6 +523,7 @@ struct RequestRow: View {
     let requestType: RequestType
     let onAccept: () -> Void
     let onDecline: () -> Void
+    var isDisabled: Bool = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -523,6 +555,8 @@ struct RequestRow: View {
                         .background(Color.gray.opacity(0.15))
                         .clipShape(Circle())
                 }
+                .disabled(isDisabled)
+                .opacity(isDisabled ? 0.5 : 1)
 
                 Button(action: onAccept) {
                     Image(systemName: "checkmark")
@@ -533,6 +567,8 @@ struct RequestRow: View {
                         .background(Color.tmOrange)
                         .clipShape(Circle())
                 }
+                .disabled(isDisabled)
+                .opacity(isDisabled ? 0.5 : 1)
             }
         }
         .padding()

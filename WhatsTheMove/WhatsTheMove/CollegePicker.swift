@@ -16,6 +16,8 @@ struct CollegePicker: View {
     @Binding var selection: String?
     @Environment(\.dismiss) private var dismiss
     @State private var searchText = ""
+    @State private var showCustomField = false
+    @State private var customCollegeName = ""
 
     var filteredColleges: [String] {
         if searchText.isEmpty {
@@ -42,6 +44,39 @@ struct CollegePicker: View {
                             }
                         }
                     }
+                }
+
+                // Empty-state row when search returns nothing
+                if filteredColleges.isEmpty && !searchText.isEmpty {
+                    Text("No colleges match \"\(searchText)\"")
+                        .foregroundColor(.gray)
+                        .font(.subheadline)
+                        .listRowBackground(Color.clear)
+                }
+
+                // "Other" row — always visible at the bottom
+                Section {
+                    if showCustomField {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("Type your college name", text: $customCollegeName)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.words)
+                            Button("Use this college") {
+                                guard !customCollegeName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                                selection = customCollegeName.trimmingCharacters(in: .whitespaces)
+                                dismiss()
+                            }
+                            .foregroundColor(.tmOrange)
+                            .disabled(customCollegeName.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                    } else {
+                        Button("Other (not listed)") {
+                            showCustomField = true
+                        }
+                        .foregroundColor(.tmOrange)
+                    }
+                } header: {
+                    Text("Not on the list?")
                 }
             }
             .searchable(text: $searchText, prompt: "Search colleges")

@@ -15,6 +15,7 @@ struct UserSearchView: View {
     @State private var searchResults: [User] = []
     @State private var isSearching = false
     @State private var selectedUser: User? = nil
+    @State private var searchError: String? = nil
     
     @Environment(\.dismiss) private var dismiss
     
@@ -39,6 +40,7 @@ struct UserSearchView: View {
                         Button(action: {
                             searchText = ""
                             searchResults = []
+                            searchError = nil
                         }) {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundColor(.gray)
@@ -69,12 +71,18 @@ struct UserSearchView: View {
                     .frame(maxHeight: .infinity)
                 } else if searchResults.isEmpty {
                     VStack(spacing: 12) {
-                        Image(systemName: "person.slash")
+                        Image(systemName: searchError == nil ? "person.slash" : "wifi.slash")
                             .font(.system(size: 40))
                             .foregroundColor(.gray.opacity(0.5))
-                        Text("No users found")
+                        Text(searchError ?? "No users found")
                             .font(.headline)
                             .foregroundColor(.gray)
+                        if searchError != nil {
+                            Button("Retry") {
+                                Task { await performSearch() }
+                            }
+                            .foregroundColor(.tmOrange)
+                        }
                     }
                     .frame(maxHeight: .infinity)
                 } else {
@@ -100,8 +108,8 @@ struct UserSearchView: View {
                 if let index = searchResults.firstIndex(where: { $0.id == user.id }) {
                     UserProfileCard(
                         user: $searchResults[index],
-                        friendshipId: friendshipIdMap[user.id.uuidString],
-                        closeFriendshipId: closeFriendshipIdMap[user.id.uuidString],
+                        friendshipId: friendshipIdMap[user.backendId],
+                        closeFriendshipId: closeFriendshipIdMap[user.backendId],
                         onFriendshipChange: {
                             // Refresh search results
                             Task {
@@ -118,19 +126,22 @@ struct UserSearchView: View {
     private func performSearch() async {
         guard searchText.count >= 2 else {
             searchResults = []
+            searchError = nil
             return
         }
-        
+
         isSearching = true
-        
+        searchError = nil
+
         do {
             let results = try await APIClient.shared.searchUsers(query: searchText)
             searchResults = results.map { $0.toUser() }
         } catch {
             print("Search failed: \(error)")
+            searchError = error.localizedDescription
             searchResults = []
         }
-        
+
         isSearching = false
     }
 }
