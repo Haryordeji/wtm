@@ -18,8 +18,7 @@ export interface UserDemoProfile {
   userId: string;
   ageBucket: string | null;
   university: string | null;
-  highSchool: string | null;
-  employer: string | null;
+  industry: string | null;
   neighborhood: string | null;
 }
 
@@ -51,16 +50,14 @@ export function toUserDemoProfile(u: {
   id: string;
   age: number;
   college: string | null;
-  highSchool: string | null;
-  employer: string | null;
+  industry: string | null;
   neighborhood: string | null;
 }): UserDemoProfile {
   return {
     userId: u.id,
     ageBucket: ageBucket(u.age),
     university: u.college || null,
-    highSchool: u.highSchool || null,
-    employer: u.employer || null,
+    industry: u.industry || null,
     neighborhood: u.neighborhood || null,
   };
 }
@@ -71,7 +68,7 @@ export async function loadUserDemoProfiles(userIds: string[]): Promise<Map<strin
     where: { id: { in: userIds } },
     select: {
       id: true, age: true, college: true,
-      highSchool: true, employer: true, neighborhood: true,
+      industry: true, neighborhood: true,
     },
   });
   const out = new Map<string, UserDemoProfile>();
@@ -146,7 +143,7 @@ export async function computeCrowdScore(
     where: { id: userId },
     select: {
       id: true, age: true, college: true,
-      highSchool: true, employer: true, neighborhood: true,
+      industry: true, neighborhood: true,
     },
   });
   if (!userRow) return new Map();
@@ -198,7 +195,7 @@ export async function computeCrowdScoreDebug(
     where: { id: userId },
     select: {
       id: true, age: true, college: true,
-      highSchool: true, employer: true, neighborhood: true,
+      industry: true, neighborhood: true,
     },
   });
   const result = new Map<string, { sCrowd: number; pairwise: Array<{ peerId: string; affinity: number; fieldsUsed: number }> }>();

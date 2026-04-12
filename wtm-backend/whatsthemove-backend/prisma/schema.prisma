@@ -25,8 +25,8 @@ model User {
 
   // Recommendation engine demographics (Phase 1)
   // university is covered by `college`. age_bucket is derived from `age` at query time.
-  highSchool   String?  @map("high_school")
-  employer     String?
+  // `industry` and `neighborhood` are closed-set ids from constants/demographics.
+  industry     String?
   neighborhood String?
 
   createdAt    DateTime @default(now()) @map("created_at")

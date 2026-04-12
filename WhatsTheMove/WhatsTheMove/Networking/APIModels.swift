@@ -37,8 +37,7 @@ struct APIUser: Codable {
     let lastName: String
     let age: Int
     let college: String
-    let highSchool: String?
-    let employer: String?
+    let industry: String?
     let neighborhood: String?
     let createdAt: String
     let updatedAt: String
@@ -52,8 +51,7 @@ struct UpdateProfileRequest: Codable {
     let age: Int?
     let college: String?
     let handle: String?
-    let highSchool: String?
-    let employer: String?
+    let industry: String?
     let neighborhood: String?
 }
 
@@ -424,8 +422,7 @@ extension APIUser {
             username: handle,
             age: age,
             college: college,
-            highSchool: highSchool,
-            employer: employer,
+            industry: industry,
             neighborhood: neighborhood
         )
     }

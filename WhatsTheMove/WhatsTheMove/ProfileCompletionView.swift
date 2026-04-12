@@ -29,10 +29,9 @@ struct ProfileCompletionView: View {
 
     @State private var step: Step = .demographics
 
-    // Step 1 — demographics
-    @State private var highSchool: String = ""
-    @State private var employer: String = ""
-    @State private var neighborhood: String = ""
+    // Step 1 — demographics (closed-set dropdowns)
+    @State private var industryId: String? = nil
+    @State private var neighborhoodId: String? = nil
 
     // Steps 2 & 3 — answers keyed by question id (q1..q10)
     @State private var answers: [String: String] = [:]
@@ -130,13 +129,22 @@ struct ProfileCompletionView: View {
     private var demographicsStep: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("Helps us match you with the right crowd. All three are optional — skip anything you'd rather not share.")
+                Text("Helps us match you with the right crowd. Both are optional — skip anything you'd rather not share.")
                     .font(.subheadline)
                     .foregroundColor(.gray)
 
-                labeledField(title: "High school", text: $highSchool, placeholder: "e.g. Beverly Hills High")
-                labeledField(title: "Employer",    text: $employer,   placeholder: "e.g. Acme Corp")
-                labeledField(title: "Neighborhood", text: $neighborhood, placeholder: "e.g. Williamsburg")
+                dropdownField(
+                    title: "Industry",
+                    options: DemographicsCatalog.industries,
+                    selection: $industryId,
+                    placeholder: "Select your industry"
+                )
+                dropdownField(
+                    title: "Neighborhood",
+                    options: DemographicsCatalog.nycNeighborhoods,
+                    selection: $neighborhoodId,
+                    placeholder: "Select your neighborhood"
+                )
             }
             .padding(.horizontal, 24)
             .padding(.top, 8)
@@ -144,14 +152,31 @@ struct ProfileCompletionView: View {
         }
     }
 
-    private func labeledField(title: String, text: Binding<String>, placeholder: String) -> some View {
+    private func dropdownField(
+        title: String,
+        options: [DemographicOption],
+        selection: Binding<String?>,
+        placeholder: String
+    ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.subheadline)
                 .fontWeight(.medium)
-            TextField(placeholder, text: text)
-                .textInputAutocapitalization(.words)
-                .autocorrectionDisabled()
+
+            Menu {
+                Button("None") { selection.wrappedValue = nil }
+                ForEach(options) { option in
+                    Button(option.label) { selection.wrappedValue = option.id }
+                }
+            } label: {
+                HStack {
+                    Text(selectedLabel(for: selection.wrappedValue, in: options) ?? placeholder)
+                        .foregroundColor(selection.wrappedValue == nil ? .gray : .primary)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.caption)
+                        .foregroundColor(.gray)
+                }
                 .padding()
                 .background(Color.white)
                 .cornerRadius(10)
@@ -159,7 +184,13 @@ struct ProfileCompletionView: View {
                     RoundedRectangle(cornerRadius: 10)
                         .stroke(Color.gray.opacity(0.2), lineWidth: 1)
                 )
+            }
         }
+    }
+
+    private func selectedLabel(for id: String?, in options: [DemographicOption]) -> String? {
+        guard let id else { return nil }
+        return options.first(where: { $0.id == id })?.label
     }
 
     // Steps 2 & 3 — preferences
@@ -375,9 +406,7 @@ struct ProfileCompletionView: View {
     }
 
     private var canSkipDemographics: Bool {
-        highSchool.trimmingCharacters(in: .whitespaces).isEmpty &&
-        employer.trimmingCharacters(in: .whitespaces).isEmpty &&
-        neighborhood.trimmingCharacters(in: .whitespaces).isEmpty
+        industryId == nil && neighborhoodId == nil
     }
 
     private var canAdvance: Bool {
@@ -449,15 +478,11 @@ struct ProfileCompletionView: View {
 
         Task {
             do {
-                // 1. Demographics — only send fields the user actually filled in.
-                let hs  = highSchool.trimmingCharacters(in: .whitespaces)
-                let emp = employer.trimmingCharacters(in: .whitespaces)
-                let nb  = neighborhood.trimmingCharacters(in: .whitespaces)
-                if !hs.isEmpty || !emp.isEmpty || !nb.isEmpty {
+                // 1. Demographics — only send fields the user actually picked.
+                if industryId != nil || neighborhoodId != nil {
                     _ = try await APIClient.shared.updateProfile(
-                        highSchool:   hs.isEmpty  ? nil : hs,
-                        employer:     emp.isEmpty ? nil : emp,
-                        neighborhood: nb.isEmpty  ? nil : nb
+                        industry: industryId,
+                        neighborhood: neighborhoodId
                     )
                 }
 

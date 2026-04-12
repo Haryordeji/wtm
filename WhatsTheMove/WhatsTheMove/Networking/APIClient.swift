@@ -204,8 +204,7 @@ class APIClient {
         age: Int? = nil,
         college: String? = nil,
         handle: String? = nil,
-        highSchool: String? = nil,
-        employer: String? = nil,
+        industry: String? = nil,
         neighborhood: String? = nil
     ) async throws -> APIUser {
         let body = UpdateProfileRequest(
@@ -214,8 +213,7 @@ class APIClient {
             age: age,
             college: college,
             handle: handle,
-            highSchool: highSchool,
-            employer: employer,
+            industry: industry,
             neighborhood: neighborhood
         )
 

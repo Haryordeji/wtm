@@ -47,8 +47,7 @@ type FavoriteRow = {
     id: string;
     age: number;
     college: string | null;
-    highSchool: string | null;
-    employer: string | null;
+    industry: string | null;
     neighborhood: string | null;
     preferences: { responses: unknown } | null;
   };
@@ -58,8 +57,7 @@ function extractDemo(user: FavoriteRow['user']): Record<DemoField, string | null
   return {
     ageBucket: ageBucket(user.age),
     university: user.college || null,
-    highSchool: user.highSchool || null,
-    employer: user.employer || null,
+    industry: user.industry || null,
     neighborhood: user.neighborhood || null,
   };
 }
@@ -92,7 +90,7 @@ function buildOneProfile(favorites: FavoriteRow[]): BarProfileData {
       }
     }
 
-    // Demographics — skip nulls so a fan missing `employer` doesn't penalize
+    // Demographics — skip nulls so a fan missing `industry` doesn't penalize
     // the `university` row.
     const demo = extractDemo(fav.user);
     for (const field of DEMO_FIELDS) {
@@ -144,8 +142,7 @@ export async function buildBarProfiles(): Promise<BarProfileData[]> {
           id: true,
           age: true,
           college: true,
-          highSchool: true,
-          employer: true,
+          industry: true,
           neighborhood: true,
           preferences: { select: { responses: true } },
         },

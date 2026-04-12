@@ -22,11 +22,11 @@ export const MIN_EDGES_THRESHOLD = 10;
 // Demographic fields used by the crowd-affinity matrices. Order matters only
 // for debug output — lookups are by name. `university` maps to User.college
 // in the current schema; `ageBucket` is derived from User.age at read time.
+// `industry` and `neighborhood` are closed-set ids (see constants/demographics).
 export const DEMO_FIELDS = [
   'ageBucket',
   'university',
-  'highSchool',
-  'employer',
+  'industry',
   'neighborhood',
 ] as const;
 

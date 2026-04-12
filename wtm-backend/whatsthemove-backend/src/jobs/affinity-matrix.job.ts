@@ -49,23 +49,20 @@ export function ageBucket(age: number): string {
 type UserDemo = {
   ageBucket: string | null;
   university: string | null;
-  highSchool: string | null;
-  employer: string | null;
+  industry: string | null;
   neighborhood: string | null;
 };
 
 function userDemo(u: {
   age: number;
   college: string | null;
-  highSchool: string | null;
-  employer: string | null;
+  industry: string | null;
   neighborhood: string | null;
 }): UserDemo {
   return {
     ageBucket: ageBucket(u.age),
     university: u.college || null,
-    highSchool: u.highSchool || null,
-    employer: u.employer || null,
+    industry: u.industry || null,
     neighborhood: u.neighborhood || null,
   };
 }
@@ -78,13 +75,13 @@ export async function buildAffinityMatrices(): Promise<AffinityMatrixData[]> {
       requester: {
         select: {
           id: true, age: true, college: true,
-          highSchool: true, employer: true, neighborhood: true,
+          industry: true, neighborhood: true,
         },
       },
       addressee: {
         select: {
           id: true, age: true, college: true,
-          highSchool: true, employer: true, neighborhood: true,
+          industry: true, neighborhood: true,
         },
       },
     },
@@ -100,22 +97,19 @@ export async function buildAffinityMatrices(): Promise<AffinityMatrixData[]> {
   const counts: Record<DemoField, Record<string, Record<string, number>>> = {
     ageBucket: {},
     university: {},
-    highSchool: {},
-    employer: {},
+    industry: {},
     neighborhood: {},
   };
   const valueSets: Record<DemoField, Set<string>> = {
     ageBucket: new Set(),
     university: new Set(),
-    highSchool: new Set(),
-    employer: new Set(),
+    industry: new Set(),
     neighborhood: new Set(),
   };
   const fieldEdgeCounts: Record<DemoField, number> = {
     ageBucket: 0,
     university: 0,
-    highSchool: 0,
-    employer: 0,
+    industry: 0,
     neighborhood: 0,
   };
 

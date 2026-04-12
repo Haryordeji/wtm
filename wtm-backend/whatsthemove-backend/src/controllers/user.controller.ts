@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import prisma from '../utils/prisma.util';
+import { isValidIndustry, isValidNeighborhood } from '../constants/demographics';
 
 // ============================================================================
 // GET CURRENT USER PROFILE
@@ -18,8 +19,7 @@ export const getCurrentUser = async (req: Request, res: Response) => {
         lastName: true,
         age: true,
         college: true,
-        highSchool: true,
-        employer: true,
+        industry: true,
         neighborhood: true,
         createdAt: true,
         updatedAt: true,
@@ -53,7 +53,7 @@ export const getCurrentUser = async (req: Request, res: Response) => {
 export const updateCurrentUser = async (req: Request, res: Response) => {
   try {
     const userId = req.userId!;
-    const { firstName, lastName, age, college, handle, highSchool, employer, neighborhood } = req.body;
+    const { firstName, lastName, age, college, handle, industry, neighborhood } = req.body;
 
     // Build update data object with only provided fields
     const updateData: any = {};
@@ -71,9 +71,28 @@ export const updateCurrentUser = async (req: Request, res: Response) => {
       updateData.age = age;
     }
     if (college !== undefined) updateData.college = college;
-    if (highSchool !== undefined) updateData.highSchool = highSchool;
-    if (employer !== undefined) updateData.employer = employer;
-    if (neighborhood !== undefined) updateData.neighborhood = neighborhood;
+    if (industry !== undefined) {
+      if (industry !== null && !isValidIndustry(industry)) {
+        return res.status(400).json({
+          error: {
+            message: 'Invalid industry',
+            code: 'INVALID_INDUSTRY',
+          },
+        });
+      }
+      updateData.industry = industry;
+    }
+    if (neighborhood !== undefined) {
+      if (neighborhood !== null && !isValidNeighborhood(neighborhood)) {
+        return res.status(400).json({
+          error: {
+            message: 'Invalid neighborhood',
+            code: 'INVALID_NEIGHBORHOOD',
+          },
+        });
+      }
+      updateData.neighborhood = neighborhood;
+    }
     if (handle !== undefined) {
       // Validate handle format
       const handleRegex = /^[a-zA-Z0-9_]{3,30}$/;
@@ -122,8 +141,7 @@ export const updateCurrentUser = async (req: Request, res: Response) => {
         lastName: true,
         age: true,
         college: true,
-        highSchool: true,
-        employer: true,
+        industry: true,
         neighborhood: true,
         createdAt: true,
         updatedAt: true,
@@ -287,8 +305,7 @@ export const getUserById = async (req: Request, res: Response) => {
         lastName: true,
         age: true,
         college: true,
-        highSchool: true,
-        employer: true,
+        industry: true,
         neighborhood: true,
       },
     });
@@ -348,8 +365,7 @@ export const getUserById = async (req: Request, res: Response) => {
       displayName: `${user.firstName} ${user.lastName}`,
       age: user.age,
       college: user.college,
-      highSchool: user.highSchool,
-      employer: user.employer,
+      industry: user.industry,
       neighborhood: user.neighborhood,
       friendshipStatus,
       closeFriendStatus,

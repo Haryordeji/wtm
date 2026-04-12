@@ -123,9 +123,76 @@ struct UserProfile {
     var username: String
     var age: Int
     var college: String
-    var highSchool: String?
-    var employer: String?
+    var industry: String?
     var neighborhood: String?
+}
+
+// MARK: - Demographics Catalog
+// Mirrors `src/constants/demographics.ts` on the backend. Ids are the on-wire
+// values; labels are display-only. Keep the id strings in lockstep with the
+// server-side validator — reordering labels is fine, renaming ids is a
+// breaking change.
+
+struct DemographicOption: Identifiable, Hashable {
+    let id: String
+    let label: String
+}
+
+enum DemographicsCatalog {
+    static let industries: [DemographicOption] = [
+        .init(id: "finance",             label: "Finance"),
+        .init(id: "tech",                label: "Tech"),
+        .init(id: "law",                 label: "Law"),
+        .init(id: "consulting",          label: "Consulting"),
+        .init(id: "healthcare",          label: "Healthcare"),
+        .init(id: "media",               label: "Media"),
+        .init(id: "marketing_pr",        label: "Marketing / PR"),
+        .init(id: "real_estate",         label: "Real Estate"),
+        .init(id: "education",           label: "Education"),
+        .init(id: "nonprofit",           label: "Nonprofit"),
+        .init(id: "government",          label: "Government"),
+        .init(id: "arts_entertainment",  label: "Arts & Entertainment"),
+        .init(id: "hospitality",         label: "Hospitality"),
+        .init(id: "grad_school",         label: "Grad school"),
+        .init(id: "student",             label: "Student"),
+        .init(id: "other",               label: "Other"),
+    ]
+
+    static let nycNeighborhoods: [DemographicOption] = [
+        .init(id: "west_village",        label: "West Village"),
+        .init(id: "east_village",        label: "East Village"),
+        .init(id: "greenwich_village",   label: "Greenwich Village"),
+        .init(id: "lower_east_side",     label: "Lower East Side"),
+        .init(id: "soho",                label: "SoHo"),
+        .init(id: "tribeca",             label: "Tribeca"),
+        .init(id: "chelsea",             label: "Chelsea"),
+        .init(id: "flatiron",            label: "Flatiron"),
+        .init(id: "gramercy",            label: "Gramercy"),
+        .init(id: "midtown",             label: "Midtown"),
+        .init(id: "upper_east_side",     label: "Upper East Side"),
+        .init(id: "upper_west_side",     label: "Upper West Side"),
+        .init(id: "harlem",              label: "Harlem"),
+        .init(id: "financial_district",  label: "Financial District"),
+        .init(id: "williamsburg",        label: "Williamsburg"),
+        .init(id: "greenpoint",          label: "Greenpoint"),
+        .init(id: "bushwick",            label: "Bushwick"),
+        .init(id: "park_slope",          label: "Park Slope"),
+        .init(id: "dumbo",               label: "DUMBO"),
+        .init(id: "bed_stuy",            label: "Bed-Stuy"),
+        .init(id: "long_island_city",    label: "Long Island City"),
+        .init(id: "astoria",             label: "Astoria"),
+        .init(id: "other",               label: "Other"),
+    ]
+
+    static func industryLabel(for id: String?) -> String? {
+        guard let id else { return nil }
+        return industries.first(where: { $0.id == id })?.label
+    }
+
+    static func neighborhoodLabel(for id: String?) -> String? {
+        guard let id else { return nil }
+        return nycNeighborhoods.first(where: { $0.id == id })?.label
+    }
 }
 
 // MARK: - Preference Catalog
