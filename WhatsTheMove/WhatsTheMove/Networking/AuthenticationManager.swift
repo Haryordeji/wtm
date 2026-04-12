@@ -19,6 +19,9 @@ class AuthenticationManager {
     var currentUser: UserProfile?
     var isLoading: Bool = false
     var errorMessage: String?
+    // nil = unknown (not yet checked), false = missing, true = completed.
+    // Drives the profile-completion full-screen cover on app launch.
+    var preferencesCompleted: Bool? = nil
     
     private init() {
         // Check if user has a saved token
@@ -136,6 +139,30 @@ class AuthenticationManager {
         isAuthenticated = false
         currentUser = nil
         errorMessage = nil
+        preferencesCompleted = nil
+    }
+
+    // MARK: - Preference completion gate
+
+    @MainActor
+    func checkPreferencesStatus() async {
+        do {
+            _ = try await APIClient.shared.getPreferences()
+            preferencesCompleted = true
+        } catch APIError.notFound {
+            preferencesCompleted = false
+        } catch APIError.unauthorized {
+            logout()
+        } catch {
+            // Leave as unknown on transient errors so we don't force the user into
+            // the completion flow when the server happens to be unreachable.
+            print("checkPreferencesStatus failed: \(error)")
+        }
+    }
+
+    @MainActor
+    func markPreferencesCompleted() {
+        preferencesCompleted = true
     }
     
     // MARK: - Clear Error

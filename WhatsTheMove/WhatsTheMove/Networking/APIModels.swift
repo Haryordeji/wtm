@@ -37,6 +37,9 @@ struct APIUser: Codable {
     let lastName: String
     let age: Int
     let college: String
+    let highSchool: String?
+    let employer: String?
+    let neighborhood: String?
     let createdAt: String
     let updatedAt: String
 }
@@ -49,6 +52,9 @@ struct UpdateProfileRequest: Codable {
     let age: Int?
     let college: String?
     let handle: String?
+    let highSchool: String?
+    let employer: String?
+    let neighborhood: String?
 }
 
 struct SearchUsersResponse: Codable {
@@ -181,7 +187,7 @@ struct VenuesResponse: Codable {
     let venues: [APIVenue]
 }
 
-struct APIVenue: Codable {
+struct APIVenue: Codable, Identifiable {
     let id: String
     let name: String
     let address: String
@@ -195,7 +201,45 @@ struct APIVenue: Codable {
     let phoneNumber: String?
     let website: String?
     let openingHours: [String]?
-    let matchPercentage: Int
+    // Present only on /venues/recommendations; other endpoints (search, favorites
+    // include) do not compute it, so decoding must tolerate its absence.
+    let matchPercentage: Int?
+}
+
+// MARK: - Preferences
+
+struct APIPreferences: Codable {
+    let responses: [String: String]
+    let createdAt: String
+    let updatedAt: String
+}
+
+struct UpdatePreferencesRequest: Codable {
+    let responses: [String: String]
+}
+
+// MARK: - Favorite Bars
+
+struct APIFavoriteBar: Codable, Identifiable {
+    let id: String
+    let userId: String
+    let venueId: String
+    let rank: Int
+    let createdAt: String
+    let venue: APIVenue
+}
+
+struct FavoritesResponse: Codable {
+    let favorites: [APIFavoriteBar]
+}
+
+struct FavoriteBarInput: Codable {
+    let venueId: String
+    let rank: Int
+}
+
+struct UpdateFavoritesRequest: Codable {
+    let favorites: [FavoriteBarInput]
 }
 
 // MARK: - Mapping Extensions
@@ -268,7 +312,7 @@ extension APIVenue {
             phoneNumber: phoneNumber,
             website: website,
             openingHours: openingHours,
-            matchPercentage: matchPercentage
+            matchPercentage: matchPercentage ?? 0
         )
     }
 }
@@ -280,7 +324,10 @@ extension APIUser {
             displayName: "\(firstName) \(lastName)",
             username: handle,
             age: age,
-            college: college
+            college: college,
+            highSchool: highSchool,
+            employer: employer,
+            neighborhood: neighborhood
         )
     }
 }

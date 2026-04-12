@@ -4,6 +4,47 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Phase 3: iOS profile completion flow
+
+**Status:** ✅ Complete. `xcodebuild` succeeds for the simulator target with the new file registered in the Xcode project.
+
+**What changed:**
+
+1. **New backend endpoint `GET /api/venues/search?q=`** — `src/controllers/venue.controller.ts` + `src/routes/venue.routes.ts`. Substring match on name or neighborhood, case-insensitive, operational venues only, capped at 20 results, `q` must be ≥ 2 chars. Powers the favorite-bar picker in step 4 of the completion flow. Smoke-tested with curl (20 results for `?q=bar`, 400 for `?q=a`).
+
+2. **`Networking/APIModels.swift`** —
+   - `APIUser` + `UpdateProfileRequest` gained optional `highSchool`, `employer`, `neighborhood`.
+   - `APIVenue.matchPercentage` is now optional (only set by `/venues/recommendations`; absent from `/venues/search` and the `favorite-bars` venue include). `toBar()` substitutes `0` when nil so the existing `Bar` model stays non-optional.
+   - New DTOs: `APIPreferences`, `UpdatePreferencesRequest`, `APIFavoriteBar`, `FavoritesResponse`, `FavoriteBarInput`, `UpdateFavoritesRequest`.
+   - `APIVenue` now conforms to `Identifiable` so SwiftUI `ForEach` can iterate search results without explicit `id:` keypaths.
+
+3. **`Models.swift`** —
+   - `UserProfile` gained optional `highSchool`, `employer`, `neighborhood`; the `APIUser.toUserProfile()` mapper now passes them through.
+   - New `PreferenceOption`, `PreferenceQuestion`, and `PreferenceCatalog.questions` (10 entries). IDs mirror `src/constants/preferences.ts` on the backend exactly — labels are display-only. This is the source of truth for the question prompts shown to the user.
+
+4. **`Networking/APIClient.swift`** — new methods: `searchVenues(query:)`, `getPreferences()`, `updatePreferences(responses:)`, `getFavoriteBars()`, `updateFavoriteBars(_:)`. `updateProfile` gained the three demographic parameters. Swift's synthesized `Codable` for `UpdateProfileRequest` uses `encodeIfPresent` for optionals, so partial payloads don't clobber fields the user didn't touch.
+
+5. **`Networking/AuthenticationManager.swift`** — new tri-state `preferencesCompleted: Bool?` (nil = unknown, false = missing, true = done), `checkPreferencesStatus()` that swallows transient errors but translates 404 → `false`, and `markPreferencesCompleted()` for the completion-view success callback. `logout()` resets the flag back to `nil`.
+
+6. **New `ProfileCompletionView.swift`** — self-contained 4-step state machine, no `NavigationStack`:
+   - **Step 1 (demographics)** — three optional text fields (high school, employer, neighborhood). Always advanceable; `Skip` label when all empty, `Next` otherwise.
+   - **Steps 2 & 3 (preferences)** — question prompts with tappable option chips rendered by a custom `FlowLayout` so chips wrap naturally across widths. `Next` disabled until all 5 questions on the current page are answered. Selected chips use `tmOrange` fill, unselected use `tmOrange.opacity(0.1)`.
+   - **Step 4 (favorites)** — debounced venue search (300 ms, hits `/venues/search`), a `List` of selected picks with `.onMove` drag-to-reorder (ranked 1→5 in display order), a remove button per row, and a results scroll view that disables the add button once 5 are selected. Ranks are derived from array position at submit time. Fully skippable — empty array is sent to the backend which is a valid replace-all.
+   - Progress bar at the top (4 capsules). `Back` / `Next` buttons at the bottom; the final button reads "Skip & Finish" when the favorites list is empty, "Done" otherwise.
+   - **Submit** runs three API calls sequentially: demographics (only when at least one field is non-empty, using nil for empty fields so nothing gets clobbered), preferences upsert (all 10 required), favorites replace-all. On success, `fetchCurrentUser()` refreshes the cached profile, `markPreferencesCompleted()` flips the gate to true, and the view dismisses.
+
+7. **`MainTabView.swift`** — injects `AuthenticationManager` from the environment, calls `checkPreferencesStatus()` in `.task`, and presents `ProfileCompletionView` as a `fullScreenCover` when `preferencesCompleted == false`. `onChange` keeps the cover in sync if the flag flips during the session (e.g. after logout→re-login in the same process).
+
+8. **`ProfileView.swift`** — "Complete Profile" CTA (orange-filled button with sparkle icon) rendered below "Edit Profile" when `authManager.preferencesCompleted == false`. Presents the same `ProfileCompletionView` via its own `fullScreenCover` so users who skipped onboarding can return at any time.
+
+9. **`WhatsTheMove.xcodeproj/project.pbxproj`** — registered `ProfileCompletionView.swift` (file ref `AABB00082F9900000000AA08`, build file `AABB00092F9900000000AA09`) in the `WhatsTheMove` group and the Sources build phase.
+
+**Deliberately NOT touched:** `EditProfileView` (kept at its original 5-field form so the scope of the edit-profile sheet doesn't balloon — the demographic fields are owned by the completion flow for now), the recommendation algorithm, and the presence system.
+
+**Build verification:** `xcodebuild -project WhatsTheMove.xcodeproj -scheme WhatsTheMove -destination 'generic/platform=iOS Simulator' -configuration Debug build` → `** BUILD SUCCEEDED **`. Runtime flow was not exercised in the simulator this pass; code review + a clean type-check is the sign-off for Phase 3.
+
+---
+
 ## 2026-04-12 — Phase 2: Backend APIs for new user data
 
 **Status:** ✅ Complete. Dev server hot-reloaded and all endpoints verified with curl against local Postgres.

@@ -203,16 +203,22 @@ class APIClient {
         lastName: String? = nil,
         age: Int? = nil,
         college: String? = nil,
-        handle: String? = nil
+        handle: String? = nil,
+        highSchool: String? = nil,
+        employer: String? = nil,
+        neighborhood: String? = nil
     ) async throws -> APIUser {
         let body = UpdateProfileRequest(
             firstName: firstName,
             lastName: lastName,
             age: age,
             college: college,
-            handle: handle
+            handle: handle,
+            highSchool: highSchool,
+            employer: employer,
+            neighborhood: neighborhood
         )
-        
+
         return try await request(
             endpoint: "/users/me",
             method: "PUT",
@@ -291,7 +297,7 @@ class APIClient {
     }
     
     // MARK: - Venues
-    
+
     func getRecommendations(latitude: Double? = nil, longitude: Double? = nil) async throws -> [APIVenue] {
         var endpoint = "/venues/recommendations"
 
@@ -303,6 +309,45 @@ class APIClient {
 
         let response: VenuesResponse = try await request(endpoint: endpoint)
         return response.venues
+    }
+
+    func searchVenues(query: String) async throws -> [APIVenue] {
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let response: VenuesResponse = try await request(endpoint: "/venues/search?q=\(encoded)")
+        return response.venues
+    }
+
+    // MARK: - Preferences
+
+    // Throws APIError.notFound when the user hasn't completed the flow yet.
+    func getPreferences() async throws -> APIPreferences {
+        return try await request(endpoint: "/preferences")
+    }
+
+    func updatePreferences(responses: [String: String]) async throws -> APIPreferences {
+        let body = UpdatePreferencesRequest(responses: responses)
+        return try await request(
+            endpoint: "/preferences",
+            method: "PUT",
+            body: body
+        )
+    }
+
+    // MARK: - Favorite Bars
+
+    func getFavoriteBars() async throws -> [APIFavoriteBar] {
+        let response: FavoritesResponse = try await request(endpoint: "/favorite-bars")
+        return response.favorites
+    }
+
+    func updateFavoriteBars(_ favorites: [FavoriteBarInput]) async throws -> [APIFavoriteBar] {
+        let body = UpdateFavoritesRequest(favorites: favorites)
+        let response: FavoritesResponse = try await request(
+            endpoint: "/favorite-bars",
+            method: "PUT",
+            body: body
+        )
+        return response.favorites
     }
 }
 

@@ -12,6 +12,7 @@ struct ProfileView: View {
     @State private var showingSearch = false
     @State private var showingQR = false
     @State private var showingEditProfile = false
+    @State private var showingCompletion = false
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var actionInFlight: String? = nil
@@ -75,6 +76,26 @@ struct ProfileView: View {
                             .padding(.horizontal, 40)
                             .sheet(isPresented: $showingEditProfile) {
                                 EditProfileView()
+                            }
+
+                            if authManager.preferencesCompleted == false {
+                                Button(action: { showingCompletion = true }) {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "sparkles")
+                                        Text("Complete Profile")
+                                    }
+                                    .font(.headline)
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding()
+                                    .background(Color.tmOrange)
+                                    .cornerRadius(12)
+                                }
+                                .padding(.horizontal, 40)
+                                .fullScreenCover(isPresented: $showingCompletion) {
+                                    ProfileCompletionView()
+                                        .environment(authManager)
+                                }
                             }
 
                             if hasIncomingRequests {

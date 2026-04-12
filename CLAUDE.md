@@ -81,6 +81,12 @@ All `/api/*`. Auth: `Authorization: Bearer <jwt>`. Public: `/auth/*` and `/healt
 | POST | `/api/close-friends/accept/:closeFriendshipId` | yes | Accept |
 | DELETE | `/api/close-friends/:closeFriendshipId` | yes | Decline / cancel / remove |
 | GET | `/api/venues/recommendations?lat=&lng=` | yes | Top 4 venues. If `lat`/`lng` given, filters within 3 miles (Haversine); falls back to full set if <4 nearby. `matchPercentage` is currently random 60-95 |
+| GET | `/api/venues/search?q=` | yes | Substring search on name/neighborhood (≥2 chars, cap 20). Used by the favorite-bar picker |
+| GET | `/api/preferences` | yes | Returns `{ responses, createdAt, updatedAt }` or 404 `PREFERENCES_NOT_SET` |
+| PUT | `/api/preferences` | yes | Upsert `{ responses: { q1..q10 } }`. Validates every answer against the fixed option set |
+| GET | `/api/favorite-bars` | yes | Current user's ranked favorites (≤5) with venue details, ordered by rank asc |
+| PUT | `/api/favorite-bars` | yes | Replace-all `{ favorites: [{ venueId, rank }] }`. Validates rank 1–5, no duplicate ranks/venues, venue existence |
+| DELETE | `/api/favorite-bars/:venueId` | yes | Remove one favorite; shifts higher ranks down to keep 1..n contiguous |
 
 Error envelope: `{ error: { message, code } }`. iOS treats 401 as "clear keychain + logout".
 
@@ -89,12 +95,15 @@ Error envelope: `{ error: { message, code } }`. iOS treats 401 as "clear keychai
 ```
 TheMoveApp
 └── if isAuthenticated → MainTabView    else → LoginView (+ RegisterView sheet)
+    ├── ProfileCompletionView         [fullScreenCover when preferencesCompleted == false]
+    │   └── 4-step flow: demographics → prefs q1–q5 → prefs q6–q10 → favorite bars
     ├── RecommendationView           [tab 0 "For You"]
     │   └── Map (MapKit) + BarCard list
     ├── CloseFriendsView             [tab 1 "Close Friends"]
     │   └── Map placeholder + horizontal close-friend bubble row
     └── ProfileView                  [tab 2 "Profile"]
         ├── EditProfileView (sheet)
+        ├── ProfileCompletionView (fullScreenCover, shown when prefs missing)
         ├── QRCodeSheet (sheet) → QRScannerView → UserProfileCardWrapper
         ├── UserSearchView (sheet) → UserProfileCard
         └── UserProfileCard (sheet, friend/close-friend actions)
@@ -235,8 +244,8 @@ Complexity: O(|friends| × |bars|) for tier intersection (cacheable), O(|P(B)| �
 Phase checklist for the recommendation engine rollout. Tick as work lands.
 
 - [x] **Phase 1: Schema expansion** — `User` gained optional `highSchool`, `employer`, `neighborhood` (university stays as `college`; age_bucket is derived from `age` at query time, no schema change). Six new models added: `UserPreference` (1:1 with User, JSON `responses` keyed by question id), `FavoriteBar` (User × Venue with `rank` 1–5, unique on `(userId, venueId)` and `(userId, rank)`), `Presence` (active/historical check-ins with `enteredAt`/`lastSeenAt`/`active`, unique on `(userId, venueId, active)`, indexed on `(venueId, active)`), `AffinityMatrix` (one row per demographic field, JSON matrix, unique on `field`), `BarProfile` (1:1 with Venue, JSON preference + demographic distributions, `fanCount`). All FKs cascade. Migration: `20260412192836_add_recommendation_models`. Friend-tier precompute is deferred to Phase 6 (computed on demand for now).
-- [ ] **Phase 2: Backend APIs for new user data** — CRUD for demographics, preference questions/answers, favorite bars (ordered set up to 5).
-- [ ] **Phase 3: iOS profile completion flow** — onboarding screens for demographics, the 10 preference questions, and favorite bar picker. Gate first recommendation fetch on completion.
+- [x] **Phase 2: Backend APIs for new user data** — `/api/users/me` extended with `highSchool`/`employer`/`neighborhood`; `/api/preferences` (GET, PUT upsert w/ q1–q10 validation); `/api/favorite-bars` (GET, PUT replace-all, DELETE :venueId w/ rank shift).
+- [x] **Phase 3: iOS profile completion flow** — `ProfileCompletionView` 4-step state machine (demographics → prefs q1–q5 → prefs q6–q10 → favorite bars with drag-reorder). `AuthenticationManager.preferencesCompleted` (tri-state) drives a `fullScreenCover` from `MainTabView` on launch and a "Complete Profile" CTA in `ProfileView`. `PreferenceCatalog` in `Models.swift` mirrors the backend question/answer ids. New `GET /api/venues/search?q=` powers the favorite-bar picker.
 - [ ] **Phase 4: Presence system (backend)** — `Presence` table + heartbeat endpoint + `lastSeenAt` expiry semantics + query helpers for `P(B)`.
 - [ ] **Phase 5: Presence system (iOS)** — geofence detection with `GEOFENCE_RADIUS_M`, periodic heartbeat while inside, check-out on exit + grace period.
 - [ ] **Phase 6: Social signal computation** — friend-tier precompute (1st/2nd/3rd) + invalidation on friendship mutation + `S_social` query path.

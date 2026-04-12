@@ -120,3 +120,60 @@ export const getRecommendations = async (req: Request, res: Response) => {
     });
   }
 };
+
+// ============================================================================
+// SEARCH VENUES
+// ============================================================================
+// Used by the iOS favorite-bar picker. Substring match on name or neighborhood,
+// case-insensitive, operational venues only, capped at 20 results.
+export const searchVenues = async (req: Request, res: Response) => {
+  try {
+    const query = ((req.query.q as string) || '').trim();
+
+    if (query.length < 2) {
+      return res.status(400).json({
+        error: {
+          message: 'Search query must be at least 2 characters',
+          code: 'INVALID_QUERY',
+        },
+      });
+    }
+
+    const venues = await prisma.venue.findMany({
+      where: {
+        businessStatus: 'OPERATIONAL',
+        OR: [
+          { name:         { contains: query, mode: 'insensitive' } },
+          { neighborhood: { contains: query, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        id: true,
+        name: true,
+        address: true,
+        neighborhood: true,
+        latitude: true,
+        longitude: true,
+        rating: true,
+        totalRatings: true,
+        priceLevel: true,
+        types: true,
+        phoneNumber: true,
+        website: true,
+        openingHours: true,
+      },
+      take: 20,
+      orderBy: { name: 'asc' },
+    });
+
+    return res.json({ venues });
+  } catch (error) {
+    console.error('Search venues error:', error);
+    return res.status(500).json({
+      error: {
+        message: 'Failed to search venues',
+        code: 'SEARCH_FAILED',
+      },
+    });
+  }
+};
