@@ -22,6 +22,13 @@ model User {
   lastName     String   @map("last_name")
   age          Int
   college      String
+
+  // Recommendation engine demographics (Phase 1)
+  // university is covered by `college`. age_bucket is derived from `age` at query time.
+  highSchool   String?  @map("high_school")
+  employer     String?
+  neighborhood String?
+
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
@@ -30,6 +37,11 @@ model User {
   friendshipsReceived       Friendship[]      @relation("Addressee")
   closeFriendshipsRequested CloseFriendship[] @relation("CloseFriendRequester")
   closeFriendshipsReceived  CloseFriendship[] @relation("CloseFriendAddressee")
+
+  // Recommendation engine relations (Phase 1)
+  preferences  UserPreference?
+  favoriteBars FavoriteBar[]
+  presences    Presence[]
 
   @@map("users")
 }
@@ -115,7 +127,108 @@ model Venue {
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
+  // Recommendation engine relations (Phase 1)
+  favoritedBy FavoriteBar[]
+  presences   Presence[]
+  barProfile  BarProfile?
+
   @@map("venues")
+}
+
+// ============================================================================
+// USER PREFERENCE MODEL (Phase 1 — recommendation engine)
+// ============================================================================
+// Stores each user's answers to the 10 bar preference questions.
+// `responses` is shaped like { "q1": "dive_bar", "q2": "moderate_buzz", ... }
+// — keyed by question id, value is the chosen option id.
+model UserPreference {
+  id        String   @id @default(uuid())
+  userId    String   @unique @map("user_id")
+  responses Json
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+// ============================================================================
+// FAVORITE BAR MODEL (Phase 1 — recommendation engine)
+// ============================================================================
+// Each user picks up to 5 favorite bars, ranked 1 (most favorite) → 5.
+// Used to derive a bar's "fans" set and the rank-weighted fan profile.
+model FavoriteBar {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  venueId   String   @map("venue_id")
+  rank      Int
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, venueId])
+  @@unique([userId, rank])
+  @@map("favorite_bars")
+}
+
+// ============================================================================
+// PRESENCE MODEL (Phase 1 — recommendation engine)
+// ============================================================================
+// Ephemeral GPS-derived check-in. `active` flips false when the user leaves
+// the geofence (after PRESENCE_GRACE_MIN). The unique index prevents
+// duplicate active rows for the same (user, venue).
+model Presence {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  venueId    String   @map("venue_id")
+  enteredAt  DateTime @default(now()) @map("entered_at")
+  lastSeenAt DateTime @default(now()) @map("last_seen_at")
+  active     Boolean  @default(true)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, venueId, active])
+  @@index([venueId, active])
+  @@map("presences")
+}
+
+// ============================================================================
+// AFFINITY MATRIX MODEL (Phase 1 — recommendation engine)
+// ============================================================================
+// One row per demographic field (age_bucket, university, high_school,
+// employer, neighborhood). `data` is the full row-normalized co-occurrence
+// matrix M_f[x][y] = P(friend has y | I have x). Recomputed on a batch
+// schedule (nightly).
+model AffinityMatrix {
+  id         String   @id @default(uuid())
+  field      String
+  data       Json
+  computedAt DateTime @default(now()) @map("computed_at")
+
+  @@unique([field])
+  @@map("affinity_matrices")
+}
+
+// ============================================================================
+// BAR PROFILE MODEL (Phase 1 — recommendation engine)
+// ============================================================================
+// Precomputed aggregate "taste profile" for a venue, derived from its fans
+// (users who ranked it in their top 5). Recomputed when a fan's favorites
+// or profile changes.
+model BarProfile {
+  id                      String   @id @default(uuid())
+  venueId                 String   @unique @map("venue_id")
+  preferenceDistribution  Json     @map("preference_distribution")
+  demographicDistribution Json     @map("demographic_distribution")
+  fanCount                Int      @map("fan_count")
+  computedAt              DateTime @default(now()) @map("computed_at")
+
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@map("bar_profiles")
 }
 
 // ============================================================================
