@@ -19,6 +19,10 @@ struct RecommendationView: View {
     /// highlighted card in the list.
     @State private var selectedBar: Bar?
 
+    /// Friends currently checked in at bars, grouped by venueId. Powers the
+    /// "N friends here" badge on each card.
+    @State private var friendsByVenue: [String: [FriendPresence]] = [:]
+
     // MARK: - Dependencies
 
     @Environment(LocationManager.self) private var locationManager
@@ -114,7 +118,11 @@ struct RecommendationView: View {
         } else {
             VStack(spacing: 12) {
                 ForEach(bars) { bar in
-                    BarCard(bar: bar, isSelected: bar.id == selectedBar?.id)
+                    BarCard(
+                        bar: bar,
+                        isSelected: bar.id == selectedBar?.id,
+                        friendsHere: friendsByVenue[bar.id] ?? []
+                    )
                         .onTapGesture {
                             centerMap(on: bar)
                         }
@@ -171,6 +179,7 @@ struct RecommendationView: View {
                 withAnimation(.easeInOut(duration: 0.6)) {
                     cameraPosition = .region(computeRegion(for: bars))
                 }
+                await fetchFriendPresence()
             } catch let error as APIError {
                 errorMessage = error.errorDescription
             } catch {
@@ -179,6 +188,19 @@ struct RecommendationView: View {
 
             isLoading = false
         }
+
+    @MainActor
+    private func fetchFriendPresence() async {
+        do {
+            let response = try await APIClient.shared.getFriendsPresence()
+            friendsByVenue = Dictionary(grouping: response.friends, by: { $0.venue.venueId })
+        } catch {
+            // Non-fatal — the recommendations still render, just without
+            // social badges. Log and move on.
+            print("Failed to load friend presence: \(error)")
+            friendsByVenue = [:]
+        }
+    }
 
     // MARK: - Region Computation
 
@@ -210,6 +232,7 @@ struct RecommendationView: View {
 struct BarCard: View {
     let bar: Bar
     let isSelected: Bool
+    let friendsHere: [FriendPresence]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -220,6 +243,10 @@ struct BarCard: View {
                     Text(bar.address)
                         .font(.subheadline)
                         .foregroundColor(.gray)
+                    if !friendsHere.isEmpty {
+                        FriendsHereBadge(friends: friendsHere)
+                            .padding(.top, 2)
+                    }
                 }
                 Spacer()
                 Text("\(bar.matchPercentage)%")
@@ -239,6 +266,38 @@ struct BarCard: View {
         // Subtle scale pop when selected.
         .scaleEffect(isSelected ? 1.02 : 1.0)
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isSelected)
+    }
+}
+
+// MARK: - FriendsHereBadge
+
+struct FriendsHereBadge: View {
+    let friends: [FriendPresence]
+
+    private var label: String {
+        friends.count == 1 ? "1 friend here" : "\(friends.count) friends here"
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: -6) {
+                ForEach(friends.prefix(3)) { friend in
+                    Circle()
+                        .fill(Color.tmOrange)
+                        .frame(width: 18, height: 18)
+                        .overlay(
+                            Text(String(friend.firstName.prefix(1)))
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.white)
+                        )
+                        .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                }
+            }
+            Text(label)
+                .font(.caption)
+                .fontWeight(.medium)
+                .foregroundColor(.tmOrange)
+        }
     }
 }
 

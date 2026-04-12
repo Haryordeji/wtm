@@ -4,6 +4,48 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Phase 5: Presence system (iOS)
+
+**Status:** ✅ Complete. `xcodebuild` → `** BUILD SUCCEEDED **` for the simulator target.
+
+**What changed:**
+
+1. **`Networking/APIModels.swift`** — new presence DTOs: `PresenceUpdateRequest`, `CurrentVenue` (Codable, Equatable), `CurrentVenueResponse`, `VenuePresenceUser`/`VenuePresenceResponse`, `FriendPresenceVenue` (includes `latitude`/`longitude` — see backend note below), `FriendPresence`, `FriendsPresenceResponse`.
+
+2. **`Networking/APIClient.swift`** — three new methods:
+   - `updatePresence(latitude:longitude:) -> CurrentVenueResponse` — `POST /presence/update`
+   - `getVenuePresence(venueId:) -> VenuePresenceResponse`
+   - `getFriendsPresence() -> FriendsPresenceResponse`
+
+3. **`Networking/LocationManager.swift`** — expanded with the full heartbeat loop:
+   - New published `currentVenue: CurrentVenue?` so any view can check "am I at a bar right now?"
+   - `startPresenceMonitoring()` / `stopPresenceMonitoring()` (both `@MainActor`). Start kicks off `startUpdatingLocation`, `startMonitoringSignificantLocationChanges` (for background waking under Always authorization), a 60s foreground `Timer`, and fires an immediate heartbeat. Stop invalidates the timer, cancels significant-change monitoring, and clears `currentVenue`.
+   - Guarded with an `isMonitoringPresence` flag — calling start twice is a no-op, and if permission hasn't landed when start is called, the delegate's auth-change hook picks up and kicks the loop off the moment the user grants it.
+   - `sendHeartbeat()` (`@MainActor`) — reads `userLocation`, hits `/presence/update`, stores `currentVenue`. Swallows errors with a log so a transient failure doesn't kill the loop.
+   - `didUpdateLocations` now also fires a heartbeat while monitoring, so significant-change deliveries (which land here even when the app has been backgrounded for a while) check the user in/out without waiting for the next timer tick.
+   - `didChangeAuthorization` cleans up (invalidates timer, stops significant changes, clears `currentVenue`) when permission flips to denied/restricted.
+
+4. **`Networking/AuthenticationManager.swift`** — `logout()` now calls `LocationManager.shared.stopPresenceMonitoring()` so the next user doesn't inherit the previous session's venue state.
+
+5. **`MainTabView.swift`** — injects `LocationManager` from the environment and, in its existing `.task`, calls `locationManager.requestPermission()` + `locationManager.startPresenceMonitoring()` after the preferences check. This is the single entry point — no per-tab start/stop, so the loop lives for the entire authenticated session.
+
+6. **`RecommendationView.swift`** — added `friendsByVenue: [String: [FriendPresence]]` state. `fetchRecommendations()` chains `fetchFriendPresence()` which calls `/presence/friends` and groups the response by `venueId`. `BarCard` now takes a `friendsHere: [FriendPresence]` param and renders a new `FriendsHereBadge` (three overlapping initial-circles capped at 3, plus a "N friends here" label in `tmOrange`) below the address when non-empty. Failure is non-fatal — the recommendations still render, just without badges.
+
+7. **`ClosefriendsView.swift`** — full rewrite of the map panel. Replaced the "Map coming soon" placeholder with a real `Map(position:)` that plots custom `CloseFriendPin` annotations (orange circle with first initial + venue-name caption underneath) for each close friend currently out. `UserAnnotation()` shows the user's own dot. Camera auto-fits to all pins plus the user's location with `recenterMap()`. `loadAll()` fires the `/close-friends` and `/presence/friends` calls concurrently (`async let`), then client-side joins by filtering the friends-presence result against the close-friend id set. `CloseFriendBubble` in the bottom panel gained an `isOut` green dot for friends currently checked in somewhere.
+
+8. **`src/controllers/presence.controller.ts` (backend one-line extension)** — `getFriendsPresence` now selects `latitude`/`longitude` on the joined `venue` and includes them in the response. Needed because the iOS map can't plot a pin without coordinates, and `/presence/friends` was the one place we were returning venues without them. Controller was otherwise untouched.
+
+**Deliberately NOT touched:** the recommendation scoring (still random `matchPercentage`), the presence backend endpoints beyond the venue-coord select, and `ProfileCompletionView`.
+
+**Build verification:** `xcodebuild -project WhatsTheMove.xcodeproj -scheme WhatsTheMove -destination 'generic/platform=iOS Simulator' -configuration Debug build` → `** BUILD SUCCEEDED **`. Backend `npx tsc --noEmit` → clean. Runtime exercise was not done this pass — code-review + a clean build is the sign-off for Phase 5; a real end-to-end test needs a simulator with location spoofing (or two physical devices).
+
+**Architectural notes for later phases:**
+- The close-friend filter happens client-side. If this becomes expensive as close-friend counts grow, the cleanest fix is a `?scope=close` query param on `/presence/friends` that narrows the friendship lookup server-side — not a new endpoint.
+- `currentVenue` published on `LocationManager` is available for the recommendation engine's "exclude the bar I'm currently at" rule in Phase 9. Consumers can read it directly; no extra plumbing needed.
+- Background heartbeats rely on significant-change deliveries, which fire roughly every ~500m of movement. For tighter in-bar detection we'd need a proper `CLBeaconRegion` or `CLCircularRegion` per venue — deferred.
+
+---
+
 ## 2026-04-12 — Phase 4: Presence system (backend)
 
 **Status:** ✅ Complete. All curl tests green against the running dev server.

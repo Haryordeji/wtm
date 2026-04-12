@@ -136,6 +136,7 @@ class AuthenticationManager {
     @MainActor
     func logout() {
         APIClient.shared.logout()
+        LocationManager.shared.stopPresenceMonitoring()
         isAuthenticated = false
         currentUser = nil
         errorMessage = nil

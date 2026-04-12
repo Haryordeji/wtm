@@ -9,6 +9,7 @@ struct MainTabView: View {
     @State private var selectedTab = 0
     @State private var showingCompletion = false
     @Environment(AuthenticationManager.self) private var authManager
+    @Environment(LocationManager.self) private var locationManager
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -39,6 +40,8 @@ struct MainTabView: View {
             if authManager.preferencesCompleted == false {
                 showingCompletion = true
             }
+            locationManager.requestPermission()
+            locationManager.startPresenceMonitoring()
         }
         .onChange(of: authManager.preferencesCompleted) { _, newValue in
             if newValue == false { showingCompletion = true }

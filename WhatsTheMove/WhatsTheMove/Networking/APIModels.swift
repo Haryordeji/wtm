@@ -242,6 +242,55 @@ struct UpdateFavoritesRequest: Codable {
     let favorites: [FavoriteBarInput]
 }
 
+// MARK: - Presence
+
+struct PresenceUpdateRequest: Codable {
+    let latitude: Double
+    let longitude: Double
+}
+
+struct CurrentVenue: Codable, Equatable {
+    let venueId: String
+    let name: String
+    let enteredAt: String
+}
+
+struct CurrentVenueResponse: Codable {
+    let currentVenue: CurrentVenue?
+}
+
+struct VenuePresenceUser: Codable, Identifiable {
+    let userId: String
+    let handle: String
+    let firstName: String
+    let enteredAt: String
+    var id: String { userId }
+}
+
+struct VenuePresenceResponse: Codable {
+    let users: [VenuePresenceUser]
+    let count: Int
+}
+
+struct FriendPresenceVenue: Codable, Equatable {
+    let venueId: String
+    let name: String
+    let latitude: Double
+    let longitude: Double
+}
+
+struct FriendPresence: Codable, Identifiable, Equatable {
+    let userId: String
+    let handle: String
+    let firstName: String
+    let venue: FriendPresenceVenue
+    var id: String { userId }
+}
+
+struct FriendsPresenceResponse: Codable {
+    let friends: [FriendPresence]
+}
+
 // MARK: - Mapping Extensions
 
 extension APIUserWithStatus {

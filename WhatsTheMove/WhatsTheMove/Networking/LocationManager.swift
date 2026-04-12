@@ -5,6 +5,7 @@
 //  Observable wrapper around CLLocationManager.
 //  Requests Always authorization (MVP) and publishes the user's
 //  current coordinate so the map can react to it automatically.
+//  Also drives the presence heartbeat loop.
 //
 
 import Foundation
@@ -28,9 +29,15 @@ class LocationManager: NSObject {
     /// permission changes without touching the underlying manager directly.
     var authorizationStatus: CLAuthorizationStatus = .notDetermined
 
+    /// The venue the user is currently checked in at (set by presence heartbeat
+    /// responses). Nil when the user isn't within any venue's geofence.
+    var currentVenue: CurrentVenue?
+
     // MARK: - Private
 
     private let clManager = CLLocationManager()
+    private var heartbeatTimer: Timer?
+    private var isMonitoringPresence = false
 
     // MARK: - Init
 
@@ -65,6 +72,73 @@ class LocationManager: NSObject {
             break
         }
     }
+
+    /// Start the presence heartbeat loop. Called once after the user authenticates.
+    /// - Foreground: a 60-second `Timer` sends the heartbeat as long as we have
+    ///   a coordinate.
+    /// - Background: `startMonitoringSignificantLocationChanges` wakes the app
+    ///   on meaningful moves; the delegate callback pipes into the same
+    ///   `sendHeartbeat()` path.
+    /// If permission hasn't landed yet, the method still flips the monitoring
+    /// flag so the delegate's auth-change hook can kick things off when it does.
+    @MainActor
+    func startPresenceMonitoring() {
+        guard !isMonitoringPresence else { return }
+        isMonitoringPresence = true
+
+        switch clManager.authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse:
+            clManager.startUpdatingLocation()
+            clManager.startMonitoringSignificantLocationChanges()
+            scheduleHeartbeatTimer()
+            Task { await self.sendHeartbeat() }
+        default:
+            // Permission not yet granted — the delegate will start things up
+            // once the user answers the prompt.
+            break
+        }
+    }
+
+    /// Stop the heartbeat loop and clear the cached current venue. Called
+    /// during logout so the next user doesn't inherit the old state.
+    @MainActor
+    func stopPresenceMonitoring() {
+        isMonitoringPresence = false
+        heartbeatTimer?.invalidate()
+        heartbeatTimer = nil
+        clManager.stopMonitoringSignificantLocationChanges()
+        currentVenue = nil
+    }
+
+    // MARK: - Presence internals
+
+    @MainActor
+    private func scheduleHeartbeatTimer() {
+        heartbeatTimer?.invalidate()
+        // Timer fires on the main run loop; the closure hops into a Task to
+        // call the async heartbeat method.
+        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.sendHeartbeat()
+            }
+        }
+    }
+
+    @MainActor
+    private func sendHeartbeat() async {
+        guard isMonitoringPresence, let coord = userLocation else { return }
+        do {
+            let response = try await APIClient.shared.updatePresence(
+                latitude: coord.latitude,
+                longitude: coord.longitude
+            )
+            currentVenue = response.currentVenue
+        } catch {
+            // Non-fatal — server hiccups or transient auth issues shouldn't
+            // crash the loop. The next tick will retry.
+            print("Presence heartbeat failed: \(error)")
+        }
+    }
 }
 
 // MARK: - CLLocationManagerDelegate
@@ -77,10 +151,23 @@ extension LocationManager: CLLocationManagerDelegate {
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
             clManager.startUpdatingLocation()
+            // If startPresenceMonitoring() was called before permission landed,
+            // pick up where it left off now.
+            if isMonitoringPresence {
+                clManager.startMonitoringSignificantLocationChanges()
+                Task { @MainActor [weak self] in
+                    self?.scheduleHeartbeatTimer()
+                    await self?.sendHeartbeat()
+                }
+            }
         case .denied, .restricted:
             // Stop trying; surface this to the UI via authorizationStatus.
             clManager.stopUpdatingLocation()
+            clManager.stopMonitoringSignificantLocationChanges()
+            heartbeatTimer?.invalidate()
+            heartbeatTimer = nil
             userLocation = nil
+            currentVenue = nil
         default:
             break
         }
@@ -90,6 +177,15 @@ extension LocationManager: CLLocationManagerDelegate {
                          didUpdateLocations locations: [CLLocation]) {
         // Take the freshest fix.
         userLocation = locations.last?.coordinate
+
+        // Significant-change deliveries also land here — fire a heartbeat so
+        // the backend sees us move into/out of a geofence even if the app was
+        // backgrounded when the foreground timer was paused.
+        if isMonitoringPresence {
+            Task { @MainActor [weak self] in
+                await self?.sendHeartbeat()
+            }
+        }
     }
 
     func locationManager(_ manager: CLLocationManager,

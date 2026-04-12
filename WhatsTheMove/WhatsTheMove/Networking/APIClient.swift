@@ -349,6 +349,25 @@ class APIClient {
         )
         return response.favorites
     }
+
+    // MARK: - Presence
+
+    func updatePresence(latitude: Double, longitude: Double) async throws -> CurrentVenueResponse {
+        let body = PresenceUpdateRequest(latitude: latitude, longitude: longitude)
+        return try await request(
+            endpoint: "/presence/update",
+            method: "POST",
+            body: body
+        )
+    }
+
+    func getVenuePresence(venueId: String) async throws -> VenuePresenceResponse {
+        return try await request(endpoint: "/presence/venue/\(venueId)")
+    }
+
+    func getFriendsPresence() async throws -> FriendsPresenceResponse {
+        return try await request(endpoint: "/presence/friends")
+    }
 }
 
 // MARK: - Testing Helper

@@ -205,7 +205,7 @@ export const getFriendsPresence = async (req: Request, res: Response) => {
           select: { id: true, handle: true, firstName: true },
         },
         venue: {
-          select: { id: true, name: true },
+          select: { id: true, name: true, latitude: true, longitude: true },
         },
       },
       orderBy: { enteredAt: 'desc' },
@@ -215,7 +215,12 @@ export const getFriendsPresence = async (req: Request, res: Response) => {
       userId: p.user.id,
       handle: p.user.handle,
       firstName: p.user.firstName,
-      venue: { venueId: p.venue.id, name: p.venue.name },
+      venue: {
+        venueId: p.venue.id,
+        name: p.venue.name,
+        latitude: p.venue.latitude,
+        longitude: p.venue.longitude,
+      },
     }));
 
     return res.json({ friends });
