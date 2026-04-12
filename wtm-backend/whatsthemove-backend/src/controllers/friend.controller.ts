@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import prisma from '../utils/prisma.util';
+import { invalidateFriendTiers } from '../services/friend-tier-cache';
 
 // ============================================================================
 // GET ALL FRIENDS AND REQUESTS
@@ -252,6 +253,10 @@ export const acceptFriendRequest = async (req: Request, res: Response) => {
       data: { status: 'accepted' },
     });
 
+    // New edge — both users' tier sets are now stale.
+    invalidateFriendTiers(friendship.requesterId);
+    invalidateFriendTiers(friendship.addresseeId);
+
     return res.json({
       message: 'Friend request accepted',
       friendship: {
@@ -320,6 +325,11 @@ export const deleteFriendship = async (req: Request, res: Response) => {
     await prisma.friendship.delete({
       where: { id: friendshipId },
     });
+
+    // Edge removed — invalidate both sides. (Pending requests don't affect
+    // the graph but invalidating an empty-cache entry is a no-op anyway.)
+    invalidateFriendTiers(friendship.requesterId);
+    invalidateFriendTiers(friendship.addresseeId);
 
     return res.json({
       message: 'Friendship removed',

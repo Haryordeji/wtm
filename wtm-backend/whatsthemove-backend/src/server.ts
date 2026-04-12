@@ -9,6 +9,7 @@ import venueRoutes from './routes/venue.routes';
 import preferenceRoutes from './routes/preference.routes';
 import favoriteBarRoutes from './routes/favorite-bar.routes';
 import presenceRoutes from './routes/presence.routes';
+import debugRoutes from './routes/debug.routes';
 import { convertRequestToCamelCase } from './middleware/case-converter.middleware';
 import { startPresenceCleanupJob } from './jobs/presence-cleanup';
 
@@ -43,6 +44,10 @@ app.use('/api/venues', venueRoutes);
 app.use('/api/preferences', preferenceRoutes);
 app.use('/api/favorite-bars', favoriteBarRoutes);
 app.use('/api/presence', presenceRoutes);
+
+// Debug endpoints — gated inside the controllers to 404 in production, but
+// we mount them unconditionally so dev/staging don't need conditional wiring.
+app.use('/api/debug', debugRoutes);
 
 // 404 handler
 app.use((req, res) => {

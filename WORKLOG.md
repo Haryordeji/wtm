@@ -4,6 +4,48 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Phase 6: Social signal computation
+
+**Status:** ✅ Complete. Backend typecheck clean; hand-verified against a 4-user chain graph end-to-end.
+
+**What changed:**
+
+1. **`src/constants/recommendation.ts`** (new) — `W_SOCIAL = 0.60`, `W_CROWD = 0.30`, `W_BARFIT = 0.10`, `TAU = 3.0`, `DEGREE_WEIGHTS = [1.0, 0.4, 0.15] as const readonly [number, number, number]`. All reference-only for now; the scoring pipeline reads them.
+
+2. **`src/services/social-graph.service.ts`** (new):
+   - `computeFriendTiers(userId)` → three batched Prisma `friendship.findMany` calls (one per degree). Each query filters `status: 'accepted'` and matches `requesterId | addresseeId IN [anchors]` where anchors are the **previous** tier's members. The closer-tier subtraction happens in-memory: for each edge, I check which endpoint is "already known" (an anchor) and only the *other* endpoint becomes a candidate — with an extra guard that rejects candidates that are `userId` itself or already in a closer tier. This naturally handles the case where both endpoints of a tier-1→tier-1 edge are already friends (neither goes to tier 2), and the edges-connecting-tier-2-members-to-each-other case.
+   - `computeSocialScore(userId, barPresence: Map<venueId, userId[]>)` → awaits `getFriendTiers` (which hits the cache), then for each venue sums `DEGREE_WEIGHTS[d-1]` across present users, skipping self and users with no path within 3 hops. Returns `venueId → 1 - exp(-raw/TAU)`.
+   - **Module cycle note:** the service imports `getFriendTiers` from the cache, and the cache imports `computeFriendTiers` from the service. Node handles this fine because neither import is consumed at module-init time — both are function call bodies — but it's worth knowing if either file starts doing top-level work later.
+
+3. **`src/services/friend-tier-cache.ts`** (new) — in-memory `Map<string, FriendTiers>` with a 10-minute TTL check against `computedAt`. Exports `getFriendTiers(userId)` (cached-or-compute), `invalidateFriendTiers(userId)`, and `clearFriendTierCache()` for tests. Single-process only; swap for Redis if/when we scale out horizontally.
+
+4. **`src/controllers/friend.controller.ts`** — imports `invalidateFriendTiers` and calls it for *both* participants inside `acceptFriendRequest` (new edge appears) and `deleteFriendship` (edge removed). Pending-only deletes also invalidate, which is a no-op on a fresh cache entry — harmless, and it avoids branching on friendship status. Per the prompt: invalidate only the two directly-involved users; tier2/tier3 drift in their friends' caches is cleaned up by the 10-minute TTL.
+
+5. **`src/controllers/debug.controller.ts`** + **`src/routes/debug.routes.ts`** (both new) — `GET /api/debug/social-score?userId=<id>`. Auth-gated like everything else. First line: `if (NODE_ENV === 'production') return 404` — belt-and-suspenders so prod deploys can mount the route unconditionally without leaking. Loads all presences within grace, groups `userId[]` by `venueId`, calls `getFriendTiers` + `computeSocialScore`, and returns `{ userId, tierSizes, venues: [{ venueId, venueName, presentUserCount, tier1Count, tier2Count, tier3Count, rawSocial, sSocial }] }` sorted descending by `sSocial`. Mounted at `/api/debug` in `server.ts`.
+
+6. **`src/server.ts`** — imports `debugRoutes`, mounts at `/api/debug`. No other changes.
+
+**Curl verification:**
+
+Built a chain graph A — B — C — D (A friends with B, B friends with C, C friends with D). From A's perspective the expected tiers are `{B}`, `{C}`, `{D}`.
+
+- Placed **B at Pubkey**, **C at Landmarc**, **D at Bowery Electric** (three separate venues, one present user each). Hit `/debug/social-score?userId=<A>`:
+  - Pubkey: tier1=1, raw=1.0, S=`0.28346868942621073` → hand-calc `1 - exp(-1/3) = 0.2835` ✓
+  - Landmarc: tier2=1, raw=0.4, S=`0.12482668095705252` → `1 - exp(-0.4/3) = 0.1248` ✓
+  - Bowery: tier3=1, raw=0.15, S=`0.048770575499285984` → `1 - exp(-0.15/3) = 0.0488` ✓
+  - `tierSizes: { tier1: 1, tier2: 1, tier3: 1 }` — matches the chain.
+  - A stray Phase-4 test row (Beckett's Sports Bar with an unrelated user) correctly scored 0 across all tiers.
+
+- **Combined test:** heartbeat C and D at Pubkey (via the Phase-4 heartbeat endpoint — prior presences at other venues are left alone until grace, which is expected Phase-4 behavior). Pubkey now has B + C + D all present → raw = 1.0 + 0.4 + 0.15 = **1.55**, S = `1 - exp(-1.55/3) =` **0.4035**. ✓
+
+- **Invalidation test:** `DELETE /api/friends/<A-B friendship>` → re-hit debug for A → `tierSizes: { tier1: 0, tier2: 0, tier3: 0 }` and every venue's score dropped to 0. Cache was busted by the controller hook; if invalidation were broken, the 10-minute TTL would have kept the old chain-based tiers around and Pubkey would still have registered raw ≥ 0.4. ✓
+
+- **Error paths:** missing `userId` → 400 `MISSING_USER_ID`; non-existent user → 404 `USER_NOT_FOUND`.
+
+**Deliberately NOT touched:** `/api/venues/recommendations` still returns random `matchPercentage`. The scoring plumbing for real recommendations lands in Phase 9 alongside crowd + barfit.
+
+---
+
 ## 2026-04-12 — Phase 5: Presence system (iOS)
 
 **Status:** ✅ Complete. `xcodebuild` → `** BUILD SUCCEEDED **` for the simulator target.
