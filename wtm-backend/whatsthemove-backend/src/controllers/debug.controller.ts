@@ -2,7 +2,35 @@ import { Request, Response } from 'express';
 import prisma from '../utils/prisma.util';
 import { computeSocialScore } from '../services/social-graph.service';
 import { getFriendTiers } from '../services/friend-tier-cache';
+import {
+  computeCrowdScoreDebug,
+  loadAffinityMatrices,
+} from '../services/crowd-affinity.service';
+import { buildAffinityMatrices } from '../jobs/affinity-matrix.job';
 import { PRESENCE_GRACE_MIN } from '../constants/presence';
+import { DEMO_FIELDS } from '../constants/recommendation';
+
+// Shared helper: snapshot of live presences keyed by venueId. Used by every
+// debug scorer since they all need the same presence shape.
+async function loadPresenceSnapshot(): Promise<{
+  barPresence: Map<string, string[]>;
+  venueNames: Map<string, string>;
+}> {
+  const graceCutoff = new Date(Date.now() - PRESENCE_GRACE_MIN * 60 * 1000);
+  const presences = await prisma.presence.findMany({
+    where: { active: true, lastSeenAt: { gte: graceCutoff } },
+    include: { venue: { select: { id: true, name: true } } },
+  });
+  const barPresence = new Map<string, string[]>();
+  const venueNames = new Map<string, string>();
+  for (const p of presences) {
+    const bucket = barPresence.get(p.venueId);
+    if (bucket) bucket.push(p.userId);
+    else barPresence.set(p.venueId, [p.userId]);
+    venueNames.set(p.venueId, p.venue.name);
+  }
+  return { barPresence, venueNames };
+}
 
 // ============================================================================
 // GET /api/debug/social-score?userId=<id>
@@ -106,4 +134,98 @@ export const debugSocialScore = async (req: Request, res: Response) => {
     },
     venues,
   });
+};
+
+// ============================================================================
+// GET /api/debug/crowd-score?userId=<id>
+//
+// Dev-only. Returns per-venue S_crowd plus the raw pairwise affinities that
+// went into it, so we can hand-verify the matrix math.
+// ============================================================================
+export const debugCrowdScore = async (req: Request, res: Response) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(404).json({
+      error: { message: 'Not found', code: 'NOT_FOUND' },
+    });
+  }
+
+  const userId = (req.query.userId as string) || '';
+  if (!userId) {
+    return res.status(400).json({
+      error: { message: 'userId query param required', code: 'MISSING_USER_ID' },
+    });
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true },
+  });
+  if (!user) {
+    return res.status(404).json({
+      error: { message: 'User not found', code: 'USER_NOT_FOUND' },
+    });
+  }
+
+  const { barPresence, venueNames } = await loadPresenceSnapshot();
+  const matrices = await loadAffinityMatrices();
+  const debug = await computeCrowdScoreDebug(userId, barPresence);
+
+  const venues: Array<{
+    venueId: string;
+    venueName: string;
+    presentUserCount: number;
+    sCrowd: number;
+    pairwise: Array<{ peerId: string; affinity: number; fieldsUsed: number }>;
+  }> = [];
+  for (const [venueId, { sCrowd, pairwise }] of debug.entries()) {
+    venues.push({
+      venueId,
+      venueName: venueNames.get(venueId) || '(unknown)',
+      presentUserCount: barPresence.get(venueId)?.length ?? 0,
+      sCrowd,
+      pairwise,
+    });
+  }
+  venues.sort((a, b) => b.sCrowd - a.sCrowd);
+
+  const matrixSummary: Record<string, { values: number; edgeCount: number; sparseRows: number }> = {};
+  for (const field of DEMO_FIELDS) {
+    const m = matrices.get(field);
+    matrixSummary[field] = m
+      ? { values: m.values.length, edgeCount: m.edgeCount, sparseRows: m.sparseRows.length }
+      : { values: 0, edgeCount: 0, sparseRows: 0 };
+  }
+
+  return res.json({ userId, matrices: matrixSummary, venues });
+};
+
+// ============================================================================
+// POST /api/debug/rebuild-affinity
+//
+// Dev-only. Kicks off an immediate affinity matrix rebuild so you can test
+// without waiting for the nightly cron. Responds with the per-field summary.
+// ============================================================================
+export const debugRebuildAffinity = async (req: Request, res: Response) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(404).json({
+      error: { message: 'Not found', code: 'NOT_FOUND' },
+    });
+  }
+  try {
+    const matrices = await buildAffinityMatrices();
+    return res.json({
+      ok: true,
+      matrices: matrices.map((m) => ({
+        field: m.field,
+        values: m.values.length,
+        edgeCount: m.edgeCount,
+        sparseRows: m.sparseRows.length,
+      })),
+    });
+  } catch (err: any) {
+    console.error('[debug/rebuild-affinity] failed:', err);
+    return res.status(500).json({
+      error: { message: err?.message || 'rebuild failed', code: 'REBUILD_FAILED' },
+    });
+  }
 };

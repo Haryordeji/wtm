@@ -4,6 +4,58 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Phase 7: Crowd affinity (batch + query)
+
+**Status:** ✅ Complete. Backend typecheck clean; hand-verified matrices + crowd scores end-to-end against a K6 Princeton cohort and a mixed out-group probe.
+
+**What changed:**
+
+1. **`src/constants/recommendation.ts`** — added `MIN_EDGES_THRESHOLD = 10`, `DEMO_FIELDS = ['ageBucket', 'university', 'highSchool', 'employer', 'neighborhood'] as const`, and a `DemoField` helper type. All five fields are strings at rest; `ageBucket` is synthesized from `User.age` (no schema change) and `university` reads from `User.college`.
+
+2. **`src/jobs/affinity-matrix.job.ts`** (new) — `buildAffinityMatrices()`:
+   - Single Prisma query: all `accepted` friendships with both endpoints selected to pull the five demographic fields per user.
+   - For each edge, contribute **two** directed observations `(A.f, B.f)` and `(B.f, A.f)` to per-field count matrices. This makes the matrix directionally symmetric in expectation but still lets row normalization work correctly (each row sums independently). Edges where either side's field is null are skipped **for that field only** — a user missing `highSchool` still contributes to `ageBucket`.
+   - Row-normalize `C_f[x][y] / Σ_z C_f[x][z]`. If `Σ_z C_f[x][z] < MIN_EDGES_THRESHOLD`, the row is rewritten as a uniform `1/|values|` distribution and the key pushed into a `sparseRows[]` array for debug visibility.
+   - Stores each field as one upserted `AffinityMatrix` row, payload shape `{ field, values, rows, rowTotals, sparseRows, edgeCount }`. `rowTotals` + `sparseRows` aren't used at lookup time — they're only for the debug endpoint and for explaining the matrix to humans.
+   - Exports `ageBucket(age: number)` as a pure helper (reused by `crowd-affinity.service.ts`): `<25→'21-24'`, `<30→'25-29'`, `<35→'30-34'`, `<40→'35-39'`, else `'40+'`. Registration gates at 18+, so pre-21 ages get folded into the youngest bucket rather than creating a `<21` bucket that'd always be sparse.
+   - After upsert, calls `invalidateAffinityCache()` from the crowd service so the next request reloads from DB.
+   - **Scheduler:** `startAffinityMatrixJob(intervalMs = 24h)` fires a build immediately (non-blocking; `.catch()` logs) then `setInterval`s for nightly rebuilds. Wired into `server.ts` alongside `startPresenceCleanupJob`.
+   - **CLI:** `require.main === module` guard runs `buildAffinityMatrices()` + `process.exit()`. `package.json` got a new script `compute:affinity: ts-node src/jobs/affinity-matrix.job.ts`.
+   - **Module cycle:** the job imports `invalidateAffinityCache` from the crowd service, and the crowd service imports `AffinityMatrixData` + `ageBucket` from the job. Same pattern as Phase 6 (service ↔ cache): safe because both sides only consume the imports inside function bodies, never at module-init time. Noted here for future refactoring awareness.
+
+3. **`src/services/crowd-affinity.service.ts`** (new):
+   - `loadAffinityMatrices(force?)` — pulls all rows from the `AffinityMatrix` table into a `Map<DemoField, AffinityMatrixData>`, cached in a module-level `let cache: MatrixMap | null`. First call after boot or after `invalidateAffinityCache()` re-reads from DB.
+   - `pairwiseAffinity(u, v, matrices)` — implements spec §4.3 but with a pragmatic twist: the denominator `|F|` is the count of fields where **both** users have a non-null value AND the matrix has at least one observed value. Users with missing demographics aren't penalized to zero — they're averaged over whatever fields overlap. `M_f[x][y]` lookup: if the row isn't in the matrix (user has a novel value nobody's been observed with), fall back to uniform `1/|values|`, same shape as the sparse-row treatment. If the matrix itself is empty, the field is skipped entirely. Returns `{ affinity, fieldsUsed }`.
+   - `computeCrowdScore(userId, barPresence, matrices?)` — loads the requesting user's demographic profile, batches a single `prisma.user.findMany({ id: { in: [...peers] } })` across *all* venues in the snapshot so there's exactly one DB hit no matter how many bars are in play, then per-venue averages `pairwiseAffinity` over present users (excluding self). `|P(B)| = 0 → 0` per spec §4.4.
+   - `computeCrowdScoreDebug(userId, barPresence)` — same shape but returns the full per-peer pairwise breakdown for the debug endpoint.
+
+4. **`src/controllers/debug.controller.ts`** — added `debugCrowdScore` (GET) and `debugRebuildAffinity` (POST). Both gate on `NODE_ENV === 'production' → 404`. The crowd-score handler reuses a new shared `loadPresenceSnapshot()` helper that builds the `venueId → userIds[]` map + a venue-name lookup from `prisma.presence.findMany({ active, lastSeenAt >= graceCutoff })` — same presence shape already used by `debugSocialScore`, now DRY'd out. Response includes `{ userId, matrices: { field: { values, edgeCount, sparseRows } }, venues: [{ venueId, venueName, presentUserCount, sCrowd, pairwise: [{ peerId, affinity, fieldsUsed }] }] }` sorted descending by `sCrowd`. `debugRebuildAffinity` kicks off an immediate `buildAffinityMatrices()` and returns the same per-field summary — saves a 24h wait during integration testing.
+
+5. **`src/routes/debug.routes.ts`** — registered `GET /crowd-score` and `POST /rebuild-affinity` under the existing auth-gated `/api/debug` router.
+
+6. **`src/server.ts`** — imported + called `startAffinityMatrixJob()` inside the `listen` callback alongside `startPresenceCleanupJob`.
+
+**Verification:**
+
+- `npx tsc --noEmit` clean (no errors).
+- **Smoke test:** registered a single NYU/28yo user, hit `POST /api/debug/rebuild-affinity` → 5 matrices returned, all rows sparse (only 6 pre-existing test friendships in the DB). `GET /api/debug/crowd-score?userId=<nyuUser>` returned `sCrowd = 0.375` for each bar with presence — matches hand calc: (uniform `1/2` for ageBucket + uniform `1/4` for university) / 2 = 0.375.
+- **Dense matrix test:** registered 6 new users (Princeton, age 28) and fully connected them into a K6 friendship graph (15 undirected edges = 30 observations). Rebuilt matrices. Verified via direct Prisma query:
+  - `university` matrix: `values=[Columbia, Harvard, NYU, Princeton, U]`, `Princeton.rowTotal=30`, `Princeton → Princeton = 1.0`, all four other rows sparse (totals 1–6), served as uniform 1/5.
+  - `ageBucket` matrix: `values=[21-24, 25-29]`, `25-29.rowTotal=36`, `25-29 → 25-29 = 1.0`, `21-24` row sparse (total 6), uniform 1/2.
+- **In-group crowd score:** placed P2, P3, P4 at Pubkey via `POST /api/presence/update`. Queried `GET /crowd-score?userId=P1` → `sCrowd = 1.0` on Pubkey, every per-peer affinity = 1.0. Matches: (M[Princeton][Princeton]=1 + M[25-29][25-29]=1) / 2 = 1.0.
+- **Out-group crowd score:** same presence snapshot, queried from the NYU test user → `sCrowd = 0.6` on Pubkey with per-peer affinity = 0.6. Matches: (uniform 1/5 for NYU row + M[25-29][25-29]=1) / 2 = 0.6. ✓
+- Error paths: missing `userId` → 400 `MISSING_USER_ID`; unknown user → 404 `USER_NOT_FOUND`.
+- The recommendations endpoint still uses the placeholder random `matchPercentage` — untouched, as planned. Phase 9 is when the three components get bolted onto `/api/venues/recommendations`.
+
+**Notes / things to watch:**
+
+- The matrix cache is single-process in-memory, same pattern as the friend-tier cache. Both will need to move to Redis when we go horizontal.
+- `computeCrowdScore` currently does a `user.findUnique` for the requester on every call. When Phase 9 wires this into the recommendations endpoint, the controller already has the user profile in memory — we should switch to an overload that accepts a pre-loaded `UserDemoProfile` to skip that round trip.
+- `MIN_EDGES_THRESHOLD = 10` is low for production but correct for the test dataset. With real traffic, a value that low will let noisy rows through — we'll want to re-tune once the affinity matrix has been running for a week or two on live data.
+- The affinity job's initial-build-on-boot logs its own timings so it's visible in the dev server startup stream. No user-facing metrics yet; we should hook this into whatever observability stack Phase 10+ lands.
+
+---
+
 ## 2026-04-12 — Phase 6: Social signal computation
 
 **Status:** ✅ Complete. Backend typecheck clean; hand-verified against a 4-user chain graph end-to-end.

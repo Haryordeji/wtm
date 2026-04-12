@@ -12,6 +12,7 @@ import presenceRoutes from './routes/presence.routes';
 import debugRoutes from './routes/debug.routes';
 import { convertRequestToCamelCase } from './middleware/case-converter.middleware';
 import { startPresenceCleanupJob } from './jobs/presence-cleanup';
+import { startAffinityMatrixJob } from './jobs/affinity-matrix.job';
 
 // Load environment variables
 dotenv.config();
@@ -75,4 +76,5 @@ app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
   console.log(`📍 Environment: ${process.env.NODE_ENV || 'development'}`);
   startPresenceCleanupJob();
+  startAffinityMatrixJob();
 });
