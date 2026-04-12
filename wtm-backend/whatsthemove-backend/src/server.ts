@@ -6,6 +6,8 @@ import userRoutes from './routes/user.routes';
 import friendRoutes from './routes/friend.routes';
 import closeFriendRoutes from './routes/close-friend.routes';
 import venueRoutes from './routes/venue.routes';
+import preferenceRoutes from './routes/preference.routes';
+import favoriteBarRoutes from './routes/favorite-bar.routes';
 import { convertRequestToCamelCase } from './middleware/case-converter.middleware';
 
 // Load environment variables
@@ -36,6 +38,8 @@ app.use('/api/users', userRoutes);
 app.use('/api/friends', friendRoutes);
 app.use('/api/close-friends', closeFriendRoutes);
 app.use('/api/venues', venueRoutes);
+app.use('/api/preferences', preferenceRoutes);
+app.use('/api/favorite-bars', favoriteBarRoutes);
 
 // 404 handler
 app.use((req, res) => {

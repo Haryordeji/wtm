@@ -4,6 +4,39 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Phase 2: Backend APIs for new user data
+
+**Status:** ✅ Complete. Dev server hot-reloaded and all endpoints verified with curl against local Postgres.
+
+**What changed:**
+
+1. **`src/controllers/user.controller.ts`** — `getCurrentUser`, `updateCurrentUser`, and `getUserById` now expose `highSchool`, `employer`, `neighborhood`. `updateCurrentUser` passes them straight through (plain optional strings, no validation beyond the existing body parsing). `getUserById` includes them in the response alongside `friendshipStatus`/`closeFriendStatus`.
+
+2. **`src/constants/preferences.ts`** (new) — source of truth for the 10 bar preference questions. Exports `PREFERENCE_QUESTIONS` (q1–q10 → allowed answer ids), `PREFERENCE_QUESTION_IDS`, and `validatePreferenceResponses(responses)`. Validator rejects: non-object, missing any q1–q10, unknown keys, and values outside the allowed answer set.
+
+3. **`src/controllers/preference.controller.ts`** + **`src/routes/preference.routes.ts`** (new) — auth-gated `/api/preferences`:
+   - `GET /` → `{ responses, createdAt, updatedAt }` or 404 `PREFERENCES_NOT_SET`.
+   - `PUT /` → `prisma.userPreference.upsert` keyed on `userId`. Invalid bodies return 400 `INVALID_PREFERENCES` with validator errors joined by `; `.
+
+4. **`src/controllers/favorite-bar.controller.ts`** + **`src/routes/favorite-bar.routes.ts`** (new) — auth-gated `/api/favorite-bars`:
+   - `GET /` → favorites ordered by rank asc, each with `include: { venue: true }`.
+   - `PUT /` → replace-all semantics. Validates array shape, length ≤ 5, each item has `venueId` + integer `rank` (1–5), no duplicate ranks, no duplicate venues, and every `venueId` exists. Then runs `$transaction([deleteMany, createMany])` so the user is never left empty on a mid-write failure.
+   - `DELETE /:venueId` → looks up by `userId_venueId` composite, then in a transaction deletes the row and shifts higher-ranked rows down one at a time in **ascending rank order**. Doing this row-by-row instead of a single `updateMany` avoids transient collisions on the `(userId, rank)` unique index — each step's new rank is the slot vacated by the prior step.
+
+5. **`src/server.ts`** — imported and mounted the two new route files at `/api/preferences` and `/api/favorite-bars`.
+
+**Curl verification (all green):**
+
+- Registered a fresh user, `PUT /api/users/me` with `highSchool`/`employer`/`neighborhood` → returned, `GET /api/users/me` confirmed.
+- `GET /api/preferences` → 404 `PREFERENCES_NOT_SET`; `PUT` with all 10 valid → 200; `PUT` same body again → 200 with stable `createdAt` (idempotent upsert).
+- `PUT /api/preferences` missing `q5` → 400 `missing answer for q5`. Bad answer for q1 → 400 with the allowed-answer list echoed.
+- `PUT /api/favorite-bars` with 2 venues → 200 with venue details. `rank=6` → 400 `INVALID_RANK`. Duplicate ranks → `DUPLICATE_RANKS`. Duplicate venues → `DUPLICATE_VENUES`. 6 items → `TOO_MANY_FAVORITES`.
+- Set 3 favorites `[v1:1, v2:2, v3:3]`, `DELETE v1`, then `GET` → `[v2:1, v3:2]`. Rank shift correct.
+
+**No iOS changes, no schema changes.** Phase 2 marked done in `CLAUDE.md`.
+
+---
+
 ## 2026-04-12 — Phase 1: Schema expansion
 
 **Status:** ✅ Complete. Migration applied cleanly to local Postgres, Prisma client regenerated.
