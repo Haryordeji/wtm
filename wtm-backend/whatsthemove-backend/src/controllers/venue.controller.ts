@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import prisma from '../utils/prisma.util';
+import { getRecommendations as scoreRecommendations } from '../services/recommendation.service';
 
 // ============================================================================
 // HAVERSINE DISTANCE HELPER
@@ -25,91 +26,47 @@ function haversineDistanceMiles(
 // ============================================================================
 // GET VENUE RECOMMENDATIONS
 //
-// Query params (both optional):
-//   lat  — user's current latitude  (float)
-//   lng  — user's current longitude (float)
+// Query params (all optional):
+//   lat    — user's current latitude  (float)
+//   lng    — user's current longitude (float)
+//   limit  — max venues to return (default 10, clamped [1, 50])
+//   legacy — if "true", return the pre-scoring-engine random placeholder
+//            output for comparison. Useful for A/B eyeballing while the
+//            new ranking beds in.
 //
-// When lat/lng are provided, only venues within RADIUS_MILES are considered.
-// When omitted (no location permission yet), falls back to the full venue set
-// so the screen never shows empty.
+// Production path delegates to `recommendation.service.getRecommendations`,
+// which combines S_social + S_crowd + S_barfit per spec §6.
 // ============================================================================
-const RADIUS_MILES = 3;
-const RECOMMENDATION_COUNT = 4;
+const LEGACY_RADIUS_MILES = 3;
+const LEGACY_COUNT = 4;
 
 export const getRecommendations = async (req: Request, res: Response) => {
   try {
-    const allVenues = await prisma.venue.findMany({
-      where: {
-        businessStatus: 'OPERATIONAL',
-        latitude:  { not: undefined },
-        longitude: { not: undefined },
-      },
-      select: {
-        id: true,
-        name: true,
-        address: true,
-        neighborhood: true,
-        latitude: true,
-        longitude: true,
-        rating: true,
-        totalRatings: true,
-        priceLevel: true,
-        types: true,
-        phoneNumber: true,
-        website: true,
-        openingHours: true,
-      },
-    });
+    const userId = req.userId!;
 
-    // Parse optional location query params.
-    const userLat = req.query.lat ? parseFloat(req.query.lat as string) : null;
-    const userLng = req.query.lng ? parseFloat(req.query.lng as string) : null;
+    const userLat = req.query.lat ? parseFloat(req.query.lat as string) : NaN;
+    const userLng = req.query.lng ? parseFloat(req.query.lng as string) : NaN;
+    const hasValidCoords = !isNaN(userLat) && !isNaN(userLng);
 
-    const hasValidCoords =
-      userLat !== null && userLng !== null &&
-      !isNaN(userLat) && !isNaN(userLng);
-
-    // Filter to venues within RADIUS_MILES when we have a user location.
-    // Fall back to the full set if coords are missing or invalid so the screen
-    // is never left empty just because location permission hasn't been granted.
-    let candidateVenues = allVenues;
-
-    if (hasValidCoords) {
-      const nearby = allVenues.filter((venue) => {
-        const dist = haversineDistanceMiles(
-          userLat!, userLng!,
-          venue.latitude, venue.longitude
-        );
-        return dist <= RADIUS_MILES;
-      });
-
-      // Only apply the geo-filter if it still leaves enough venues to fill
-      // the recommendation card list.  If the user is somewhere with very few
-      // bars (e.g. rural area, or seed data doesn't cover their city yet),
-      // gracefully widen back to the full set rather than showing <4 results.
-      if (nearby.length >= RECOMMENDATION_COUNT) {
-        candidateVenues = nearby;
-      } else {
-        console.log(
-          `Only ${nearby.length} venues within ${RADIUS_MILES} mi — ` +
-          `falling back to full set of ${allVenues.length}`
-        );
-      }
+    if (req.query.legacy === 'true') {
+      return getRecommendationsLegacy(
+        req,
+        res,
+        hasValidCoords ? userLat : null,
+        hasValidCoords ? userLng : null
+      );
     }
 
-    // Shuffle and take the top N.
-    const shuffled = candidateVenues.sort(() => Math.random() - 0.5);
-    const selected = shuffled.slice(0, RECOMMENDATION_COUNT);
+    const limitRaw = req.query.limit ? parseInt(req.query.limit as string, 10) : NaN;
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : undefined;
 
-    // Placeholder matchPercentage until real recommendation scoring lands.
-    const venuesWithMatch = selected.map((venue) => ({
-      ...venue,
-      matchPercentage: Math.floor(Math.random() * 36) + 60,
-    }));
+    const venues = await scoreRecommendations(userId, {
+      lat: hasValidCoords ? userLat : undefined,
+      lng: hasValidCoords ? userLng : undefined,
+      limit,
+    });
 
-    venuesWithMatch.sort((a, b) => b.matchPercentage - a.matchPercentage);
-
-    return res.json({ venues: venuesWithMatch });
+    return res.json({ venues });
   } catch (error) {
     console.error('Get recommendations error:', error);
     return res.status(500).json({
@@ -120,6 +77,54 @@ export const getRecommendations = async (req: Request, res: Response) => {
     });
   }
 };
+
+// ---------------------------------------------------------------------------
+// Legacy random-shuffle path (`?legacy=true`). Kept intact so we can compare
+// old vs new side-by-side during the Phase 9 rollout. Delete once iOS has
+// switched to rendering the component breakdown and we trust the new engine
+// in production.
+// ---------------------------------------------------------------------------
+async function getRecommendationsLegacy(
+  req: Request,
+  res: Response,
+  userLat: number | null,
+  userLng: number | null
+) {
+  const allVenues = await prisma.venue.findMany({
+    where: { businessStatus: 'OPERATIONAL' },
+    select: {
+      id: true,
+      name: true,
+      address: true,
+      neighborhood: true,
+      latitude: true,
+      longitude: true,
+      rating: true,
+      totalRatings: true,
+      priceLevel: true,
+      types: true,
+      phoneNumber: true,
+      website: true,
+      openingHours: true,
+    },
+  });
+
+  let candidateVenues = allVenues;
+  if (userLat !== null && userLng !== null) {
+    const nearby = allVenues.filter(
+      (v) => haversineDistanceMiles(userLat, userLng, v.latitude, v.longitude) <= LEGACY_RADIUS_MILES
+    );
+    if (nearby.length >= LEGACY_COUNT) candidateVenues = nearby;
+  }
+
+  const shuffled = candidateVenues.sort(() => Math.random() - 0.5);
+  const selected = shuffled.slice(0, LEGACY_COUNT);
+  const venuesWithMatch = selected
+    .map((v) => ({ ...v, matchPercentage: Math.floor(Math.random() * 36) + 60 }))
+    .sort((a, b) => b.matchPercentage - a.matchPercentage);
+
+  return res.json({ venues: venuesWithMatch });
+}
 
 // ============================================================================
 // SEARCH VENUES
