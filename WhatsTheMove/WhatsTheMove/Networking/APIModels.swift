@@ -201,9 +201,49 @@ struct APIVenue: Codable, Identifiable {
     let phoneNumber: String?
     let website: String?
     let openingHours: [String]?
-    // Present only on /venues/recommendations; other endpoints (search, favorites
-    // include) do not compute it, so decoding must tolerate its absence.
-    let matchPercentage: Int?
+}
+
+// MARK: - Recommendation response (Phase 9 scoring engine)
+//
+// The /venues/recommendations endpoint returns the full venue payload PLUS
+// a scoring surface that drives the redesigned For You UI. All score fields
+// live in [0, 1].
+
+struct APIFriendAtVenue: Codable, Identifiable {
+    let userId: String
+    let handle: String
+    let firstName: String
+    var id: String { userId }
+}
+
+struct APIRecommendedVenue: Codable, Identifiable {
+    let id: String
+    let name: String
+    let address: String
+    let neighborhood: String?
+    let latitude: Double
+    let longitude: Double
+    let rating: Double?
+    let totalRatings: Int?
+    let priceLevel: Int?
+    let types: [String]
+    let phoneNumber: String?
+    let website: String?
+    let openingHours: [String]?
+
+    let score: Double
+    let socialScore: Double
+    let crowdScore: Double
+    let barfitScore: Double
+    let distanceMiles: Double?
+    let friendsHere: [APIFriendAtVenue]
+    let friendsHereCount: Int
+    let totalPeopleHere: Int
+    let matchReasons: [String]
+}
+
+struct RecommendationsResponse: Codable {
+    let venues: [APIRecommendedVenue]
 }
 
 // MARK: - Preferences
@@ -345,9 +385,9 @@ extension CloseFriendStatus {
     }
 }
 
-extension APIVenue {
-    func toBar() -> Bar {
-        Bar(
+extension APIRecommendedVenue {
+    func toDomain() -> RecommendedVenue {
+        RecommendedVenue(
             id: id,
             name: name,
             address: address,
@@ -361,7 +401,17 @@ extension APIVenue {
             phoneNumber: phoneNumber,
             website: website,
             openingHours: openingHours,
-            matchPercentage: matchPercentage ?? 0
+            score: score,
+            socialScore: socialScore,
+            crowdScore: crowdScore,
+            barfitScore: barfitScore,
+            distanceMiles: distanceMiles,
+            friendsHere: friendsHere.map {
+                FriendAtVenue(userId: $0.userId, handle: $0.handle, firstName: $0.firstName)
+            },
+            friendsHereCount: friendsHereCount,
+            totalPeopleHere: totalPeopleHere,
+            matchReasons: matchReasons
         )
     }
 }

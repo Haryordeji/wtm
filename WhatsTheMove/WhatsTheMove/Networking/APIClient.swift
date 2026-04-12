@@ -298,16 +298,22 @@ class APIClient {
     
     // MARK: - Venues
 
-    func getRecommendations(latitude: Double? = nil, longitude: Double? = nil) async throws -> [APIVenue] {
-        var endpoint = "/venues/recommendations"
-
-        // Append location query params when available so the backend can
-        // apply the 3-mile geo-filter.  Both must be present or neither is sent.
+    func getRecommendations(
+        latitude: Double? = nil,
+        longitude: Double? = nil,
+        limit: Int? = nil
+    ) async throws -> [APIRecommendedVenue] {
+        var params: [String] = []
         if let lat = latitude, let lng = longitude {
-            endpoint += "?lat=\(lat)&lng=\(lng)"
+            params.append("lat=\(lat)")
+            params.append("lng=\(lng)")
         }
+        if let limit = limit {
+            params.append("limit=\(limit)")
+        }
+        let endpoint = "/venues/recommendations" + (params.isEmpty ? "" : "?" + params.joined(separator: "&"))
 
-        let response: VenuesResponse = try await request(endpoint: endpoint)
+        let response: RecommendationsResponse = try await request(endpoint: endpoint)
         return response.venues
     }
 

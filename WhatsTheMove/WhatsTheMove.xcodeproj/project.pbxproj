@@ -28,6 +28,7 @@
 		AABB00052F9900000000AA05 /* QRCodeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AABB00042F9900000000AA04 /* QRCodeSheet.swift */; };
 		AABB00072F9900000000AA07 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AABB00062F9900000000AA06 /* QRScannerView.swift */; };
 		AABB00092F9900000000AA09 /* ProfileCompletionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AABB00082F9900000000AA08 /* ProfileCompletionView.swift */; };
+		AABB000B2F9900000000AA0B /* BarDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AABB000A2F9900000000AA0A /* BarDetailSheet.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -54,6 +55,7 @@
 		AABB00042F9900000000AA04 /* QRCodeSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeSheet.swift; sourceTree = "<group>"; };
 		AABB00062F9900000000AA06 /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
 		AABB00082F9900000000AA08 /* ProfileCompletionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileCompletionView.swift; sourceTree = "<group>"; };
+		AABB000A2F9900000000AA0A /* BarDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BarDetailSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -93,6 +95,7 @@
 				AABB00042F9900000000AA04 /* QRCodeSheet.swift */,
 				AABB00062F9900000000AA06 /* QRScannerView.swift */,
 				AABB00082F9900000000AA08 /* ProfileCompletionView.swift */,
+				AABB000A2F9900000000AA0A /* BarDetailSheet.swift */,
 				2EF204F82F2F9A3F00DED04C /* Authentication */,
 				2EF204EF2F2F958A00DED04C /* Networking */,
 				2E6A06DB2F2F91F700F3E327 /* Assets.xcassets */,
@@ -221,6 +224,7 @@
 				AABB00052F9900000000AA05 /* QRCodeSheet.swift in Sources */,
 				AABB00072F9900000000AA07 /* QRScannerView.swift in Sources */,
 				AABB00092F9900000000AA09 /* ProfileCompletionView.swift in Sources */,
+				AABB000B2F9900000000AA0B /* BarDetailSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

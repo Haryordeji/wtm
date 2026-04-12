@@ -4,9 +4,47 @@
 //
 
 import Foundation
+import SwiftUI
 
-struct Bar: Identifiable {
-    let id: String          // backend UUID — stable across refreshes
+// MARK: - Recommended Venue (domain model for the For You tab)
+//
+// Produced by mapping `APIRecommendedVenue.toDomain()`. Carries the full
+// Phase 9 scoring surface (component breakdown, friends present, match
+// reasons) so the redesigned RecommendationView can render badges, pins,
+// and the detail sheet without re-fetching.
+
+struct FriendAtVenue: Identifiable, Hashable {
+    let userId: String
+    let handle: String
+    let firstName: String
+    var id: String { userId }
+}
+
+enum ScoreTier {
+    case high, medium, low
+
+    /// Absolute thresholds against the theoretical score range [0, 1].
+    /// A user with no friends/presence but good barfit tops out around 0.10,
+    /// so `.low` covers cold-start cases where the ranking is essentially
+    /// tie-broken by taste alone. `.medium` marks real crowd/barfit signal,
+    /// `.high` means friends or strong demographic affinity are lighting up.
+    static func forScore(_ score: Double) -> ScoreTier {
+        if score >= 0.40 { return .high }
+        if score >= 0.15 { return .medium }
+        return .low
+    }
+
+    var pinColor: Color {
+        switch self {
+        case .high:   return Color(red: 0.30, green: 0.75, blue: 0.40)  // green
+        case .medium: return Color(red: 0.95, green: 0.75, blue: 0.25)  // yellow
+        case .low:    return Color(red: 0.60, green: 0.60, blue: 0.62)  // gray
+        }
+    }
+}
+
+struct RecommendedVenue: Identifiable, Hashable {
+    let id: String              // backend venue UUID — stable across refreshes
     let name: String
     let address: String
     let neighborhood: String?
@@ -19,7 +57,28 @@ struct Bar: Identifiable {
     let phoneNumber: String?
     let website: String?
     let openingHours: [String]?
-    let matchPercentage: Int
+
+    // Phase 9 scoring surface — all in [0, 1]
+    let score: Double
+    let socialScore: Double
+    let crowdScore: Double
+    let barfitScore: Double
+
+    let distanceMiles: Double?
+    let friendsHere: [FriendAtVenue]
+    let friendsHereCount: Int
+    let totalPeopleHere: Int
+    let matchReasons: [String]
+
+    var tier: ScoreTier { ScoreTier.forScore(score) }
+
+    /// Rendered as "0.4 mi" / "1.2 mi". Nil when the user's coords were
+    /// unavailable at request time.
+    var distanceLabel: String? {
+        guard let miles = distanceMiles else { return nil }
+        if miles < 0.1 { return "<0.1 mi" }
+        return String(format: "%.1f mi", miles)
+    }
 }
 
 // MARK: - Friendship Status

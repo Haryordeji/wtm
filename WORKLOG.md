@@ -4,6 +4,90 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Phase 10: iOS recommendation UI upgrade
+
+**Status:** ✅ Complete. Backend untouched. iOS target builds clean (`xcodebuild -scheme WhatsTheMove -sdk iphonesimulator -configuration Debug build` → `BUILD SUCCEEDED`, only pre-existing LocationManager `@Sendable` warnings). **All 10 phases of the recommendation engine integration are now done.**
+
+**What changed:**
+
+1. **`Networking/APIModels.swift`** — dropped `APIVenue.matchPercentage` (the Phase 9 legacy synthesized field — no longer consumed now that iOS reads the real score breakdown) and added three new Codables for the scoring engine response:
+   - `APIFriendAtVenue { userId, handle, firstName }` (`Identifiable` via `userId`)
+   - `APIRecommendedVenue` — full venue fields + `score` / `socialScore` / `crowdScore` / `barfitScore` / `distanceMiles` / `friendsHere[]` / `friendsHereCount` / `totalPeopleHere` / `matchReasons[]`
+   - `RecommendationsResponse { venues: [APIRecommendedVenue] }`
+   - `APIRecommendedVenue.toDomain()` extension maps into the Swift domain model (`RecommendedVenue` / `FriendAtVenue`)
+   - Removed the now-unused `APIVenue.toBar()` since `Bar` is gone
+
+2. **`Networking/APIClient.swift`** — `getRecommendations(latitude:longitude:limit:)` now returns `[APIRecommendedVenue]` and accepts an optional `limit` (appended as `&limit=N` when passed). Query-param assembly switched to a small `params: [String]` builder so future options (e.g. `&legacy=true` for A/B) can slot in cleanly.
+
+3. **`Models.swift`** — deleted the old `Bar` struct (unused outside `RecommendationView` and no longer the right shape). Added:
+   - `FriendAtVenue` (Identifiable+Hashable) — UI-side friend row model
+   - `ScoreTier { .high, .medium, .low }` with absolute thresholds (`score >= 0.40 → .high`, `>= 0.15 → .medium`, else `.low`) and `pinColor` (green / yellow / gray). Thresholds chosen against the theoretical `[0, 1]` score range so cold-start sets (all ≈ 0.05 barfit-only) correctly render as gray — the UI never gaslights the user into thinking a cold bar is "hot".
+   - `RecommendedVenue` — full venue fields + scoring surface + `tier` computed property + `distanceLabel` (`"<0.1 mi"` / `"0.4 mi"`) helper
+   - `import SwiftUI` added so Color extensions in `ScoreTier` resolve
+
+4. **`RecommendationView.swift`** — rewritten around the new domain model. Notable changes:
+   - List swapped from `VStack` over 4 rows to `LazyVStack` over every returned venue (up to the backend default of 10). No hard client-side cap — we trust the server's limit.
+   - Map now uses SwiftUI `Annotation` (not `Marker`) so each pin can render a custom view. `BadgedPinView` renders a tier-colored circle with a `wineglass.fill` glyph, white border, drop shadow, and a small orange capsule in the top-right corner carrying the friend count (hidden when `== 0`). Selected pin scales up to 1.08 with a spring animation for from-the-map readability.
+   - Tapping a card or pin sets `selectedVenue`, animates the camera to an `~800m` region centered on the bar, AND presents `BarDetailSheet` via `.sheet(isPresented:)` with `.presentationDetents([.medium, .large])` and a drag indicator.
+   - `noPresenceAnywhere` derived state: `true` when every returned venue has `totalPeopleHere == 0`. Drives a copy swap ("Tonight's Picks" → "Based on your taste") and a `suppressSocialFraming` flag passed into each `BarCard` to hide friend pills and avatar rows in that state.
+   - Three `Banner`s stack at the top of the scroll view (not over the map, so they don't eat map real estate):
+     - **Profile incomplete** — shown when `authManager.preferencesCompleted == false`. Tap "Start" → opens `ProfileCompletionView` as a `fullScreenCover`.
+     - **Location unavailable** — shown when `locationManager.userLocation == nil`. Informational (no CTA, since the system prompt handles the actual auth).
+     - (The "no presence anywhere" case is handled via copy, not a banner — the user doesn't need to be told nobody's out, they just need the framing to make sense.)
+   - `computeRegion(for:)` unchanged (still the bounding-box fit used since Phase 5).
+
+5. **Redesigned `BarCard`** (in `RecommendationView.swift`):
+   - Rank badge (circle with tier color, numbered 1..N) at the leading edge
+   - Name + trailing distance label (with `location.fill` icon)
+   - Neighborhood (falls back to full address)
+   - Match-reason pills via new `FlowPills` — first two rendered as capsules, overflow collapses to `+N`. Pills whose text contains `"friend"` are tinted tmOrange (fill + text); others use a muted blue. This special-cases the spec's "'2 friends here' in tmOrange, 'Matches your vibe' in a secondary color" rule without brittle exact-string matching.
+   - `FriendsHereAvatars` row — up to 3 tmOrange initial circles with a white stroke, plus a `+N` gray overflow circle when `friendsHereCount > 3`. Hidden when `suppressSocialFraming` is set.
+   - Trailing `ScoreDots` — 5 vertical dots, filled top-down based on raw score thresholds (`0.60 → 5`, `0.40 → 4`, `0.20 → 3`, `0.10 → 2`, else `1`). All-cold result sets still show 1 dot per row so the ordering is visually legible.
+   - Selected state: subtle tmOrange border + shadow + 1.01 scale pop.
+
+6. **New `BarDetailSheet.swift`** — half-sheet presented on tap:
+   - **Header**: address, rating (star + total count), price level (`$$$`), distance, all match-reason pills via the same `FlowPills` component
+   - **Metadata row**: small `MetadataPill`s for neighborhood + primary venue type (filtered to skip the meaningless Google Places junk like `point_of_interest`, `establishment`, `food`)
+   - **Score breakdown box**: three `ScoreBar` rows — Social (tmOrange), Crowd (blue), Bar fit (purple) — each rendering as a capsule fill scaled to the `[0, 1]` value with a trailing "%" readout. Implemented with `GeometryReader` so the bars fill the available width regardless of sheet size.
+   - **People here now**: total count as a large tmOrange number; if any friends are among them, a `PresenceFriendRow` list (renamed from `FriendRow` to avoid colliding with the existing `FriendRow` in `ProfileView.swift` — caught by the first build pass). Each row is tappable — hits `/users/:id`, decodes into `APIUserWithStatus.toUser()`, and opens `UserProfileCard` as a nested sheet with friendship/close-friend IDs threaded through. Follows the same pattern as `QRCodeSheet.handleScan`. Known limitation from CLAUDE.md's "Known gaps": `/users/:id` currently omits `friendshipId` / `closeFriendshipId`, so Cancel/Accept/Remove buttons in the nested card will silently no-op for existing relationships until that backend gap is closed.
+   - **Hours**: the `openingHours` string array as a simple list
+   - **Favorite button**: state machine over the results of `GET /api/favorite-bars` — not-favorited (tmOrange CTA → `appendAndReplace` adds at rank `max+1` and PUTs the full list), already-favorited (red "Remove from favorites" → `removeAndReplace` rebuilds the list with contiguous 1..N ranks and PUTs), favorites-full (disabled "Favorites full (5 max)"). Errors surface in-sheet via `favoriteActionError`. Loading state gates the button so the user can't tap before we know whether the venue is already in the list.
+
+7. **Xcode project wiring** — `WhatsTheMove.xcodeproj/project.pbxproj` edited by hand to register `BarDetailSheet.swift`:
+   - New `PBXFileReference` (`AABB000A…`)
+   - New `PBXBuildFile` (`AABB000B…`)
+   - Added to the `WhatsTheMove` group's children and to the `PBXSourcesBuildPhase` files list
+
+**Design decisions worth noting:**
+
+- **Score display as 1-5 dots instead of a percentage.** The raw `score` maxes at ~1.0 in theory but in practice lives in `[0, 0.8]`; a cold-start user sees all results near `0.05`. Showing "5%" as the top pick feels wrong. Dots use absolute thresholds so the *count* still conveys signal strength — a cold-start set reads as "all 1-dot bars, the ordering is taste-only" at a glance, while a lit-up set reads as "5-dot / 4-dot / 3-dot" with clear differentiation.
+
+- **Pin color tiers are absolute, not relative.** I considered normalizing within the result set (top score → green) but rejected it: a user scanning a set of all-cold bars would see one green pin, mistake it for "hot", and be disappointed. Absolute thresholds mean the whole cold set renders gray and the UX is honest about it.
+
+- **"Based on your taste" copy swap instead of a third banner.** When the presence data is empty, the problem isn't something the user can fix — it's just that nobody's out yet. A banner would be condescending. A copy swap is a quieter, honest signal that the ranking is coming from `S_barfit` alone.
+
+- **Friend-tap opens `UserProfileCard` as a nested sheet, not a navigation push.** The detail sheet is already a `.medium` detent with its own navigation stack; pushing into it would be cramped. A secondary sheet lets the user swipe down through the card → back to the detail → back to the list cleanly.
+
+- **`RecommendedVenue` is `Hashable`.** I originally went `Identifiable` only, but `.sheet(item:)` bindings and SwiftUI's diffing both benefit from the free-ish Hashable synthesis. The underlying fields are all Hashable primitives so it costs nothing.
+
+**Files touched:**
+- `WhatsTheMove/WhatsTheMove/Networking/APIModels.swift`
+- `WhatsTheMove/WhatsTheMove/Networking/APIClient.swift`
+- `WhatsTheMove/WhatsTheMove/Models.swift`
+- `WhatsTheMove/WhatsTheMove/RecommendationView.swift` (rewritten)
+- `WhatsTheMove/WhatsTheMove/BarDetailSheet.swift` (new)
+- `WhatsTheMove/WhatsTheMove.xcodeproj/project.pbxproj` (new file wired)
+- `CLAUDE.md` (Phase 10 ticked, Current working state / API table / Known gaps refreshed)
+
+**What to verify in the simulator** (not done in this session — no simulator was booted):
+- The ProfileCompletion banner actually dismisses after the user completes the flow
+- The BarDetailSheet half-sheet behaves on both `.medium` and `.large` detents
+- The favorite state refresh after a PUT picks up the correct "already favorite" state on re-open
+- Nested UserProfileCard sheet opens cleanly and the friendship no-op caveat from CLAUDE.md is the only visible bug
+- Pin badges stay legible when multiple bars cluster in the same neighborhood — may need a clustering story if density is high in NYC testing
+
+---
+
 ## 2026-04-12 — Phase 9: Scoring engine + API replacement
 
 **Status:** ✅ Complete. Backend typecheck clean; end-to-end verified against the K6 Princeton dive cohort and the 5-user Harvard cocktail cohort on the running dev server. `/api/venues/recommendations` now returns real component-weighted scores.
