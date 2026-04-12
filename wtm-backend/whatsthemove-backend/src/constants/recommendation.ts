@@ -31,3 +31,18 @@ export const DEMO_FIELDS = [
 ] as const;
 
 export type DemoField = (typeof DEMO_FIELDS)[number];
+
+// Favorite-bar rank weights for bar profile aggregation. Index 0 → rank 1,
+// index 4 → rank 5. Spec §5.2.
+export const RANK_WEIGHTS: readonly [number, number, number, number, number] = [
+  1.0, 0.8, 0.6, 0.4, 0.2,
+];
+
+// Sub-weights inside S_barfit = BARFIT_PREF_WEIGHT·pref_sim + BARFIT_DEMO_WEIGHT·demo_sim.
+// Must sum to 1.0. Spec §5.6.
+export const BARFIT_PREF_WEIGHT = 0.50;
+export const BARFIT_DEMO_WEIGHT = 0.50;
+
+// Minimum distinct fans a bar needs before its profile is trusted. Below
+// this the bar is "cold" and S_barfit falls back to 0.5 neutral. Spec §5.7.
+export const MIN_FANS_THRESHOLD = 5;

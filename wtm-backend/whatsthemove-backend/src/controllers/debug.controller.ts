@@ -6,7 +6,12 @@ import {
   computeCrowdScoreDebug,
   loadAffinityMatrices,
 } from '../services/crowd-affinity.service';
+import {
+  computeBarFitDebug,
+  loadBarProfiles,
+} from '../services/bar-profile.service';
 import { buildAffinityMatrices } from '../jobs/affinity-matrix.job';
+import { buildBarProfiles } from '../jobs/bar-profile.job';
 import { PRESENCE_GRACE_MIN } from '../constants/presence';
 import { DEMO_FIELDS } from '../constants/recommendation';
 
@@ -205,6 +210,111 @@ export const debugCrowdScore = async (req: Request, res: Response) => {
 // Dev-only. Kicks off an immediate affinity matrix rebuild so you can test
 // without waiting for the nightly cron. Responds with the per-field summary.
 // ============================================================================
+// ============================================================================
+// GET /api/debug/barfit-score?userId=<id>&venueIds=<csv?>
+//
+// Dev-only. Returns the per-venue S_barfit plus its prefSim/demoSim split,
+// fan count, and a cold-bar flag so neutral-fallback cases are obvious.
+// `venueIds` query is optional — when omitted, scores every venue with a
+// profile in the cache.
+// ============================================================================
+export const debugBarfitScore = async (req: Request, res: Response) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(404).json({
+      error: { message: 'Not found', code: 'NOT_FOUND' },
+    });
+  }
+
+  const userId = (req.query.userId as string) || '';
+  if (!userId) {
+    return res.status(400).json({
+      error: { message: 'userId query param required', code: 'MISSING_USER_ID' },
+    });
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true },
+  });
+  if (!user) {
+    return res.status(404).json({
+      error: { message: 'User not found', code: 'USER_NOT_FOUND' },
+    });
+  }
+
+  const csv = (req.query.venueIds as string | undefined) || '';
+  const venueIdsRaw = csv
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const venueIds = venueIdsRaw.length > 0 ? venueIdsRaw : undefined;
+
+  const breakdowns = await computeBarFitDebug(userId, venueIds);
+
+  // Attach venue names for human-readability.
+  const ids = breakdowns.map((b) => b.venueId);
+  const venues =
+    ids.length > 0
+      ? await prisma.venue.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, name: true },
+        })
+      : [];
+  const nameById = new Map(venues.map((v) => [v.id, v.name]));
+
+  const payload = breakdowns
+    .map((b) => ({
+      venueId: b.venueId,
+      venueName: nameById.get(b.venueId) || '(unknown)',
+      fanCount: b.fanCount,
+      isCold: b.isCold,
+      prefSim: b.prefSim,
+      demoSim: b.demoSim,
+      demoFieldsUsed: b.demoFieldsUsed,
+      sBarfit: b.sBarfit,
+    }))
+    .sort((a, b) => b.sBarfit - a.sBarfit);
+
+  const profiles = await loadBarProfiles();
+  return res.json({
+    userId,
+    profileCount: profiles.size,
+    venues: payload,
+  });
+};
+
+// ============================================================================
+// POST /api/debug/rebuild-bar-profiles
+//
+// Dev-only. Triggers an immediate bar-profile rebuild; mirrors the affinity
+// rebuild endpoint.
+// ============================================================================
+export const debugRebuildBarProfiles = async (req: Request, res: Response) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(404).json({
+      error: { message: 'Not found', code: 'NOT_FOUND' },
+    });
+  }
+  try {
+    const profiles = await buildBarProfiles();
+    return res.json({
+      ok: true,
+      profileCount: profiles.length,
+      profiles: profiles.map((p) => ({
+        venueId: p.venueId,
+        fanCount: p.fanCount,
+        prefQuestions: Object.keys(p.preferenceDistribution).length,
+        demoFields: Object.keys(p.demographicDistribution).length,
+      })),
+    });
+  } catch (err: any) {
+    console.error('[debug/rebuild-bar-profiles] failed:', err);
+    return res.status(500).json({
+      error: { message: err?.message || 'rebuild failed', code: 'REBUILD_FAILED' },
+    });
+  }
+};
+
 export const debugRebuildAffinity = async (req: Request, res: Response) => {
   if (process.env.NODE_ENV === 'production') {
     return res.status(404).json({

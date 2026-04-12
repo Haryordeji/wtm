@@ -4,6 +4,77 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Phase 8: Bar profile match
+
+**Status:** ✅ Complete. Backend typecheck clean; hand-verified against two fan cohorts (K6 Princeton dive-bar + 5 Harvard cocktail) on the running dev server.
+
+**What changed:**
+
+1. **`src/constants/recommendation.ts`** — added `RANK_WEIGHTS = [1.0, 0.8, 0.6, 0.4, 0.2] as const` (indexed by `rank - 1`), `BARFIT_PREF_WEIGHT = 0.50`, `BARFIT_DEMO_WEIGHT = 0.50`, and `MIN_FANS_THRESHOLD = 5`.
+
+2. **`src/jobs/bar-profile.job.ts`** (new) — `buildBarProfiles()`:
+   - One Prisma query pulls every `FavoriteBar` row with `user.{age, college, highSchool, employer, neighborhood, preferences: { responses }}` nested — no N+1 on preferences or demographics.
+   - In-memory group-by venueId, then `buildOneProfile` walks each group and accumulates two weighted count matrices: `prefCounts[qid][answer] += RANK_WEIGHTS[rank-1]` (only when the fan has preferences saved) and `demoCounts[field][value] += rankWeight` (only when the value is non-null). Per-row totals are tracked independently so a fan missing one demographic field doesn't deflate the rows that *are* populated.
+   - Row-normalize each question and each demographic field, producing `preferenceDistribution[qid][answer] = weight/total` and `demographicDistribution[field][value] = weight/total`. `fanCount` is the count of distinct users who favorited the venue.
+   - Upserts one `BarProfile` per venue, then `deleteMany` for any venueId not in the current fan set — keeps the profile table exactly in sync with the live favorite graph.
+   - Calls `invalidateBarProfileCache()` from the service after the sweep so the next request reloads.
+   - Scheduler: `startBarProfileJob(intervalMs = 24h)` — immediate on-boot build (non-blocking, `.catch()` logs) + `setInterval`, wired into `server.ts` alongside `startAffinityMatrixJob` and `startPresenceCleanupJob`.
+   - CLI guard: `require.main === module` → `buildBarProfiles()` + `process.exit`. `package.json` got `"compute:bar-profiles": "ts-node src/jobs/bar-profile.job.ts"`.
+   - **Module cycle:** the job imports `invalidateBarProfileCache` from the service, and the service imports `BarProfileData` from the job. Same pattern as the Phase 7 cycle — safe because both imports are consumed only inside function bodies.
+
+3. **`src/services/bar-profile.service.ts`** (new):
+   - `loadBarProfiles(force?)` — DB-backed `Map<venueId, BarProfileData>` with explicit invalidation. Same shape as `loadAffinityMatrices`.
+   - `preferenceSimilarity(userPrefs, barPrefDist)` — sums `D_B(q, a_U)` over the fixed 10 question ids and divides by 10 (spec §5.4 verbatim). Two neutral short-circuits: null `userPrefs` → 0.5, empty `barPrefDist` → 0.5. Missing Qs in either side contribute 0 but still count in the denominator, which matches the spec's fixed-10 division.
+   - `demographicSimilarity(user, barDemoDist, matrices)` — implements `(1/|F|) × Σ_f Σ_y D_B(f,y) × M_f[user.f][y]` with `|F|` counted only over fields that satisfy *all three* of: user has a non-null value, matrix is non-empty, bar distribution is non-empty. Row lookup falls back to uniform `1/|values|` when the user's value is novel to the matrix (same semantics as `crowd-affinity`). Returns `{ score: 0.5, fieldsUsed: 0 }` when no field qualifies — keeps sparsely-profiled users from being dragged to 0 on noise alone.
+   - `computeBarFitScore(userId, venueIds?)` — loads the user's profile + prefs + matrices + bar profiles in parallel (`Promise.all`), then per venue: if the profile is missing OR `fanCount < MIN_FANS_THRESHOLD` → 0.5, otherwise `BARFIT_PREF_WEIGHT·prefSim + BARFIT_DEMO_WEIGHT·demoSim`. Venue list defaults to every venue in the profile cache when `venueIds` is omitted.
+   - `computeBarFitDebug` — same core flow but returns per-venue `{ prefSim, demoSim, sBarfit, fanCount, isCold, demoFieldsUsed }` breakdowns for the debug endpoint.
+
+4. **`src/controllers/debug.controller.ts`** — `debugBarfitScore` (GET) and `debugRebuildBarProfiles` (POST). Both gate `NODE_ENV === 'production' → 404`. The score handler parses optional `venueIds=a,b,c`, pipes through `computeBarFitDebug`, looks up venue names in one `findMany`, and returns the breakdown sorted by `sBarfit` descending with a `profileCount` header. The rebuild handler mirrors `debugRebuildAffinity`.
+
+5. **`src/routes/debug.routes.ts`** — mounted `GET /barfit-score` and `POST /rebuild-bar-profiles` under the existing auth-gated `/api/debug` router.
+
+6. **`src/server.ts`** — imported + called `startBarProfileJob()` alongside the Phase 7 affinity job.
+
+7. **`package.json`** — added `compute:bar-profiles` npm script.
+
+**Verification — two-cohort A/B test:**
+
+Test data set up via the live API (all via curl against `npm run dev`):
+- **Dive cohort:** reused the Phase 7 K6 Princeton/age-28 fully-connected cohort (6 users). Set all 6 users' preferences to `{q1: dive_bar, q2: loud, q3: not_at_all, q4: beer, q5: late_night, q6: packed, q7: dj_electronic, q8: dont_care, q9: walking_distance, q10: nice_to_have}`. Had all 6 favorite "10th & Willow Bar & Grill" at rank 1.
+- **Cocktail cohort:** registered 5 new Harvard/age-32 users with orthogonal prefs (`cocktail_lounge`, `quiet`, `very`, `cocktails`, `happy_hour`, `intimate`, `jukebox_playlist`, `nice_to_have`, `short_ride`, `prefer_none`). Had all 5 favorite "169 Bar" at rank 1. No friendships among them — so the affinity matrices still reflect Phase 7 state (Princeton/25-29 dense, Harvard/30-34 sparse or absent).
+
+`POST /api/debug/rebuild-bar-profiles` output:
+```
+10th & Willow (dive)  fanCount=6 prefQuestions=10 demoFields=2
+169 Bar (cocktail)    fanCount=5 prefQuestions=10 demoFields=2
++ 7 stale fanCount=1 profiles from older test data
+```
+Both hot bars show `demoFields=2` because K6/Harvard cohorts only have `ageBucket` + `university` populated (highSchool/employer/neighborhood are null across all our test users).
+
+**Scenario 1 — K6 dive user vs both hot venues:**
+- Dive venue: `prefSim=1.0` (all 10 Qs' distribution has mass 1.0 on the user's chosen answer), `demoSim=1.0` (Princeton→Princeton = 1.0, 25-29→25-29 = 1.0 from Phase 7 matrix, averaged = 1.0), `sBarfit=1.0`. ✅
+- Cocktail venue: `prefSim=0.0` (every Q's distribution has 0 mass on the dive user's answer), `demoSim=0.0` (Princeton row only has `Princeton: 1.0`; `row[Harvard] = 0`. 25-29 row only has `25-29: 1.0`; `row[30-34] = 0`.), `sBarfit=0.0`. ✅
+
+**Scenario 2 — Harvard cocktail user vs both hot venues:**
+- Cocktail venue: `prefSim=1.0` (all 10 Qs match), `demoSim=0.35`, `sBarfit=0.675`. The `0.35` is the tell: the Harvard row in the university matrix is sparse (baked uniform 1/5 = 0.2 per cell → Σ = 0.2), and `30-34` is a novel age value in the 25-29/21-24 matrix → novel-row fallback uniform 1/2 = 0.5 per cell → Σ = 0.5. Average `(0.2 + 0.5) / 2 = 0.35`. ✅
+- Dive venue: `prefSim=0.0`, `demoSim=0.35` (exact same computation — user's row lookups don't depend on which bar we're scoring), `sBarfit=0.175`. ✅
+
+**Scenario 3 — Cold bar fallback:** queried with `venueIds=<fanCount=1 venue>,<nonexistent uuid>`. Both returned `prefSim=0.5`, `demoSim=0.5`, `sBarfit=0.5`, `isCold=true` — as specified in §5.7. ✅
+
+**Scenario 4 — Error paths:** `GET /barfit-score` with no userId → 400 `MISSING_USER_ID`; with bad userId → 404 `USER_NOT_FOUND`. ✅
+
+**Typecheck:** `npx tsc --noEmit` clean (EXIT=0).
+
+**Notes / things to watch:**
+
+- `preferenceSimilarity` divides by 10 even when the bar's distribution is partial. Validation enforces all 10 prefs per user, so this is only reachable when the fan cohort universally opted out of some question — which the current API doesn't allow, but future multi-step onboarding might. If that happens, we should revisit whether to average over filled-only.
+- The bar-profile cache is per-process, same as the affinity matrix and friend-tier caches. All three will need Redis to scale horizontally.
+- The rebuild cycle is currently "run the job manually or wait 24h". Phase 9 will want near-realtime updates on `FavoriteBar` mutations — either event-driven invalidation + lazy rebuild per venue, or an incremental-update pattern. Current full-table rebuild is O(all favorites) so it's cheap at MVP scale.
+- `BarProfile.demographicDistribution` currently only populates `ageBucket` + `university` in our test data because every user has null `highSchool`/`employer`/`neighborhood`. Once we backfill demographics from the iOS profile-completion flow those three additional axes will start carrying real signal.
+- The debug endpoint reports `demoFieldsUsed` so we can see at-a-glance how much of the `demo_sim` average is based on real data vs. fallback uniform — valuable for telemetry once we wire to the recommendations endpoint.
+
+---
+
 ## 2026-04-12 — Phase 7: Crowd affinity (batch + query)
 
 **Status:** ✅ Complete. Backend typecheck clean; hand-verified matrices + crowd scores end-to-end against a K6 Princeton cohort and a mixed out-group probe.
