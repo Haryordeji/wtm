@@ -147,3 +147,100 @@ Other scripts: `npm run build` (tsc → `dist/`), `npm start`, `npm run prisma:g
 2. Make sure backend is reachable at the URL in `Networking/APIClient.swift` (`baseURL`). For Simulator → `http://localhost:3000/api` works as-is. For a physical device, set it to your Mac's LAN IP (e.g. `http://192.168.x.y:3000/api`) and add an ATS exception for that host in `Info.plist`.
 3. Select an iPhone simulator → ⌘R.
 4. Location permission prompt appears on the For You tab; camera permission appears on the QR scan tab.
+
+## Recommendation Engine
+
+Spec lives in `RECOMMENDATION_SPEC.md`. Replaces the current random `matchPercentage`. Final score:
+
+```
+Score(U,B) = 0.60·S_social + 0.30·S_crowd + 0.10·S_barfit
+```
+
+All sub-scores normalized to [0,1]. Bars ranked descending. Exclude bar U is currently at.
+
+### Components
+
+**S_social (60%)** — "how many people I know are here right now"
+- Inputs: friendship graph (already exists), live presence `P(B)`.
+- Per present user `p`, weight by graph distance: 1st=1.00, 2nd=0.40, 3rd=0.15, else 0.
+- `raw = Σ w(d(U,p))`; saturate: `S_social = 1 − exp(−raw / TAU)`, `TAU=3.0`.
+- Implementation: precompute `friends_1/2/3` per user (recompute on graph mutation), intersect each tier with `P(B)` at request time. No per-request BFS.
+
+**S_crowd (30%)** — "how demographically similar to the people here am I"
+- Inputs: user demographics, live presence, global affinity matrices `M_f`.
+- Per demographic field `f ∈ {age_bucket, university, high_school, employer, neighborhood}`, build `M_f[x][y] = P(friend has y | I have x)` from every friendship edge in the system. Row-normalized co-occurrence count. Fall back to uniform prior if a value has `< MIN_EDGES_THRESHOLD` (10) edges.
+- `affinity(U,V) = avg_f M_f[U.f][V.f]`.
+- `S_crowd(U,B) = avg_{p ∈ P(B)} affinity(U,p)`. If `|P(B)|=0`, score is 0.
+
+**S_barfit (10%)** — "is this the kind of bar I like" (presence-independent)
+- Inputs: user's 10 preference answers + demographics, bar's "fans" (= users who ranked it in their top-5 favorites), bar fan profile (precomputed).
+- Fan weight by rank: [1.0, 0.8, 0.6, 0.4, 0.2] for ranks 1–5.
+- Build per-bar weighted distribution over each preference question's answers AND each demographic field.
+- `pref_sim = (1/10) Σ_q D_B(q, a_U)` — fraction of fans who picked the same answer as U.
+- `demo_sim = (1/|F|) Σ_f Σ_y D_B(f,y) · M_f[U.f][y]`.
+- `S_barfit = 0.5·pref_sim + 0.5·demo_sim`.
+- Cold-start: if bar has `< MIN_FANS_THRESHOLD` (5) fans, `S_barfit = 0.5` (neutral).
+
+### New data the schema/APIs need
+
+- **User demographics**: `birthdate` (→ derive `ageBucket` ∈ {21-24, 25-29, 30-34, 35-39, 40+}), `university`, `highSchool`, `employer`, `neighborhood`. (`age` and `college` already exist on `User` — `college` ≈ `university`; `age` should migrate to `birthdate`.)
+- **User preferences**: `preferences: { [questionId]: answerOptionId }` for Q1–Q10. New tables: `PreferenceQuestion`, `PreferenceOption`, `UserPreference` (or denormalized JSONB on User).
+- **User favorite bars**: ranked list of up to 5 venue IDs. `UserFavoriteBar { userId, venueId, rank }` with `@@unique([userId, rank])` and `@@unique([userId, venueId])`.
+- **Presence**: `Presence { userId, venueId, enteredAt, lastSeenAt }`. Single active row per user (or unique on `userId`). Geofence detection client-side (`GEOFENCE_RADIUS_M = 50`), expire after `PRESENCE_GRACE_MIN = 15` min without a heartbeat. Backend treats `lastSeenAt > now - 15min` as active.
+- **Precomputed artifacts** (cache tables or Redis):
+  - `AffinityMatrix { field, fromValue, toValue, probability }` — one row per cell. Recomputed nightly + on graph delta if cheap.
+  - `FriendTier { userId, peerId, degree }` — degree ∈ {1,2,3}. Recomputed on friendship add/remove.
+  - `BarFanProfile { venueId, kind: 'pref'|'demo', key, value, weight }` — weighted distribution per (question or demo field). Recomputed when a fan changes their favorites or profile.
+
+### Compute split
+
+**Batch / event-driven (precompute):**
+- Affinity matrices `M_f` — nightly (graph changes slowly). Optionally invalidate on bulk profile imports.
+- Friend tiers per user — on every friendship add/remove.
+- Bar fan profiles (preference + demographic distributions) — on user favorites change or fan profile change.
+
+**Real-time (per recommendation request):**
+- `P(B)` — query active presence rows.
+- Friend-tier ∩ presence intersection per candidate bar → `S_social`.
+- `S_crowd` from cached `M_f` + presence demographics.
+- `S_barfit` is fully precomputed per (U, B) inputs but `pref_sim`/`demo_sim` are looked up + summed at request time (cheap).
+- Final assembly + sort.
+
+Complexity: O(|friends| × |bars|) for tier intersection (cacheable), O(|P(B)| × |fields|) per bar for crowd. Tractable for ~500 bars × 50k users.
+
+### Tunable parameters (defaults from spec)
+
+| Param | Default | Meaning |
+|---|---|---|
+| `W_SOCIAL` / `W_CROWD` / `W_BARFIT` | 0.60 / 0.30 / 0.10 | Top-level component weights |
+| `TAU` | 3.0 | Social saturation rate (`1 − exp(−raw/τ)`) |
+| `DEGREE_WEIGHTS` | [1.0, 0.4, 0.15] | 1st / 2nd / 3rd degree connection weights |
+| `RANK_WEIGHTS` | [1.0, 0.8, 0.6, 0.4, 0.2] | Favorite bar rank #1–#5 weights |
+| `BARFIT_PREF_WEIGHT` / `BARFIT_DEMO_WEIGHT` | 0.50 / 0.50 | Sub-weights inside `S_barfit` |
+| `MIN_EDGES_THRESHOLD` | 10 | Min friendship edges before trusting an affinity row |
+| `MIN_FANS_THRESHOLD` | 5 | Min fans before trusting a bar fan profile (else neutral 0.5) |
+| `GEOFENCE_RADIUS_M` | 50 | Meters for client-side geofence presence |
+| `PRESENCE_GRACE_MIN` | 15 | Minutes of stale `lastSeenAt` before presence expires |
+
+### Edge cases (already specified)
+
+- No presence anywhere → ranking falls back to `S_barfit` only.
+- User has no friends → `S_social = 0`, ranking driven by crowd + barfit.
+- New user with empty preferences → prompt completion; interim ranking uses social only.
+- New bar with `< MIN_FANS_THRESHOLD` fans → neutral `S_barfit`.
+- User is currently checked into a bar → exclude that bar from results.
+
+## Integration Status
+
+Phase checklist for the recommendation engine rollout. Tick as work lands.
+
+- [ ] **Phase 1: Schema expansion** — add demographics (`birthdate`, `university`, `highSchool`, `employer`, `neighborhood`), preference tables (`PreferenceQuestion` + `PreferenceOption` + `UserPreference`), `UserFavoriteBar`, and presence/cache tables (`Presence`, `AffinityMatrix`, `FriendTier`, `BarFanProfile`). Migrate existing `age`/`college`.
+- [ ] **Phase 2: Backend APIs for new user data** — CRUD for demographics, preference questions/answers, favorite bars (ordered set up to 5).
+- [ ] **Phase 3: iOS profile completion flow** — onboarding screens for demographics, the 10 preference questions, and favorite bar picker. Gate first recommendation fetch on completion.
+- [ ] **Phase 4: Presence system (backend)** — `Presence` table + heartbeat endpoint + `lastSeenAt` expiry semantics + query helpers for `P(B)`.
+- [ ] **Phase 5: Presence system (iOS)** — geofence detection with `GEOFENCE_RADIUS_M`, periodic heartbeat while inside, check-out on exit + grace period.
+- [ ] **Phase 6: Social signal computation** — friend-tier precompute (1st/2nd/3rd) + invalidation on friendship mutation + `S_social` query path.
+- [ ] **Phase 7: Crowd affinity (batch + query)** — nightly affinity matrix builder, sparse-data fallback, runtime `affinity(U,V)` and `S_crowd(U,B)` lookup.
+- [ ] **Phase 8: Bar profile match** — fan aggregation (rank-weighted), per-bar preference + demographic distributions, `pref_sim` + `demo_sim` + cold-bar fallback.
+- [ ] **Phase 9: Scoring engine + API replacement** — assemble final `Score(U,B)`, replace random `matchPercentage` in `GET /api/venues/recommendations`, expose component breakdown for the UI.
+- [ ] **Phase 10: iOS recommendation UI upgrade** — surface "N friends here", "popular with people like you", "matches your vibe" badges; show component breakdown; remove placeholder match% rendering.
