@@ -8,7 +8,9 @@ import closeFriendRoutes from './routes/close-friend.routes';
 import venueRoutes from './routes/venue.routes';
 import preferenceRoutes from './routes/preference.routes';
 import favoriteBarRoutes from './routes/favorite-bar.routes';
+import presenceRoutes from './routes/presence.routes';
 import { convertRequestToCamelCase } from './middleware/case-converter.middleware';
+import { startPresenceCleanupJob } from './jobs/presence-cleanup';
 
 // Load environment variables
 dotenv.config();
@@ -40,6 +42,7 @@ app.use('/api/close-friends', closeFriendRoutes);
 app.use('/api/venues', venueRoutes);
 app.use('/api/preferences', preferenceRoutes);
 app.use('/api/favorite-bars', favoriteBarRoutes);
+app.use('/api/presence', presenceRoutes);
 
 // 404 handler
 app.use((req, res) => {
@@ -66,4 +69,5 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
   console.log(`📍 Environment: ${process.env.NODE_ENV || 'development'}`);
+  startPresenceCleanupJob();
 });

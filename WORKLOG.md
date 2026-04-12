@@ -4,6 +4,39 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Phase 4: Presence system (backend)
+
+**Status:** ✅ Complete. All curl tests green against the running dev server.
+
+**What changed:**
+
+1. **`src/constants/presence.ts`** (new) — exports `GEOFENCE_RADIUS_M = 50` and `PRESENCE_GRACE_MIN = 15`. Single source of truth so the cleanup job and the controller agree on the grace window.
+
+2. **`src/jobs/presence-cleanup.ts`** (new) — `cleanupStalePresences()` runs `deleteMany` where `active=true AND lastSeenAt < now - 15min`. `startPresenceCleanupJob(intervalMs = 5*60*1000)` wraps it in a `setInterval`. **Decision:** we **delete** stale rows rather than flipping `active=false`. The schema has `@@unique([userId, venueId, active])`, so a second `(u, v, false)` row would collide with an existing expired one when the user re-enters and re-leaves. Treating Presence as a "currently active or in grace period" table sidesteps that entirely; the `active` column stays for schema compatibility but in practice is always `true`.
+
+3. **`src/controllers/presence.controller.ts`** (new):
+   - Local `haversineDistanceMeters` helper (R = 6371000). The existing recommendations controller uses miles; presence geofencing is in meters so we have a second copy rather than threading a unit argument.
+   - `updatePresence` — validates `{latitude, longitude}` numbers, loads every operational venue, picks the **nearest** venue within `GEOFENCE_RADIUS_M`, and runs `presence.upsert` keyed on the `userId_venueId_active` composite. On hit, bumps `lastSeenAt`; on miss, creates the row. Then runs a `deleteMany` to clear the user's expired presences at _other_ venues (keeps live ones at other venues alone — those will expire via the cleanup job if the user really has moved on). When no venue is within the geofence, returns `{ currentVenue: null }` and only deletes the user's _already expired_ presences. `// TODO(scale)` comment notes that a spatial index / bounding-box pre-filter should replace the full venue scan at scale.
+   - `getVenuePresence` — active presences for `:venueId`, filtered by `lastSeenAt >= graceCutoff()`, joined with user `{ id, handle, firstName }`, ordered by `enteredAt asc`. Returns `{ users, count }`.
+   - `getFriendsPresence` — pulls accepted friendships involving the caller, extracts the "other side" ids, then fetches active (in-grace) presences for those ids with user + venue includes. Returns `{ friends }`.
+
+4. **`src/routes/presence.routes.ts`** (new) — `authenticateToken` on the router, `POST /update`, `GET /venue/:venueId`, `GET /friends`.
+
+5. **`src/server.ts`** — imported and mounted `presenceRoutes` at `/api/presence`, imported `startPresenceCleanupJob` and kicked it off inside `app.listen` callback.
+
+**Curl verification (all green):**
+
+- Registered two users (Alice, Bob), grabbed tokens + a real venue (`Beckett's Sports Bar`, `40.7041262, -74.01034229999999`) via a ts-node prisma one-liner.
+- Alice heartbeat at venue coords → `currentVenue` returned with venue name + `enteredAt`. Same for Bob.
+- `GET /api/presence/venue/<id>` → both users, `count: 2`, ordered by `enteredAt`.
+- Made Alice + Bob friends (request/accept), then `GET /api/presence/friends` as Alice → Bob with his venue. ✓
+- Alice heartbeat **off-venue** (Brooklyn coords, ~10 km away) → `{ currentVenue: null }`. Alice's row at Beckett's is **not** immediately deleted (still within grace) — correct by design; venue listing still shows both until cleanup runs.
+- Backdated Alice's `lastSeenAt` to `now - 20min` via a ts-node prisma one-liner, then invoked `cleanupStalePresences()` directly → `deleted 1`. `GET /api/presence/venue/<id>` → only Bob. ✓
+
+**No iOS changes, no schema changes, no migration.** Phase 4 marked done in `CLAUDE.md`; three new endpoint rows added to the API table.
+
+---
+
 ## 2026-04-12 — Phase 3: iOS profile completion flow
 
 **Status:** ✅ Complete. `xcodebuild` succeeds for the simulator target with the new file registered in the Xcode project.
