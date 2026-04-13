@@ -254,7 +254,18 @@ export async function getRecommendations(
     };
   });
 
-  scored.sort((a, b) => b.score - a.score);
+  // Primary sort by score, tiebreak by distance (closer first) when coords
+  // are given, else by name. Without a tiebreaker, cold-start users where
+  // every bar ties at the neutral 0.05 score get "whatever Prisma findMany
+  // returned first" — which is insertion order of the seed CSV.
+  scored.sort((a, b) => {
+    const byScore = b.score - a.score;
+    if (byScore !== 0) return byScore;
+    const da = a.distanceMiles ?? Number.POSITIVE_INFINITY;
+    const db = b.distanceMiles ?? Number.POSITIVE_INFINITY;
+    if (da !== db) return da - db;
+    return a.name.localeCompare(b.name);
+  });
   return scored.slice(0, limit);
 }
 
