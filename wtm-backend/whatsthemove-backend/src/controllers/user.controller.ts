@@ -21,6 +21,7 @@ export const getCurrentUser = async (req: Request, res: Response) => {
         college: true,
         industry: true,
         neighborhood: true,
+        locationSharingEnabled: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -53,7 +54,7 @@ export const getCurrentUser = async (req: Request, res: Response) => {
 export const updateCurrentUser = async (req: Request, res: Response) => {
   try {
     const userId = req.userId!;
-    const { firstName, lastName, age, college, handle, industry, neighborhood } = req.body;
+    const { firstName, lastName, age, college, handle, industry, neighborhood, locationSharingEnabled } = req.body;
 
     // Build update data object with only provided fields
     const updateData: any = {};
@@ -129,6 +130,17 @@ export const updateCurrentUser = async (req: Request, res: Response) => {
 
       updateData.handle = handle;
     }
+    if (locationSharingEnabled !== undefined) {
+      if (typeof locationSharingEnabled !== 'boolean') {
+        return res.status(400).json({
+          error: {
+            message: 'locationSharingEnabled must be a boolean',
+            code: 'INVALID_LOCATION_SHARING',
+          },
+        });
+      }
+      updateData.locationSharingEnabled = locationSharingEnabled;
+    }
 
     const user = await prisma.user.update({
       where: { id: userId },
@@ -143,6 +155,7 @@ export const updateCurrentUser = async (req: Request, res: Response) => {
         college: true,
         industry: true,
         neighborhood: true,
+        locationSharingEnabled: true,
         createdAt: true,
         updatedAt: true,
       },
