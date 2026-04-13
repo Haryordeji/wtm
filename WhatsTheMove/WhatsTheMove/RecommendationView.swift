@@ -84,7 +84,9 @@ struct RecommendationView: View {
                 .background(Color.white)
                 .refreshable {
                     selectedVenue = nil
-                    await fetchRecommendations()
+                    // Run in an unstructured Task so the fetch isn't cancelled
+                    // when SwiftUI rebuilds the ScrollView subtree mid-refresh.
+                    await Task { await fetchRecommendations() }.value
                 }
             }
             .navigationTitle("For You")
@@ -171,12 +173,15 @@ struct RecommendationView: View {
 
     @ViewBuilder
     private var barListContent: some View {
-        if isLoading {
+        // Only show the full-screen loader on the first load (no data yet).
+        // Pull-to-refresh keeps the existing list visible, preventing a
+        // ScrollView subtree swap that would cancel the refresh task.
+        if isLoading && venues.isEmpty && errorMessage == nil {
             ProgressView()
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
 
-        } else if let error = errorMessage {
+        } else if let error = errorMessage, venues.isEmpty {
             VStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 40))
@@ -255,6 +260,10 @@ struct RecommendationView: View {
             withAnimation(.easeInOut(duration: 0.6)) {
                 cameraPosition = .region(computeRegion(for: venues))
             }
+        } catch is CancellationError {
+            // Refresh gesture was cancelled — leave state alone.
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            // URLSession task cancelled — same as above, don't surface.
         } catch let error as APIError {
             errorMessage = error.errorDescription
         } catch {
