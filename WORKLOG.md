@@ -4,6 +4,61 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Close Friends Map: Phase 3 (read endpoint + reciprocity + staleness)
+
+**Status:** ✅ Complete. Backend-only. TypeScript compiles clean (`npx tsc -p . --noEmit` → exit 0). Curl-tested end-to-end against the running dev server with a six-scenario matrix (below). No iOS changes.
+
+**Phase ordering note:** this is "Phase 3" per the user's task grouping, but it touches the last two items on the Close Friends Map checklist in CLAUDE.md: the `GET /close-friends/locations` endpoint and the staleness filter. The two PUT/upsert items (toggle in `PUT /users/me`, piggyback upsert on `POST /presence/update`) are still open — the read endpoint ships ahead of the write path because it's strictly validated in tests via manual DB seeding, and the UI can't render anything until this endpoint exists anyway.
+
+**What changed:**
+
+1. **`src/constants/presence.ts`** — added `LOCATION_STALE_MINUTES = 30` alongside the existing `GEOFENCE_RADIUS_M` / `PRESENCE_GRACE_MIN`. Comment explains the divergence from the 15-min presence grace: roaming location updates are less aggressive than venue heartbeats (iOS coalesces them with significant-location-change events, which go quiet when the user is stationary), so a longer staleness horizon avoids spurious "disappeared from the map" glitches.
+
+2. **`src/controllers/close-friend.controller.ts` — new `getCloseFriendsLocations` controller**
+   - **Step A (requester gate):** `prisma.user.findUnique({ where: { id: userId }, select: { locationSharingEnabled: true } })`. If the row doesn't exist → 404 USER_NOT_FOUND (shouldn't happen with a valid JWT but defensive). If `locationSharingEnabled=false` → `403 SHARING_DISABLED` with the spec-defined error envelope. This is the **all-or-nothing rule**: if you're not sharing, you don't see anyone, and we don't even run the peer query.
+   - **Step B (peer id collection):** mirrors the exact `OR: [{requesterId: userId}, {addresseeId: userId}]` shape from the existing `getCloseFriends` controller, scoped to `status: 'accepted'`. Yields a flat `peerIds: string[]` via the standard "other side of the edge" reduce.
+   - **Step C (joined query):** single `prisma.user.findMany({ where: { id: { in: peerIds }, locationSharingEnabled: true, location: { updatedAt: { gte: staleCutoff } } }, select: { ..., location: { ... } } })`. The nested relation filter `location: { updatedAt: { gte: ... } }` automatically excludes peers with NO `UserLocation` row at all (verified in T6 below) — a peer with sharing=on but no row simply doesn't satisfy the filter.
+   - **Step D (response shaping):** `filter(p => p.location !== null)` as a belt-and-suspenders narrow (TypeScript doesn't propagate the "non-null via relation filter" invariant into the nested select type). Then map to `{ userId, handle, firstName, lastName, latitude, longitude, updatedAt }`. `firstName` and `lastName` are returned separately (NOT concatenated as `displayName`) — deliberately breaking the existing `APICloseFriend` pattern because the audit flagged the split-by-space hack in `CloseFriendBubble.swift`. `updatedAt` is included so iOS can render "last seen 3 min ago" affordances and visually fade aging pins.
+
+3. **`src/routes/close-friend.routes.ts`** — added `router.get('/locations', getCloseFriendsLocations)` immediately after `router.get('/')`. Placed before the `DELETE /:closeFriendshipId` route because even though Express doesn't route-collide on distinct methods, keeping the static `/locations` path ahead of dynamic `:id` segments is a hygiene rule that prevents future footguns if a wildcard GET is ever added.
+
+4. **Deliberately NOT changed:**
+   - **`server.ts`** — zero edits. The endpoint lives inside the existing `/api/close-friends` mount; no new route file, no new middleware, no new background job (per audit §6).
+   - **Existing `getCloseFriends` shape** — unchanged. The Close Friends Map read path is additive.
+   - **Database schema** — Phase 1 already created `User.locationSharingEnabled` and `UserLocation`; this phase just consumes them.
+
+**Test matrix (all passed):**
+
+Test data: three fresh users registered via `/auth/register`, then wired up via `/friends/request` + `/friends/accept` and `/close-friends/request` + `/close-friends/accept`:
+- `alice` and `bob` are **close friends**
+- `alice` and `carol` are **regular friends only** (no close friendship)
+- All three opted into `locationSharingEnabled = true` via direct SQL UPDATE
+- All three given fresh `UserLocation` rows at NYC coordinates via SQL INSERT (bypassing Phase 2's upsert endpoint, which isn't built yet)
+
+| # | Scenario | Expected | Actual |
+|---|---|---|---|
+| T1 | Alice (sharing=on, close friends with Bob) hits the endpoint | `friends: [Bob]` with Bob's lat/lng/updatedAt | ✅ `friends: [Bob]` |
+| T2 | Bob's view (symmetric) | `friends: [Alice]` | ✅ `friends: [Alice]` |
+| T3 | Carol (regular friend of Alice but NOT close) | `friends: []` | ✅ `friends: []` |
+| T4a | Toggle Alice `locationSharingEnabled=false` via SQL, Alice queries | `403 SHARING_DISABLED` | ✅ HTTP 403, `{"error":{"message":"Enable location sharing to see close friends","code":"SHARING_DISABLED"}}` |
+| T4b | Same toggle, Bob queries | `friends: []` (Alice's peer filter excludes her) | ✅ `friends: []` |
+| T5a | Reset Alice on, age her `UserLocation.updatedAt` to 31 min ago, Bob queries | `friends: []` (staleness cutoff) | ✅ `friends: []` |
+| T5b | Same state, Alice (stale herself) queries | `friends: [Bob]` — Alice's own staleness doesn't gate her read, only her peers' staleness hides them | ✅ `friends: [Bob]` |
+| T6 | Delete Bob's `UserLocation` entirely, Alice queries | `friends: []` (nested relation filter excludes users with no location row) | ✅ `friends: []` |
+
+T5a vs T5b is the important subtlety: **your own staleness never affects your ability to read.** The endpoint's only requester-side check is the `locationSharingEnabled` flag (step A). This is correct — a user briefly stationary on the map screen shouldn't be locked out of seeing their friends just because their own heartbeat hasn't fired recently. The staleness filter is purely about protecting OTHER users from showing up as ghosts.
+
+T6 confirms that Prisma's nested `where: { location: { updatedAt: ... } }` semantics properly exclude users with a null relation — no separate `location: { isNot: null }` clause was needed.
+
+**Deferred to subsequent phases:**
+- **Toggle-off tombstoning** (`DELETE FROM user_locations WHERE user_id = ?` on `PUT /users/me` when `locationSharingEnabled` flips to false) — the audit flagged this as belt-and-suspenders defense-in-depth behind the reciprocity filter. Will land alongside Phase 2's `PUT /users/me` changes.
+- **Heartbeat piggyback** — `POST /presence/update` doesn't yet upsert `UserLocation`. Until that lands, the endpoint's only real writers are SQL INSERTs (as in the test harness above). The endpoint is functionally correct regardless of how rows get written.
+- **iOS client** — `APIClient.getCloseFriendsLocations()`, `APICloseFriendLocation` Codable, and `ClosefriendsView` integration are all Phase 4+.
+
+**Cleanup:** test users (alice/bob/carol + their friendships and UserLocation rows) were dropped via `DELETE FROM users WHERE id IN (...)` at the end of the test run — the cascade FKs on `friendships`, `close_friendships`, and `user_locations` took care of the rest.
+
+---
+
 ## 2026-04-12 — Close Friends Map: Phase 1 (schema)
 
 **Status:** ✅ Complete. Schema-only change — no controllers, routes, or iOS code touched. First step of the Close Friends Map feature, guided by the pre-implementation audit in `CLOSE_FRIENDS_MAP_AUDIT.md`.

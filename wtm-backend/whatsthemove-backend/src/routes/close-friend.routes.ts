@@ -1,6 +1,7 @@
 import express from 'express';
 import {
   getCloseFriends,
+  getCloseFriendsLocations,
   sendCloseFriendRequest,
   acceptCloseFriendRequest,
   deleteCloseFriendship,
@@ -14,6 +15,12 @@ router.use(authenticateToken);
 
 // GET /api/close-friends
 router.get('/', getCloseFriends);
+
+// GET /api/close-friends/locations — Close Friends Map roaming locations.
+// Declared BEFORE the `/:closeFriendshipId` DELETE to avoid any future
+// wildcard-GET shadowing (there's none today, but keep the static path
+// above dynamic segments as a matter of habit).
+router.get('/locations', getCloseFriendsLocations);
 
 // POST /api/close-friends/request
 router.post('/request', sendCloseFriendRequest);
