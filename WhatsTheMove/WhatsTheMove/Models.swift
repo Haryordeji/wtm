@@ -125,6 +125,9 @@ struct UserProfile {
     var college: String
     var industry: String?
     var neighborhood: String?
+    // Close Friends Map — all-or-nothing toggle. Defaults to false at the
+    // APIUser → UserProfile boundary if the server payload is missing it.
+    var locationSharingEnabled: Bool = false
 }
 
 // MARK: - Demographics Catalog

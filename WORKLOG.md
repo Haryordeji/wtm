@@ -4,6 +4,86 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Close Friends Map: Phase 4 (iOS networking + models)
+
+**Status:** ✅ Complete. iOS-only. `xcodebuild -scheme WhatsTheMove -sdk iphonesimulator -configuration Debug build` → `BUILD SUCCEEDED` (only pre-existing LocationManager `@Sendable` warnings). Decoder-round-trip sanity-checked against three sample payloads. No view changes — the UI wiring comes next.
+
+**What changed:**
+
+1. **`Networking/APIModels.swift` — `APIUser`**
+   - Added `let locationSharingEnabled: Bool?`. **Optional on purpose.** A pre-Phase-1 response (or any legacy cached user) wouldn't include the field, and Swift Codable requires optional for "absent key = nil". A non-optional `Bool` with a default value only works via a custom `init(from:)`, which would be overkill for a single field. Optional + `?? false` at the mapping boundary keeps backward compat cheap.
+
+2. **`Networking/APIModels.swift` — `UpdateProfileRequest`**
+   - Added `let locationSharingEnabled: Bool?`. The backend accepts every field in this PUT body as optional-and-ignored-if-missing (see `user.controller.ts:56`), so `nil` from iOS means "don't change the flag" and `true`/`false` toggles it. No server-side changes needed.
+
+3. **`Networking/APIModels.swift` — new Close Friends Map response**
+   ```swift
+   struct CloseFriendLocation: Codable, Identifiable {
+       let userId: String
+       let handle: String
+       let firstName: String
+       let lastName: String
+       let latitude: Double
+       let longitude: Double
+       let updatedAt: String
+       var id: String { userId }
+   }
+   struct CloseFriendsLocationResponse: Codable {
+       let sharingEnabled: Bool
+       let friends: [CloseFriendLocation]
+   }
+   ```
+   - Matches the Phase 3 backend response exactly. `firstName` and `lastName` are separate (NOT concatenated into a `displayName`) because the Phase 3 controller intentionally breaks from the `APICloseFriend` pattern — the audit flagged the split-by-space hack in `CloseFriendBubble.swift:252` and this endpoint was built to avoid perpetuating it.
+   - `Identifiable` via computed `id: String { userId }` so `ForEach` in the eventual `ClosefriendsView` map doesn't need an explicit `id:` keypath.
+   - `updatedAt: String` kept as ISO-8601 string rather than `Date` — matches every other timestamp field on the iOS side, and we'll parse on-demand in the view layer when we want "5 min ago" formatting.
+
+4. **`Models.swift` — `UserProfile`**
+   - Added `var locationSharingEnabled: Bool = false`. **Non-optional with a default**, unlike `APIUser.locationSharingEnabled`. This is deliberate: the `APIUser → UserProfile` boundary is exactly where the nil collapses into a concrete value (`?? false`). Every view that reads `authManager.currentUser?.locationSharingEnabled` gets a straight Bool without having to unwrap a second level.
+   - Default `false` matches the `User.locationSharingEnabled Boolean @default(false)` in schema.prisma. Users are opted out until they explicitly toggle.
+
+5. **`Networking/APIModels.swift` — `APIUser.toUserProfile()`**
+   - One-line change: `locationSharingEnabled: locationSharingEnabled ?? false`. This is the single translation point — every caller (`fetchCurrentUser`, `register`, `login`) routes through it, which is why AuthenticationManager needed zero changes.
+
+6. **`Networking/APIClient.swift` — `updateProfile`**
+   - Trailing parameter `locationSharingEnabled: Bool? = nil` added. Backward compat: every existing call site (`EditProfileView.save()` passes 5 args by label) keeps compiling because the new parameter has a default. The body passes it straight through to `UpdateProfileRequest`.
+
+7. **`Networking/APIClient.swift` — `updateLocationSharing(enabled:)`**
+   - New convenience wrapper around `updateProfile(locationSharingEnabled:)`. Returns `Void` rather than `APIUser` because the caller will immediately `await authManager.fetchCurrentUser()` to refresh the observed state, and the intermediate return value is dead. Per the task spec: "This can go through the existing updateProfile method by including locationSharingEnabled in the payload. No separate endpoint needed."
+
+8. **`Networking/APIClient.swift` — `getCloseFriendsLocations`**
+   ```swift
+   func getCloseFriendsLocations() async throws -> CloseFriendsLocationResponse {
+       do {
+           return try await request(endpoint: "/close-friends/locations")
+       } catch let APIError.serverError(_, code) where code == "SHARING_DISABLED" {
+           return CloseFriendsLocationResponse(sharingEnabled: false, friends: [])
+       }
+   }
+   ```
+   - **The 403 SHARING_DISABLED special case** is the important bit. `APIClient.request()` already converts 4xx responses into `APIError.serverError(message, code)` with the backend's error envelope parsed out. Here we pattern-match on the `code == "SHARING_DISABLED"` error specifically and swallow it into a synthetic "sharing off" response. This lets the UI distinguish three states from one call:
+     - `sharingEnabled: false` → show opt-in card (the user opted out, this is expected, not an error)
+     - `sharingEnabled: true, friends: []` → show "no close friends sharing right now" empty state
+     - Throws → genuine network/server failure, show retry affordance
+   - Any other error (401, 404, 500, URLError) still propagates as thrown `APIError`. Only the very specific `"SHARING_DISABLED"` code is caught.
+
+9. **`AuthenticationManager.swift`** — no changes. `fetchCurrentUser()`, `register()`, and `login()` all already route through `apiUser.toUserProfile()`, which now propagates the new field. The task spec called this out explicitly: "No other changes needed — views will read it from `authManager.currentUser`."
+
+**Decode sanity check** (`swift /tmp/decode_check.swift` — standalone script that instantiates the same Codables with the same `keyDecodingStrategy = .convertFromSnakeCase` setup APIClient uses):
+- ✅ `CloseFriendsLocationResponse` from a realistic payload → decoded to `sharingEnabled=true friends=1 first=Bob`
+- ✅ `APIUser` with `locationSharingEnabled: true` → decoded to `lsEnabled=true`
+- ✅ `APIUser` WITHOUT the `locationSharingEnabled` key (legacy/cached response shape) → decoded to `lsEnabled=nil`, which `toUserProfile()` maps to `false`
+
+The legacy case is the important one — backward compat means any client that hits a pre-migration endpoint won't crash on an unknown-key error.
+
+**Not changed (deferred to later phases):**
+- `ClosefriendsView.swift` — no UI wiring in this step. The task spec was explicit: "Do NOT touch any views yet."
+- `EditProfileView.swift` — the toggle UI + confirmation dialog is Phase 6 (or whatever number the checklist lands on).
+- `LocationManager.swift` — the heartbeat piggyback that writes `UserLocation` on every `POST /presence/update` is Phase 2's backend work, which still isn't done. Until that ships, the only way to populate `UserLocation` rows is direct SQL (as in Phase 3's test harness) or a separate iOS write path we haven't built yet.
+
+**Phase ordering note:** this is "Phase 4" in the task-grouping sense but touches exactly one checkbox in CLAUDE.md ("iOS: add locationSharingEnabled to APIModels / UserProfile"). The three remaining iOS checkboxes — the map wiring, the opt-in card, and the EditProfile toggle with confirmation — all build on this networking layer.
+
+---
+
 ## 2026-04-12 — Close Friends Map: Phase 3 (read endpoint + reciprocity + staleness)
 
 **Status:** ✅ Complete. Backend-only. TypeScript compiles clean (`npx tsc -p . --noEmit` → exit 0). Curl-tested end-to-end against the running dev server with a six-scenario matrix (below). No iOS changes.

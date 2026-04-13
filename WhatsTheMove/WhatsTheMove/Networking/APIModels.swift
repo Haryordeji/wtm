@@ -39,6 +39,9 @@ struct APIUser: Codable {
     let college: String
     let industry: String?
     let neighborhood: String?
+    // Close Friends Map — optional so a pre-Phase-1 cached response still
+    // decodes. Treat nil as false at the mapping boundary (toUserProfile).
+    let locationSharingEnabled: Bool?
     let createdAt: String
     let updatedAt: String
 }
@@ -53,6 +56,7 @@ struct UpdateProfileRequest: Codable {
     let handle: String?
     let industry: String?
     let neighborhood: String?
+    let locationSharingEnabled: Bool?
 }
 
 struct SearchUsersResponse: Codable {
@@ -154,6 +158,30 @@ struct APIIncomingCloseFriendRequest: Codable {
     let age: Int
     let college: String
     let requestedAt: String
+}
+
+// MARK: - Close Friends Map
+//
+// Response from GET /api/close-friends/locations. Carries first/last name
+// separately (unlike APICloseFriend which concatenates into displayName) so
+// the map pin can render an initial without the split-by-space hack that
+// CloseFriendBubble currently uses. `updatedAt` is ISO-8601 so the UI can
+// format "last seen N min ago" and fade aging pins.
+
+struct CloseFriendLocation: Codable, Identifiable {
+    let userId: String
+    let handle: String
+    let firstName: String
+    let lastName: String
+    let latitude: Double
+    let longitude: Double
+    let updatedAt: String
+    var id: String { userId }
+}
+
+struct CloseFriendsLocationResponse: Codable {
+    let sharingEnabled: Bool
+    let friends: [CloseFriendLocation]
 }
 
 struct APIOutgoingCloseFriendRequest: Codable {
@@ -423,7 +451,8 @@ extension APIUser {
             age: age,
             college: college,
             industry: industry,
-            neighborhood: neighborhood
+            neighborhood: neighborhood,
+            locationSharingEnabled: locationSharingEnabled ?? false
         )
     }
 }

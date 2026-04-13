@@ -205,7 +205,8 @@ class APIClient {
         college: String? = nil,
         handle: String? = nil,
         industry: String? = nil,
-        neighborhood: String? = nil
+        neighborhood: String? = nil,
+        locationSharingEnabled: Bool? = nil
     ) async throws -> APIUser {
         let body = UpdateProfileRequest(
             firstName: firstName,
@@ -214,7 +215,8 @@ class APIClient {
             college: college,
             handle: handle,
             industry: industry,
-            neighborhood: neighborhood
+            neighborhood: neighborhood,
+            locationSharingEnabled: locationSharingEnabled
         )
 
         return try await request(
@@ -222,6 +224,14 @@ class APIClient {
             method: "PUT",
             body: body
         )
+    }
+
+    // Convenience wrapper around updateProfile for the Close Friends Map
+    // toggle. Goes through the existing PUT /users/me path — no separate
+    // endpoint. Discards the returned APIUser since the caller will refresh
+    // authManager.currentUser right after anyway.
+    func updateLocationSharing(enabled: Bool) async throws {
+        _ = try await updateProfile(locationSharingEnabled: enabled)
     }
     
     func searchUsers(query: String) async throws -> [APIUserWithStatus] {
@@ -292,6 +302,22 @@ class APIClient {
             endpoint: "/close-friends/\(closeFriendshipId)",
             method: "DELETE"
         )
+    }
+
+    // GET /api/close-friends/locations
+    //
+    // Backend returns 403 SHARING_DISABLED when the requester has
+    // locationSharingEnabled=false (the all-or-nothing rule — if you don't
+    // share, you don't see). The UI needs to distinguish that specific case
+    // from a transient network failure, so we catch the 403 here and return
+    // a synthetic "sharing disabled" response instead of throwing. Any
+    // other error (network, 500, 401) still propagates as APIError.
+    func getCloseFriendsLocations() async throws -> CloseFriendsLocationResponse {
+        do {
+            return try await request(endpoint: "/close-friends/locations")
+        } catch let APIError.serverError(_, code) where code == "SHARING_DISABLED" {
+            return CloseFriendsLocationResponse(sharingEnabled: false, friends: [])
+        }
     }
     
     // MARK: - Venues
