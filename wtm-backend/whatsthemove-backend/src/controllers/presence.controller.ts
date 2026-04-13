@@ -54,6 +54,28 @@ export const updatePresence = async (req: Request, res: Response) => {
       });
     }
 
+    // Close Friends Map piggyback: upsert the user's roaming coords into
+    // UserLocation, but ONLY when they've opted into sharing. Writing for
+    // opted-out users would leave sensitive lat/lng at rest even though the
+    // read path (`GET /close-friends/locations`) gates on the flag — keeping
+    // the data out of the DB entirely is a cleaner privacy posture and
+    // aligns with the toggle-off delete in user.controller.ts. `updatedAt`
+    // is auto-bumped via Prisma's `@updatedAt`, so the 30-min staleness
+    // filter (LOCATION_STALE_MINUTES) naturally tracks heartbeat freshness.
+    // Runs before the venue search so it happens on every heartbeat regardless
+    // of whether the user lands inside a geofence.
+    const sharingUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { locationSharingEnabled: true },
+    });
+    if (sharingUser?.locationSharingEnabled) {
+      await prisma.userLocation.upsert({
+        where: { userId },
+        update: { latitude, longitude },
+        create: { userId, latitude, longitude },
+      });
+    }
+
     const venues = await prisma.venue.findMany({
       where: { businessStatus: 'OPERATIONAL' },
       select: { id: true, name: true, latitude: true, longitude: true },

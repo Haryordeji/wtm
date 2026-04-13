@@ -161,6 +161,15 @@ export const updateCurrentUser = async (req: Request, res: Response) => {
       },
     });
 
+    // Close Friends Map: toggling sharing OFF cleans up the roaming
+    // UserLocation row so we don't leave stale coords at rest. `deleteMany`
+    // is idempotent — a no-op if the row doesn't exist, which covers users
+    // who never had sharing on in the first place. Presence (venue
+    // check-ins) is deliberately NOT touched here; it's a separate concept.
+    if (locationSharingEnabled === false) {
+      await prisma.userLocation.deleteMany({ where: { userId } });
+    }
+
     return res.json(user);
   } catch (error) {
     console.error('Update user error:', error);

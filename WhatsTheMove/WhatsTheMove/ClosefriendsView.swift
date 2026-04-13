@@ -299,6 +299,17 @@ struct CloseFriendsView: View {
         do {
             try await APIClient.shared.updateLocationSharing(enabled: true)
             await authManager.fetchCurrentUser()
+            // Kick an immediate presence heartbeat so the backend has a
+            // UserLocation row to return before the first loadLocations
+            // read. Without this nudge the user would stare at an empty
+            // map for up to 60s (the LocationManager heartbeat cadence)
+            // after toggling sharing on. Best-effort — swallow errors.
+            if let coord = locationManager.userLocation {
+                _ = try? await APIClient.shared.updatePresence(
+                    latitude: coord.latitude,
+                    longitude: coord.longitude
+                )
+            }
             await loadLocations()
         } catch let error as APIError {
             enableError = error.errorDescription
