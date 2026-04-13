@@ -4,6 +4,57 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Close Friends Map: Phase 5 (iOS UI — map, opt-in card, EditProfile toggle)
+
+**Status:** ✅ Complete. Final phase of the Close Friends Map feature (modulo the deferred Phase 2 backend — `PUT /users/me` already accepts the flag, but the piggyback-location-upsert on `POST /presence/update` and the toggle-off `UserLocation` delete are still TODO). `xcodebuild -sdk iphonesimulator` → `BUILD SUCCEEDED`, only pre-existing `LocationManager` `@Sendable` warnings remain.
+
+**What changed:**
+
+1. **`ClosefriendsView.swift` — full rewrite around `sharingEnabled` branching**
+   - New state: `@State closeFriendLocations: [CloseFriendLocation]`, `selectedFriendId: String?`, `isEnablingSharing`, `enableError`. Kept `closeFriends` + `closeFriendPresences` for the existing bubble panel (the panel's "out now" green dot still needs venue presence, which is a separate backend concept from roaming location).
+   - New `@Environment(AuthenticationManager.self) private var authManager` + computed `sharingEnabled: Bool { authManager.currentUser?.locationSharingEnabled ?? false }`. Body's top-half branches on this: opted-in shows `mapView`, opted-out shows `optInCard`. Bottom `closeFriendsPanel` renders in both modes.
+   - Dropped the old `CloseFriendPin` (which read from `FriendPresence.venue.latitude/longitude`) in favor of a new `LocationPinView` fed directly by `CloseFriendLocation`. Pin renders `firstName[0] + lastName[0]` in a tmOrange circle; selected state expands the circle from 38pt → 46pt and pops a white callout card above with full name + `lastSeenLabel`. `Map(position:selection:)` handles selection toggling via the `.tag(friend.userId)` modifier.
+   - `lastSeenLabel(from:)` is a static helper on `LocationPinView` using two `ISO8601DateFormatter` instances (one with `.withFractionalSeconds` — the backend emits `"...147Z"` with milliseconds — and a fallback without, defensive). Returns "Just now" for < 2 min, "N min ago" for < 60 min, "Nh ago" otherwise. Spec exactly matches the user's request.
+   - Refresh loop lives inside a single `.task` closure. After the initial `loadPanel()` + `loadLocations()` it drops into `while !Task.isCancelled { try? await Task.sleep(for: .seconds(30)); if !Task.isCancelled && sharingEnabled { await loadLocations() } }`. **Chose `Task.sleep` over `Timer`** because `.task` auto-cancels the Task on view disappear — no manual `onDisappear` teardown, no risk of a lingering `Timer` firing after navigation.
+   - `loadLocations()` catches all errors silently and keeps `closeFriendLocations` as-is. A 30s poll shouldn't blink pins off the map every time a request burps — stale data beats blank map for the UX. The `APIError.serverError(_, "SHARING_DISABLED")` case is already swallowed inside `APIClient.getCloseFriendsLocations()` (returns synthetic `sharingEnabled: false, friends: []`), so here we also check `response.sharingEnabled` and bail if the server says the requester is opted out (a belt-and-suspenders guard against `authManager.currentUser` and server truth drifting).
+   - Empty-state overlay: when `closeFriendLocations.isEmpty` a floating white banner sits at the top of the map reading "None of your close friends are sharing right now". This covers both "no close friends at all" and "close friends exist but nobody is sharing" because neither case has pins — the banner copy handles both.
+   - `recenterMap()` now reads from `closeFriendLocations` (the roaming lat/lng) instead of `closeFriendPresences[].venue.latitude/longitude`. Same fit-to-bounds logic: include `userLocation` if available, pad by 1.6×, min span 0.02.
+   - `#Preview` injects both `LocationManager.shared` and `AuthenticationManager.shared` — the old preview only had LocationManager.
+
+2. **`ClosefriendsView.swift` — new `optInCard` view**
+   - Renders when `sharingEnabled == false`. Design: rounded tmOrange-tinted halo around `location.circle.fill` SF Symbol (56pt), title "See where your close friends are", description "Location sharing is mutual — you share to see, and you can stop anytime." (verbatim from spec), then a tmOrange "Enable Location Sharing" button. Error caption shows below description if `enableSharing()` fails.
+   - `enableSharing()` calls `APIClient.shared.updateLocationSharing(enabled: true)` → `authManager.fetchCurrentUser()` → `loadLocations()`. The fetchCurrentUser updates `authManager.currentUser.locationSharingEnabled`, which flips the `sharingEnabled` computed property, which flips the body branch — SwiftUI auto-swaps to the map on the next render without any explicit navigation.
+   - The card sits inside a 16pt rounded `gray.opacity(0.08)` container with Spacers top/bottom, so it centers in the top ~60% of the screen above the close-friends bubble panel.
+
+3. **`EditProfileView.swift` — new Share Location toggle + confirmation alert**
+   - New state: `@State locationSharingEnabled: Bool`, `@State confirmedSharing: Bool`, `@State showDisableConfirm = false`, `@State sharingToggleError: String?`. Both `locationSharingEnabled` and `confirmedSharing` are seeded from `profile?.locationSharingEnabled ?? false` in `init()` — they start equal, and `confirmedSharing` is the "server truth" tracker.
+   - UI: a `Divider()` + Toggle section added between the College picker and the error text. Toggle label is a two-line VStack: "Share Location with Close Friends" + "Mutual — you share to see." caption. Tint is tmOrange for visual consistency with the rest of the form.
+   - **Toggle-revert pattern** (the tricky part): `.onChange(of: locationSharingEnabled) { _, newValue in ... }`. First line is `if newValue == confirmedSharing { return }` — this short-circuits the Cancel-from-alert path where we do `locationSharingEnabled = confirmedSharing` to revert, which would otherwise fire onChange again and re-prompt the alert. Because the revert assignment matches `confirmedSharing`, the guard catches it and bails.
+   - Turning ON: `Task { await applySharing(true) }` fires immediately, no confirmation. Turning OFF: `showDisableConfirm = true`.
+   - `.alert("Stop sharing location?", isPresented: $showDisableConfirm)` with Cancel (role `.cancel`, reverts `locationSharingEnabled = confirmedSharing`) and "Turn Off" (role `.destructive`, fires `applySharing(false)`). Message copy exactly matches spec: "You'll stop sharing your location and won't be able to see close friends on the map."
+   - `applySharing(_:) async` is a MainActor helper: clears `sharingToggleError`, calls `updateLocationSharing`, awaits `fetchCurrentUser`, updates `confirmedSharing = enabled`. On failure it surfaces the error message as a red caption AND reverts `locationSharingEnabled = confirmedSharing` — the onChange guard eats the re-fire cleanly, and the Toggle UI stays consistent with the unchanged server truth.
+
+**Edge cases handled:**
+- **No close friends at all** → pins list is empty, empty-state banner shows, user's own blue dot still renders via `UserAnnotation()`.
+- **Close friends exist but none sharing** → same empty-state banner (no distinction in the copy, both cases are "no pins").
+- **Location permission denied** → `UserAnnotation()` just doesn't render a blue dot; the map still works, pins still show, `recenterMap` falls back to "no coords at all" and skips centering. The existing `LocationManager` permission prompt UI in `RecommendationView` already handles the Settings-link affordance app-wide, and re-prompting here would be noisy.
+- **Network error on loadLocations** → silently keep last snapshot, no UI state change, no error banner (it's a 30s background poll — one failure shouldn't pop a toast).
+- **Server-side revocation of sharing while user is on the map** → `response.sharingEnabled == false` guard in `loadLocations` clears `closeFriendLocations` so pins disappear. The authManager's `currentUser` still says `true` until the next `fetchCurrentUser`, but the map goes empty and the banner explains why. Not a perfect round-trip, but acceptable for the 30s polling cadence.
+
+**Why poll-based refresh (not SSE / WebSocket / push):** 30s is acceptable latency for "where's my close friend on a map" — nobody needs to see the pin slide in real time. Push would require a whole new infra layer (WebSocket server, reconnect logic, auth handshake) for marginal UX gain. If we ever add live location streaming for a "meeting up right now" feature, that would justify push.
+
+**What's NOT done (deliberately deferred):**
+- The missing Close Friends Map Phase 2 backend work — `POST /presence/update` still does not piggyback a `UserLocation` upsert, and `PUT /users/me` does not cascade-delete `UserLocation` on toggle-off. This means: (a) iOS won't actually populate `UserLocation` until Phase 2 ships, so the map will be empty in real use until then, and (b) toggling sharing off leaves a stale `UserLocation` row in the DB (invisible to everyone because `getCloseFriendsLocations` gates on the flag, but still present). The Phase 5 UI is ready to light up the moment Phase 2 backfills the data layer.
+
+**Files touched:**
+- `WhatsTheMove/WhatsTheMove/ClosefriendsView.swift` — full rewrite (265 → ~430 lines)
+- `WhatsTheMove/WhatsTheMove/EditProfileView.swift` — toggle + alert + applySharing helper added
+- `CLAUDE.md` — Close Friends Map checklist: four remaining items marked done
+
+**Build verification:** `xcodebuild -project WhatsTheMove.xcodeproj -scheme WhatsTheMove -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' build` → `** BUILD SUCCEEDED **`.
+
+---
+
 ## 2026-04-12 — Close Friends Map: Phase 4 (iOS networking + models)
 
 **Status:** ✅ Complete. iOS-only. `xcodebuild -scheme WhatsTheMove -sdk iphonesimulator -configuration Debug build` → `BUILD SUCCEEDED` (only pre-existing LocationManager `@Sendable` warnings). Decoder-round-trip sanity-checked against three sample payloads. No view changes — the UI wiring comes next.

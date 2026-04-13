@@ -19,6 +19,16 @@ struct EditProfileView: View {
     @State private var errorMessage: String?
     @FocusState private var ageFieldFocused: Bool
 
+    // Close Friends Map toggle state. `confirmedSharing` tracks the
+    // server-truth value so we can revert the Toggle if the user cancels the
+    // disable-confirmation alert. The onChange handler short-circuits when
+    // `newValue == confirmedSharing` so the revert assignment doesn't
+    // recursively re-fire the alert.
+    @State private var locationSharingEnabled: Bool
+    @State private var confirmedSharing: Bool
+    @State private var showDisableConfirm = false
+    @State private var sharingToggleError: String?
+
     init() {
         let profile = AuthenticationManager.shared.currentUser
         let displayName = profile?.displayName ?? ""
@@ -28,6 +38,9 @@ struct EditProfileView: View {
         _handle = State(initialValue: profile?.username ?? "")
         _age = State(initialValue: profile.map { "\($0.age)" } ?? "")
         _selectedCollege = State(initialValue: profile?.college)
+        let sharing = profile?.locationSharingEnabled ?? false
+        _locationSharingEnabled = State(initialValue: sharing)
+        _confirmedSharing = State(initialValue: sharing)
     }
 
     var body: some View {
@@ -82,6 +95,29 @@ struct EditProfileView: View {
                             }
                         }
 
+                        Divider()
+                            .padding(.vertical, 4)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Toggle(isOn: $locationSharingEnabled) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Share Location with Close Friends")
+                                        .font(.subheadline)
+                                        .fontWeight(.medium)
+                                    Text("Mutual — you share to see.")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                            .tint(.tmOrange)
+
+                            if let sharingToggleError {
+                                Text(sharingToggleError)
+                                    .font(.caption)
+                                    .foregroundColor(.red)
+                            }
+                        }
+
                         if let error = errorMessage {
                             Text(error)
                                 .font(.caption)
@@ -128,6 +164,45 @@ struct EditProfileView: View {
             .sheet(isPresented: $showingCollegePicker) {
                 CollegePicker(selection: $selectedCollege)
             }
+            .onChange(of: locationSharingEnabled) { _, newValue in
+                // Short-circuits the revert-from-cancel path so we don't
+                // recursively re-prompt.
+                if newValue == confirmedSharing { return }
+                if newValue {
+                    // Turning on — apply immediately, no confirmation.
+                    Task { await applySharing(true) }
+                } else {
+                    // Turning off — confirm first. The alert's Cancel button
+                    // restores `locationSharingEnabled = confirmedSharing`.
+                    showDisableConfirm = true
+                }
+            }
+            .alert("Stop sharing location?", isPresented: $showDisableConfirm) {
+                Button("Cancel", role: .cancel) {
+                    locationSharingEnabled = confirmedSharing
+                }
+                Button("Turn Off", role: .destructive) {
+                    Task { await applySharing(false) }
+                }
+            } message: {
+                Text("You'll stop sharing your location and won't be able to see close friends on the map.")
+            }
+        }
+    }
+
+    @MainActor
+    private func applySharing(_ enabled: Bool) async {
+        sharingToggleError = nil
+        do {
+            try await APIClient.shared.updateLocationSharing(enabled: enabled)
+            await authManager.fetchCurrentUser()
+            confirmedSharing = enabled
+        } catch let error as APIError {
+            sharingToggleError = error.errorDescription
+            locationSharingEnabled = confirmedSharing
+        } catch {
+            sharingToggleError = "Failed to update location sharing"
+            locationSharingEnabled = confirmedSharing
         }
     }
 
