@@ -259,7 +259,7 @@ Phase checklist for the recommendation engine rollout. Tick as work lands.
 
 ### Close Friends Map
 
-- [ ] Schema: `locationSharingEnabled` on `User` + `UserLocation` model + migration
+- [x] Schema: `locationSharingEnabled` on `User` + `UserLocation` model + migration — `User.locationSharingEnabled Boolean @default(false)` + new `UserLocation { id, userId @unique, latitude, longitude, updatedAt }` with cascade FK. Migration `20260413011447_add_location_sharing` applied cleanly (`ALTER TABLE users ADD COLUMN location_sharing_enabled BOOLEAN NOT NULL DEFAULT false` + `CREATE TABLE user_locations` + unique index on `user_id` + FK). `UserLocation` is deliberately separate from `Presence`: Presence is venue-bounded with a load-bearing `@@unique([userId, venueId, active])` that can't absorb a nullable `venueId`, and this is arbitrary roaming lat/lng. No endpoints, controllers, or iOS changes in this step — Phase 1 is schema-only.
 - [ ] Backend: update `PUT /users/me` to accept `locationSharingEnabled`
 - [ ] Backend: piggyback `UserLocation` upsert onto `POST /presence/update`
 - [ ] Backend: `GET /close-friends/locations` endpoint with reciprocity check

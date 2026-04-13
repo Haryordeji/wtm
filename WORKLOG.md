@@ -4,6 +4,62 @@ Running log of work on the recommendation engine integration. Newest entries on 
 
 ---
 
+## 2026-04-12 — Close Friends Map: Phase 1 (schema)
+
+**Status:** ✅ Complete. Schema-only change — no controllers, routes, or iOS code touched. First step of the Close Friends Map feature, guided by the pre-implementation audit in `CLOSE_FRIENDS_MAP_AUDIT.md`.
+
+**Core rule being built toward:** location sharing is all-or-nothing — if a user opts out they don't share AND they can't see others. This phase just lays the storage. The enforcement lives in later phases.
+
+**What changed:**
+
+1. **`prisma/schema.prisma` — `User` model**
+   - Added `locationSharingEnabled Boolean @default(false) @map("location_sharing_enabled")`. Defaulting to `false` means every existing row (and every future registration) is opted out until explicit consent — correct default for a location-sharing feature.
+   - Added relation stub `location UserLocation?` (1:1, optional).
+
+2. **`prisma/schema.prisma` — new `UserLocation` model**
+   ```
+   model UserLocation {
+     id        String   @id @default(uuid())
+     userId    String   @unique @map("user_id")
+     latitude  Float
+     longitude Float
+     updatedAt DateTime @updatedAt @map("updated_at")
+     user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+     @@map("user_locations")
+   }
+   ```
+   - `@unique` on `userId` makes it 1:1 — one roaming location per user, upserted on each heartbeat.
+   - `onDelete: Cascade` mirrors every other User-owned table and guarantees user deletion doesn't leave orphan location data.
+   - No `createdAt` — we only care about "latest" for staleness checks; `updatedAt` is the freshness clock.
+
+3. **Deliberately NOT done (per audit §5.2):** we did not extend `Presence` with a nullable `venueId`. `Presence`'s `@@unique([userId, venueId, active])` is load-bearing for the bar-check-in upsert flow, and nullable columns in a unique index have footguns in Postgres. `UserLocation` stands on its own.
+
+**Migration** — `prisma/migrations/20260413011447_add_location_sharing/migration.sql`:
+```sql
+ALTER TABLE "users" ADD COLUMN "location_sharing_enabled" BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE "user_locations" (
+    "id" TEXT NOT NULL,
+    "user_id" TEXT NOT NULL,
+    "latitude" DOUBLE PRECISION NOT NULL,
+    "longitude" DOUBLE PRECISION NOT NULL,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+    CONSTRAINT "user_locations_pkey" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX "user_locations_user_id_key" ON "user_locations"("user_id");
+ALTER TABLE "user_locations" ADD CONSTRAINT "user_locations_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+```
+The `ALTER TABLE` is safe against existing users because the column is `NOT NULL DEFAULT false` — every extant row gets `false` automatically, matching the opt-out default.
+
+**Verification:**
+- `npx prisma migrate dev --name add_location_sharing` → `Your database is now in sync with your schema.`
+- Prisma client regenerated (`✔ Generated Prisma Client (v5.22.0) to ./node_modules/@prisma/client in 147ms`), so subsequent phases can reference `prisma.userLocation.*` and `user.locationSharingEnabled` without a separate generate step.
+
+**What's next (Phase 2):**
+- `PUT /api/users/me` accepts `locationSharingEnabled`, and on toggle-off **also** deletes the `UserLocation` row in the same transaction (audit §5.5 — tombstoning is defense-in-depth behind the reciprocity filter).
+- `GET /api/users/me` returns the new flag so `APIUser` / `UserProfile` can round-trip it to the iOS `EditProfileView` toggle.
+
+---
+
 ## 2026-04-12 — Phase 10: iOS recommendation UI upgrade
 
 **Status:** ✅ Complete. Backend untouched. iOS target builds clean (`xcodebuild -scheme WhatsTheMove -sdk iphonesimulator -configuration Debug build` → `BUILD SUCCEEDED`, only pre-existing LocationManager `@Sendable` warnings). **All 10 phases of the recommendation engine integration are now done.**

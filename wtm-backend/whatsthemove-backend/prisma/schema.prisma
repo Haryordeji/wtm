@@ -29,6 +29,10 @@ model User {
   industry     String?
   neighborhood String?
 
+  // Close Friends Map — all-or-nothing location sharing toggle.
+  // When false, user does NOT share their location AND cannot see others'.
+  locationSharingEnabled Boolean @default(false) @map("location_sharing_enabled")
+
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
@@ -42,6 +46,11 @@ model User {
   preferences  UserPreference?
   favoriteBars FavoriteBar[]
   presences    Presence[]
+
+  // Close Friends Map — latest roaming location (arbitrary lat/lng, not
+  // tied to a venue). 1:1 with user; upserted on presence heartbeat when
+  // locationSharingEnabled is true, deleted when the toggle flips off.
+  location UserLocation?
 
   @@map("users")
 }
@@ -229,6 +238,25 @@ model BarProfile {
   venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
 
   @@map("bar_profiles")
+}
+
+// ============================================================================
+// USER LOCATION MODEL (Close Friends Map)
+// ============================================================================
+// Arbitrary roaming lat/lng (NOT tied to a venue — that's what Presence is
+// for). One row per user, upserted on the presence heartbeat when the user
+// has locationSharingEnabled=true. Deleted when the toggle flips off so
+// stale data can't leak via a regressed reciprocity filter.
+model UserLocation {
+  id        String   @id @default(uuid())
+  userId    String   @unique @map("user_id")
+  latitude  Float
+  longitude Float
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_locations")
 }
 
 // ============================================================================
