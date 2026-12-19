@@ -47,9 +47,11 @@ struct PickCard: View {
                     ForEach(Array(pick.reasons.prefix(reasonLimit).enumerated()), id: \.offset) { index, reason in
                         HStack(spacing: Space.s) {
                             ReasonRow(reason: reason)
-                            // At accessibility sizes the names in the text are enough.
-                            if index == firstFriendReason, !pick.social.people.isEmpty, !typeSize.isAccessibilitySize {
-                                AvatarStack(names: pick.social.people.map(\.firstName), size: 20)
+                            // The faces of the people this reason names. At
+                            // accessibility sizes the names in the text are enough.
+                            if index == firstFriendReason, !typeSize.isAccessibilitySize {
+                                let people = pick.social.named(by: reason)
+                                if !people.isEmpty { AvatarStack(names: people.map(\.firstName), size: 20) }
                             }
                         }
                     }

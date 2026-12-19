@@ -170,6 +170,17 @@ struct VenueSocial: Codable, Hashable {
         var seen = Set<String>()
         return (going + loved + liked + saved).filter { seen.insert($0.id).inserted }
     }
+
+    /// The friends a friend reason is about, so the faces beside it match its
+    /// words. The "loved" reason names those who liked it when nobody loved it.
+    func named(by reason: Reason) -> [PersonRef] {
+        switch reason.kind {
+        case "friends_going": return going
+        case "friends_loved": return loved.isEmpty ? liked : loved
+        case "friends_saved": return saved
+        default: return []
+        }
+    }
 }
 
 enum Rating: String, Codable, CaseIterable, Identifiable {
