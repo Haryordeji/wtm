@@ -282,9 +282,11 @@ export async function recommend(input: RecommendInput): Promise<{
     // place, and those who rated it meh.
     vibeFans: Set<string>;
     vibeMehs: Set<string>;
+    // Everyone who rated it meh: saving it too doesn't make them a fan.
+    mehs: Set<string>;
   }
   const agg = new Map<string, Agg>(
-    candidateIds.map((id) => [id, { fans: new Map(), fanVibes: {}, friend: [], circle: new Map(), vibeFans: new Set(), vibeMehs: new Set() }])
+    candidateIds.map((id) => [id, { fans: new Map(), fanVibes: {}, friend: [], circle: new Map(), vibeFans: new Set(), vibeMehs: new Set(), mehs: new Set() }])
   );
   const intoVibe = (vibes: string[]) => !!input.vibe && vibes.includes(input.vibe);
   const blocked = graph.blocked;
@@ -302,6 +304,7 @@ export async function recommend(input: RecommendInput): Promise<{
     const a = agg.get(r.venueId)!;
     const w = r.value === 'loved' ? 1 : r.value === 'liked' ? 0.5 : 0;
     if (w > 0) addPositive(a, r.userId, w, r.user.vibes);
+    else a.mehs.add(r.userId);
     if (intoVibe(r.user.vibes)) (w > 0 ? a.vibeFans : a.vibeMehs).add(r.userId);
     if (graph.visibleFriendIds.has(r.userId)) {
       a.friend.push({ userId: r.userId, firstName: r.user.firstName, kind: r.value, ageDays: ageDays(r.updatedAt, at), affinity: 0.5 });
@@ -312,7 +315,7 @@ export async function recommend(input: RecommendInput): Promise<{
   for (const s of saveRows) {
     if (blocked.has(s.userId)) continue;
     const a = agg.get(s.venueId)!;
-    addPositive(a, s.userId, 0.4, s.user.vibes);
+    if (!a.mehs.has(s.userId)) addPositive(a, s.userId, 0.4, s.user.vibes);
     if (intoVibe(s.user.vibes)) a.vibeFans.add(s.userId);
     if (graph.visibleFriendIds.has(s.userId)) {
       a.friend.push({ userId: s.userId, firstName: s.user.firstName, kind: 'saved', ageDays: ageDays(s.createdAt, at), affinity: 0.5 });

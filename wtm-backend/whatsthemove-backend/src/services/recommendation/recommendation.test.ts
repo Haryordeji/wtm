@@ -279,7 +279,7 @@ test("reasons: on a vibe chip, the chip's own fact is not a reason", () => {
 test('crowd: people vouching for a place, net of mehs', () => {
   assert.equal(netPeople(['a', 'b', 'c'], new Set()), 3);
   assert.equal(netPeople(['a', 'b', 'c'], new Set(['d'])), 2);
-  // A save and then a meh from the same person counts as a meh.
+  // A meh and a later save from the same person count as a meh.
   assert.equal(netPeople(['a', 'b', 'c', 'd'], new Set(['d'])), 2);
   assert.equal(netPeople([], new Set(['d', 'e'])), -2);
 });

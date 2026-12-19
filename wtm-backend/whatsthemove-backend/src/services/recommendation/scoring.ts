@@ -245,8 +245,9 @@ export function promoteTopReason<T extends { reasons: Reason[]; onChip?: boolean
 }
 
 // How many people vouch for a place: those who loved, liked or saved it,
-// net of those who rated it meh. Someone who saved it and then rated it meh
-// counts as a meh: the rating came from going.
+// net of those who rated it meh. Rating a place takes it off your list, so
+// a save next to a meh came after it: still a meh, since the rating came
+// from going and the save is only a want.
 export function netPeople(fans: Iterable<string>, mehs: ReadonlySet<string>): number {
   let vouching = 0;
   for (const id of fans) if (!mehs.has(id)) vouching += 1;
