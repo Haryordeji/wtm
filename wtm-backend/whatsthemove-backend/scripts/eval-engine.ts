@@ -16,6 +16,10 @@
 //   borough   share of the top 10 in the area's own borough (rivers)
 //   area      share in the neighborhood itself
 //   km        median distance from the area's center
+// Then group votes in every neighborhood, for the first person and two
+// friends: the walk from the meeting point to each of the three options
+// (B-40), the farthest per area, the areas where it passes 15 minutes, and
+// the share of options with a taste reason (fits everyone, or shared vibes).
 // These are proxies to watch while tuning weights, not targets. Real quality
 // comes from what people do next: open, save, plan, go (the events table).
 
@@ -24,6 +28,8 @@ import prisma from '../src/utils/prisma.util';
 import { recommend } from '../src/services/recommendation/engine';
 import { VIBE_KEYS } from '../src/constants/taste';
 import { getAreas } from '../src/services/venue-view.service';
+import { groupOptions } from '../src/services/recommendation/group';
+import { distanceMeters, walkMinutes } from '../src/utils/geo.util';
 
 const ANCHOR = { lat: 40.7265, lng: -73.984 }; // Tompkins Square, East Village
 const TIMES: Array<[string, string]> = [
@@ -84,6 +90,29 @@ async function areaRows(userId: string, at: Date) {
   return lines;
 }
 
+async function groupRows(memberIds: string[], at: Date) {
+  const areas = await getAreas();
+  const rows: Array<{ name: string; walks: number[] }> = [];
+  let options = 0;
+  let tasteReasons = 0;
+  for (const area of areas) {
+    const anchor = { lat: area.latitude, lng: area.longitude };
+    const picked = await groupOptions({ memberIds, anchor, anchorLabel: area.name, borough: area.borough, at });
+    options += picked.length;
+    tasteReasons += picked.filter((o) => o.reasons.some((r) => r.kind === 'fits_everyone' || r.kind === 'taste')).length;
+    const venues = await prisma.venue.findMany({ where: { id: { in: picked.map((o) => o.venueId) } }, select: { latitude: true, longitude: true } });
+    rows.push({ name: area.name, walks: venues.map((v) => walkMinutes(distanceMeters(anchor, { lat: v.latitude, lng: v.longitude }))).sort((a, b) => a - b) });
+  }
+  const farthest = rows.map((r) => r.walks[r.walks.length - 1] ?? 0);
+  const over = rows.filter((r) => (r.walks[r.walks.length - 1] ?? 0) > 15).sort((a, b) => b.walks[b.walks.length - 1] - a.walks[a.walks.length - 1]);
+  const lines = [
+    `${rows.length} areas; farthest option: median ${median(farthest)} min, max ${Math.max(...farthest)} min; over 15 min in ${over.length}; under 3 options in ${rows.filter((r) => r.walks.length < 3).length}; taste reason on ${pct(tasteReasons, options)}`,
+    ['area'.padEnd(28), 'walks (min)'].join(' '),
+    ...over.map((r) => [r.name.padEnd(28), r.walks.join(', ')].join(' ')),
+  ];
+  return lines;
+}
+
 async function main() {
   // A new account, one with friends, and one from the anonymous background.
   const handles = process.argv.slice(2).length ? process.argv.slice(2) : ['demo_new', 'demo_you', 'demo_bg0'];
@@ -104,6 +133,15 @@ async function main() {
   if (first) {
     console.log(`\nBrowsing an area (${handles[0]}, Fri 10pm)`);
     for (const line of await areaRows(first.id, new Date(TIMES[1][1]))) console.log(line);
+    const friendRows = await prisma.friendship.findMany({
+      where: { status: 'accepted', OR: [{ requesterId: first.id }, { addresseeId: first.id }] },
+      select: { requesterId: true, addresseeId: true },
+      orderBy: { createdAt: 'asc' },
+      take: 2,
+    });
+    const members = [first.id, ...friendRows.map((f) => (f.requesterId === first.id ? f.addresseeId : f.requesterId))];
+    console.log(`\nGroup votes by area (${handles[0]} and ${members.length - 1} friends, Fri 10pm): areas past 15 min`);
+    for (const line of await groupRows(members, new Date(TIMES[1][1]))) console.log(line);
   }
 }
 
