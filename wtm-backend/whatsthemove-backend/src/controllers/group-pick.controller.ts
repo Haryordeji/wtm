@@ -10,22 +10,30 @@
 // other than the organizer are only counted there. Nothing about anyone's
 // saves, ratings or location, and no user ids. Who sees whose name: see
 // `namedFor` below.
+//
+// Where to meet is always a neighborhood, never a person's position: "near
+// me" becomes the nearest area, and only its center is stored. Walk times in
+// the options are from that center, so the public page can't be used to
+// work out where the organizer was (D-012).
 
 import { randomBytes } from 'crypto';
 import { Request, Response } from 'express';
 import prisma from '../utils/prisma.util';
 import { endOfNight, hoursStatus } from '../utils/hours.util';
-import { distanceMeters, isInServiceArea, isValidLatLng, LatLng } from '../utils/geo.util';
-import { bodyString, fail, handler, isUuid, paramId, requireUserId } from '../utils/http.util';
+import { distanceMeters, isInServiceArea } from '../utils/geo.util';
+import { bodyString, fail, handler, isUuid, paramId, requestLocation, requireUserId } from '../utils/http.util';
 import { RateLimiter } from '../utils/rate-limit.util';
 import { getBlockedIds, getFriendIds } from '../services/social-graph.service';
-import { findArea, getAreas, venueSummary, venueSummarySelect } from '../services/venue-view.service';
+import { Area, findArea, getAreas, venueSummary, venueSummarySelect } from '../services/venue-view.service';
 import { groupOptions } from '../services/recommendation/group';
-import { committedTonight, releaseTonight } from '../services/plan.service';
+import { releaseTonight } from '../services/plan.service';
 import { logEvent } from './event.controller';
 
 const MAX_INVITES = 15;
 const MAX_GUESTS = 25;
+// "Near me" uses the nearest neighborhood within this distance (the widest an
+// area's own picks reach, SEARCH.TONIGHT_RADIUS_M).
+const NEAR_AREA_M = 3000;
 
 const pickSelect = {
   id: true,
@@ -123,13 +131,34 @@ function serializePick(p: PickRow, viewer: PickViewer) {
   };
 }
 
-// Active picks you're in, for the Friends tab. A block between you and the
-// organizer hides their pick from you (D-015).
+// For a locked vote: the organizer's plan it became, while they're still
+// going there, and whether this viewer said they're in. Locking doesn't sign
+// voters up (a vote is an opinion, not a commitment, D-026): they join with
+// one tap. Only the organizer and their friends can see or join the plan.
+async function lockedPlanFor(p: PickRow, viewer: PickViewer) {
+  if (p.status !== 'locked' || !p.lockedVenueId || viewer.kind !== 'member') return null;
+  const isCreator = viewer.userId === p.creatorId;
+  if (!isCreator && !viewer.friendIds.has(p.creatorId)) return null;
+  const plan = await prisma.plan.findFirst({
+    where: { userId: p.creatorId, venueId: p.lockedVenueId, expiresAt: { gt: new Date() } },
+    select: { id: true, joins: { where: { userId: viewer.userId }, select: { userId: true } } },
+  });
+  return plan ? { id: plan.id, viewerIn: isCreator || plan.joins.length > 0 } : null;
+}
+
+// A pick as a member sees it in the app.
+async function servePick(p: PickRow, viewer: PickViewer & { kind: 'member' }) {
+  return { ...serializePick(p, viewer), plan: await lockedPlanFor(p, viewer) };
+}
+
+// Tonight's picks you're in, for the Friends tab: still voting, decided, or
+// called off (so invitees see it was cancelled rather than have it vanish).
+// A block between you and the organizer hides their pick from you (D-015).
 export async function activePicksFor(userId: string) {
   const viewer = await memberViewer(userId);
   const rows = await prisma.groupPick.findMany({
     where: {
-      status: { in: ['voting', 'locked'] },
+      status: { in: ['voting', 'locked', 'cancelled'] },
       expiresAt: { gt: new Date() },
       members: { some: { userId } },
       creatorId: { notIn: Array.from(viewer.blocked) },
@@ -138,7 +167,7 @@ export async function activePicksFor(userId: string) {
     select: pickSelect,
     take: 5,
   });
-  return rows.map((p) => serializePick(p, viewer));
+  return Promise.all(rows.map((p) => servePick(p, viewer)));
 }
 
 // A pick named for an area stays in that area's borough (groupOptions).
@@ -146,23 +175,20 @@ async function boroughOf(label: string): Promise<string | null> {
   return (await getAreas()).find((a) => a.name === label)?.borough || null;
 }
 
-async function resolveAnchor(body: Record<string, unknown>): Promise<{ anchor: LatLng; label: string }> {
+// The neighborhood to meet in: the one chosen, or the nearest to the
+// X-WTM-Location header ("near me"). Coordinates in the body are ignored.
+async function resolveArea(req: Request, body: Record<string, unknown>): Promise<Area> {
   if (typeof body.area === 'string') {
-    const area = (await findArea(body.area)) ?? fail(400, 'UNKNOWN_AREA', 'Unknown area');
-    return { anchor: { lat: area.latitude, lng: area.longitude }, label: area.name };
+    return (await findArea(body.area)) ?? fail(400, 'UNKNOWN_AREA', 'Unknown area');
   }
-  const lat = body.latitude;
-  const lng = body.longitude;
-  if (typeof lat === 'number' && typeof lng === 'number' && isValidLatLng(lat, lng)) {
-    const anchor = { lat: Math.round(lat * 1000) / 1000, lng: Math.round(lng * 1000) / 1000 }; // ~100 m: no exact spot stored
-    if (!isInServiceArea(anchor)) fail(400, 'OUTSIDE_SERVICE_AREA', 'WTM only covers New York City for now');
-    const areas = await getAreas();
-    const nearest = areas
-      .map((a) => ({ a, d: distanceMeters(anchor, { lat: a.latitude, lng: a.longitude }) }))
-      .sort((x, y) => x.d - y.d)[0];
-    return { anchor, label: nearest && nearest.d < 1500 ? nearest.a.name : 'you' };
-  }
-  return fail(400, 'ANCHOR_REQUIRED', 'Choose where to meet');
+  const here = requestLocation(req);
+  if (!here) return fail(400, 'ANCHOR_REQUIRED', 'Choose where to meet');
+  if (!isInServiceArea(here)) fail(400, 'OUTSIDE_SERVICE_AREA', 'WTM only covers New York City for now');
+  const nearest = (await getAreas())
+    .map((a) => ({ a, d: distanceMeters(here, { lat: a.latitude, lng: a.longitude }) }))
+    .sort((x, y) => x.d - y.d)[0];
+  if (!nearest || nearest.d > NEAR_AREA_M) fail(422, 'NO_AREA_NEARBY', 'Choose a neighborhood to meet in');
+  return nearest!.a;
 }
 
 export const createPick = handler('Create pick', async (req: Request, res: Response) => {
@@ -174,9 +200,10 @@ export const createPick = handler('Create pick', async (req: Request, res: Respo
   const viewer = await memberViewer(userId);
   const memberIds = Array.from(new Set(invited as string[])).filter((id) => viewer.friendIds.has(id));
 
-  const { anchor, label } = await resolveAnchor(body);
+  const area = await resolveArea(req, body);
+  const anchor = { lat: area.latitude, lng: area.longitude };
   const now = new Date();
-  const options = await groupOptions({ memberIds: [userId, ...memberIds], anchor, anchorLabel: label, borough: await boroughOf(label), at: now });
+  const options = await groupOptions({ memberIds: [userId, ...memberIds], anchor, anchorLabel: area.name, borough: area.borough, at: now });
   if (options.length < 2) fail(422, 'NOT_ENOUGH_OPTIONS', 'Not enough open places around there tonight. Try another area.');
 
   const pick = await prisma.groupPick.create({
@@ -186,7 +213,7 @@ export const createPick = handler('Create pick', async (req: Request, res: Respo
       title,
       anchorLat: anchor.lat,
       anchorLng: anchor.lng,
-      anchorLabel: label,
+      anchorLabel: area.name,
       expiresAt: endOfNight(now),
       options: { create: options.map((o, i) => ({ venueId: o.venueId, position: i, reasons: o.reasons })) },
       members: { create: [{ userId }, ...memberIds.map((id) => ({ userId: id }))] },
@@ -194,7 +221,7 @@ export const createPick = handler('Create pick', async (req: Request, res: Respo
     select: { id: true },
   });
   const full = (await loadPick({ id: pick.id }))!;
-  res.status(201).json({ pick: serializePick(full, viewer) });
+  res.status(201).json({ pick: await servePick(full, viewer) });
 });
 
 async function requireMemberPick(req: Request) {
@@ -209,7 +236,7 @@ async function requireMemberPick(req: Request) {
 
 export const getPick = handler('Get pick', async (req: Request, res: Response) => {
   const { pick, viewer } = await requireMemberPick(req);
-  res.json({ pick: serializePick(pick, viewer) });
+  res.json({ pick: await servePick(pick, viewer) });
 });
 
 function assertVoting(p: PickRow) {
@@ -223,7 +250,7 @@ export const votePick = handler('Vote pick', async (req: Request, res: Response)
   if (!pick.options.some((o) => o.id === optionId)) fail(400, 'INVALID_OPTION', 'Unknown option');
   await prisma.groupPickMember.updateMany({ where: { groupPickId: pick.id, userId }, data: { voteOptionId: optionId } });
   const full = (await loadPick({ id: pick.id }))!;
-  res.json({ pick: serializePick(full, viewer) });
+  res.json({ pick: await servePick(full, viewer) });
 });
 
 // Swap one option for the next best. Creator only, and only before votes land on it.
@@ -232,64 +259,75 @@ export const rerollPick = handler('Reroll pick', async (req: Request, res: Respo
   assertVoting(pick);
   if (pick.creatorId !== userId) fail(403, 'NOT_CREATOR', 'Only the organizer can change options');
   const optionId = req.body?.optionId;
-  const option = pick.options.find((o) => o.id === optionId) ?? fail(400, 'INVALID_OPTION', 'Unknown option');
-  if (pick.members.some((m) => m.voteOptionId === option.id)) fail(409, 'HAS_VOTES', 'Someone already voted for this one');
+  if (!pick.options.some((o) => o.id === optionId)) fail(400, 'INVALID_OPTION', 'Unknown option');
+  const borough = await boroughOf(pick.anchorLabel);
 
-  const row = await prisma.groupPick.findUniqueOrThrow({
-    where: { id: pick.id },
-    select: { anchorLat: true, anchorLng: true, swappedVenueIds: true },
-  });
-  // The anchor is cleared once a pick is over (retention job), so a pick
-  // without one isn't open for changes.
-  if (row.anchorLat === null || row.anchorLng === null) return fail(409, 'PICK_CLOSED', 'Voting is closed');
-  const [next] = await groupOptions({
-    memberIds: pick.members.filter((m) => m.userId).map((m) => m.userId!),
-    anchor: { lat: row.anchorLat, lng: row.anchorLng },
-    anchorLabel: pick.anchorLabel,
-    borough: await boroughOf(pick.anchorLabel),
-    at: new Date(),
-    exclude: [...pick.options.map((o) => o.venue.id), ...row.swappedVenueIds],
-    count: 1,
-  });
-  if (!next) fail(422, 'NO_MORE_OPTIONS', 'No other good options around there');
-  await prisma.$transaction([
-    prisma.groupPick.update({ where: { id: pick.id }, data: { swappedVenueIds: { push: option.venue.id } } }),
-    prisma.groupPickOption.update({ where: { id: option.id }, data: { venueId: next.venueId, reasons: next.reasons } }),
-  ]);
+  // Swaps on one pick take turns (a row lock) and read the options after the
+  // last swap landed, so two quick taps can't both bring in the same place.
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "group_picks" WHERE "id" = ${pick.id} FOR UPDATE`;
+      const row = await tx.groupPick.findUniqueOrThrow({
+        where: { id: pick.id },
+        select: {
+          status: true,
+          expiresAt: true,
+          anchorLat: true,
+          anchorLng: true,
+          swappedVenueIds: true,
+          options: { select: { id: true, venueId: true } },
+          members: { select: { userId: true, voteOptionId: true } },
+        },
+      });
+      // The anchor is cleared once a pick is over (retention job), so a pick
+      // without one isn't open for changes.
+      if (row.status !== 'voting' || row.expiresAt <= new Date() || row.anchorLat === null || row.anchorLng === null) {
+        fail(409, 'PICK_CLOSED', 'Voting is closed');
+      }
+      const option = row.options.find((o) => o.id === optionId)!;
+      if (row.members.some((m) => m.voteOptionId === option.id)) fail(409, 'HAS_VOTES', 'Someone already voted for this one');
+      const [next] = await groupOptions({
+        memberIds: row.members.filter((m) => m.userId).map((m) => m.userId!),
+        anchor: { lat: row.anchorLat!, lng: row.anchorLng! },
+        anchorLabel: pick.anchorLabel,
+        borough,
+        at: new Date(),
+        exclude: [...row.options.map((o) => o.venueId), ...row.swappedVenueIds],
+        count: 1,
+      });
+      if (!next) fail(422, 'NO_MORE_OPTIONS', 'No other good options around there');
+      await tx.groupPick.update({ where: { id: pick.id }, data: { swappedVenueIds: { push: option.venueId } } });
+      await tx.groupPickOption.update({ where: { id: option.id }, data: { venueId: next.venueId, reasons: next.reasons } });
+    },
+    { maxWait: 5000, timeout: 10000 }
+  );
   const full = (await loadPick({ id: pick.id }))!;
-  res.json({ pick: serializePick(full, viewer) });
+  res.json({ pick: await servePick(full, viewer) });
 });
 
 // Lock the winner: it becomes the organizer's plan, replacing their other
-// commitment tonight (D-026), and WTM members who voted are marked as in:
-// only those still friends with the organizer (a plan is shared with friends,
-// and a block either way ends that), and only those not already committed
-// elsewhere tonight. A vote doesn't cancel someone's own plan.
+// commitment tonight (D-026). Voters aren't signed up: the vote shows them
+// the organizer's plan with "I'm in" (lockedPlanFor).
 export const lockPick = handler('Lock pick', async (req: Request, res: Response) => {
   const { userId, pick, viewer } = await requireMemberPick(req);
   assertVoting(pick);
   if (pick.creatorId !== userId) fail(403, 'NOT_CREATOR', 'Only the organizer can lock it in');
   const option = pick.options.find((o) => o.id === req.body?.optionId) ?? fail(400, 'INVALID_OPTION', 'Unknown option');
   const now = new Date();
-  const voters = pick.members
-    .filter((m) => m.userId && m.userId !== userId && m.voteOptionId && viewer.friendIds.has(m.userId))
-    .map((m) => m.userId!);
 
   await prisma.$transaction(async (tx) => {
-    await tx.groupPick.update({ where: { id: pick.id }, data: { status: 'locked', lockedVenueId: option.venue.id } });
-    await releaseTonight(tx, userId, now);
-    const plan = await tx.plan.create({
-      data: { userId, venueId: option.venue.id, startsAt: now, expiresAt: endOfNight(now), note: pick.title },
-      select: { id: true },
+    // Only a pick still voting locks: a second tap (or another option) loses.
+    const locked = await tx.groupPick.updateMany({
+      where: { id: pick.id, status: 'voting' },
+      data: { status: 'locked', lockedVenueId: option.venue.id },
     });
-    // After the organizer's old plan is gone, so its joiners count as free.
-    const busy = await committedTonight(tx, voters, now);
-    const joining = voters.filter((id) => !busy.has(id));
-    if (joining.length) await tx.planJoin.createMany({ data: joining.map((id) => ({ planId: plan.id, userId: id })), skipDuplicates: true });
+    if (locked.count === 0) fail(409, 'PICK_CLOSED', 'Voting is closed');
+    await releaseTonight(tx, userId, now);
+    await tx.plan.create({ data: { userId, venueId: option.venue.id, startsAt: now, expiresAt: endOfNight(now), note: pick.title } });
   });
   logEvent(userId, { type: 'plan', venueId: option.venue.id, surface: 'tonight' });
   const full = (await loadPick({ id: pick.id }))!;
-  res.json({ pick: serializePick(full, viewer) });
+  res.json({ pick: await servePick(full, viewer) });
 });
 
 export const cancelPick = handler('Cancel pick', async (req: Request, res: Response) => {
@@ -303,10 +341,13 @@ export const cancelPick = handler('Cancel pick', async (req: Request, res: Respo
 // Public (no account): the vote page and its API.
 // ---------------------------------------------------------------------------
 
-// Per-IP limit for the public endpoints (in memory, single server, D-002).
-const publicPerIp = new RateLimiter(60, 60 * 1000);
-function publicRateLimit(req: Request) {
-  if (!publicPerIp.take(req.ip ?? 'unknown')) fail(429, 'RATE_LIMITED', 'Slow down a little');
+// Per-IP limits for the public endpoints (in memory, single server, D-002).
+// Reading is generous: a group deciding together often shares one Wi-Fi, and
+// each open page refreshes every 10 seconds. Voting is tighter.
+const publicReadsPerIp = new RateLimiter(300, 60 * 1000);
+const publicVotesPerIp = new RateLimiter(30, 60 * 1000);
+function publicRateLimit(req: Request, limiter: RateLimiter) {
+  if (!limiter.take(req.ip ?? 'unknown')) fail(429, 'RATE_LIMITED', 'Slow down a little');
 }
 
 const guestKeyFrom = (req: Request) => {
@@ -314,8 +355,8 @@ const guestKeyFrom = (req: Request) => {
   return k && /^[A-Za-z0-9_-]{20,64}$/.test(k) ? k : null;
 };
 
-async function loadPublic(req: Request) {
-  publicRateLimit(req);
+async function loadPublic(req: Request, limiter: RateLimiter) {
+  publicRateLimit(req, limiter);
   const token = req.params.token;
   if (!/^[A-Za-z0-9_-]{8,32}$/.test(token ?? '')) fail(404, 'PICK_NOT_FOUND', 'Not found');
   const pick = await loadPick({ token });
@@ -324,14 +365,14 @@ async function loadPublic(req: Request) {
 }
 
 export const getPublicPick = handler('Get public pick', async (req: Request, res: Response) => {
-  const pick = await loadPublic(req);
+  const pick = await loadPublic(req, publicReadsPerIp);
   const key = guestKeyFrom(req);
   const me = key ? await prisma.groupPickMember.findUnique({ where: { guestKey: key }, select: { id: true, groupPickId: true } }) : null;
   res.json({ pick: serializePick(pick, { kind: 'public', guestMemberId: me?.groupPickId === pick.id ? me.id : undefined }) });
 });
 
 export const votePublicPick = handler('Vote public pick', async (req: Request, res: Response) => {
-  const pick = await loadPublic(req);
+  const pick = await loadPublic(req, publicVotesPerIp);
   assertVoting(pick);
   const optionId = req.body?.optionId;
   if (!pick.options.some((o) => o.id === optionId)) fail(400, 'INVALID_OPTION', 'Unknown option');

@@ -4,6 +4,8 @@ import { endOfNight, formatClock, hoursStatus, nyClock, openBetween, WeeklyHours
 import { distanceMeters, isInServiceArea, walkMinutes } from './geo.util';
 import { ageOn, normalizePhone } from '../controllers/auth.controller';
 import { tonightNotice } from '../controllers/recommendation.controller';
+import { requestLocation } from './http.util';
+import type { Request } from 'express';
 
 // 2026-04-17 is a Friday. New York is UTC-4 in April (EDT).
 const ny = (iso: string) => new Date(`${iso}-04:00`);
@@ -95,6 +97,18 @@ test('endOfNight is the next 5am in New York', () => {
   assert.equal(endOfNight(ny('2026-04-17T22:00:00')).toISOString(), ny('2026-04-18T05:00:00').toISOString());
   assert.equal(endOfNight(ny('2026-04-18T02:00:00')).toISOString(), ny('2026-04-18T05:00:00').toISOString());
   assert.equal(endOfNight(ny('2026-04-18T06:00:00')).toISOString(), ny('2026-04-19T05:00:00').toISOString());
+  // After last call, plans are for the night ahead, not the hour left.
+  assert.equal(endOfNight(ny('2026-04-18T04:30:00')).toISOString(), ny('2026-04-19T05:00:00').toISOString());
+});
+
+test('requestLocation reads "lat,lng" from the header and nothing else', () => {
+  const req = (header?: string) => ({ get: () => header }) as unknown as Request;
+  assert.deepEqual(requestLocation(req('40.726, -73.982')), { lat: 40.726, lng: -73.982 });
+  assert.equal(requestLocation(req(undefined)), null);
+  // Number('') is 0: an empty half must not read as the equator.
+  for (const bad of [',', '40.7,', ',-73.9', '40.7', '40.7,-73.9,1', 'abc,def', '91,0']) {
+    assert.throws(() => requestLocation(req(bad)), (e: { code?: string }) => e.code === 'INVALID_LOCATION', bad);
+  }
 });
 
 test('distance and walking time', () => {

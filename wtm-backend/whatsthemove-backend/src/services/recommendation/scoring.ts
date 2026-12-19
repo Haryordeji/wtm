@@ -150,6 +150,16 @@ export function nightContext(at: Date, mode: RecommendationMode): { phase: Night
 export const openThisEvening = (weeklyHours: unknown, at: Date) =>
   openBetween(weeklyHours, at, NIGHT.LIVE_FROM_HOUR * 60, (24 + NIGHT.LAST_CALL_HOUR) * 60);
 
+// Whether you could still go tonight: open at some point between now and last
+// call while the night is under way, or this evening before it starts. Null
+// when hours are unknown.
+export function openTonight(weeklyHours: unknown, at: Date): boolean | null {
+  const { hour, minute } = nyClock(at);
+  if (hour >= NIGHT.LAST_CALL_HOUR && hour < NIGHT.LIVE_FROM_HOUR) return openThisEvening(weeklyHours, at);
+  const lastCall = (hour < NIGHT.LAST_CALL_HOUR ? 0 : 24 * 60) + NIGHT.LAST_CALL_HOUR * 60;
+  return openBetween(weeklyHours, at, minute, lastCall);
+}
+
 // How a place's hours shape its score: a multiplier, or out of the list.
 // Tonight hides closed places and ones that open too late to matter. Before
 // the evening it keeps anything open this evening, at no cost for opening

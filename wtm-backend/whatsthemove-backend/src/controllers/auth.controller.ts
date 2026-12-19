@@ -28,10 +28,12 @@ export function ageOn(birthDate: Date, on: Date): number {
   return age;
 }
 
-// Throttles, in memory (single server, D-002): per phone number, so one
-// account can't be guessed at, and per IP, so many numbers can't be tried or
-// signed up from one place. Phone keys are always the normalized +1 form, so
-// they're short and "(212) 555-0100" and "2125550100" share one count.
+// Throttles, in memory (single server, D-002): per phone number and IP, so
+// one account can't be guessed at from one place (keyed by both so that a
+// stranger guessing your number can't lock you out of your own connection),
+// and per IP, so many numbers can't be tried or signed up from one place.
+// Phone keys are always the normalized +1 form, so they're short and
+// "(212) 555-0100" and "2125550100" share one count.
 const loginPerPhone = new RateLimiter(10, 15 * 60 * 1000);
 const loginPerIp = new RateLimiter(50, 15 * 60 * 1000);
 const registerPerIp = new RateLimiter(20, 60 * 60 * 1000);
@@ -95,15 +97,16 @@ export const register = handler('Register', async (req: Request, res: Response) 
 export const login = handler('Login', async (req: Request, res: Response) => {
   if (!loginPerIp.take(req.ip ?? 'unknown')) tooManyAttempts();
   const phoneRaw = bodyString(req.body, 'phoneNumber', { max: 32 })!;
-  const password = bodyString(req.body, 'password')!;
+  const password = bodyString(req.body, 'password', { max: 128 })!;
   const phoneNumber = normalizePhone(phoneRaw);
-  if (phoneNumber && !loginPerPhone.take(phoneNumber)) tooManyAttempts();
+  const phoneKey = phoneNumber ? `${phoneNumber}|${req.ip ?? 'unknown'}` : null;
+  if (phoneKey && !loginPerPhone.take(phoneKey)) tooManyAttempts();
   const user = phoneNumber
     ? await prisma.user.findUnique({ where: { phoneNumber }, select: { id: true, passwordHash: true } })
     : null;
   // Same answer, in about the same time, for an unknown number and a wrong password.
   const ok = user ? await comparePassword(password, user.passwordHash) : await comparePasswordWithoutAccount(password);
   if (!user || !ok) fail(401, 'INVALID_CREDENTIALS', 'Wrong phone number or password');
-  loginPerPhone.reset(phoneNumber!);
+  loginPerPhone.reset(phoneKey!);
   res.json({ token: generateToken(user!.id), user: await serializeMe(user!.id) });
 });

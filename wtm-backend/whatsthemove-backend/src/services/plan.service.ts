@@ -2,6 +2,8 @@
 // joined. Making a plan, joining one or locking a group vote releases the
 // others in the same transaction, so no client can leave someone "going" to
 // two places at once. The app asks before switching ("Switch your plan?").
+// Nothing commits a person but their own action: locking a vote commits only
+// the organizer.
 
 import { Prisma } from '@prisma/client';
 
@@ -14,15 +16,4 @@ export async function releaseTonight(tx: Tx, userId: string, now: Date, keepPlan
   await tx.planJoin.deleteMany({
     where: { userId, plan: { expiresAt: { gt: now } }, ...(keepPlanId ? { planId: { not: keepPlanId } } : {}) },
   });
-}
-
-// The people among `userIds` who already hold a live plan or join.
-export async function committedTonight(tx: Tx, userIds: string[], now: Date): Promise<Set<string>> {
-  if (!userIds.length) return new Set();
-  const plans = await tx.plan.findMany({ where: { userId: { in: userIds }, expiresAt: { gt: now } }, select: { userId: true } });
-  const joins = await tx.planJoin.findMany({
-    where: { userId: { in: userIds }, plan: { expiresAt: { gt: now } } },
-    select: { userId: true },
-  });
-  return new Set([...plans, ...joins].map((r) => r.userId));
 }

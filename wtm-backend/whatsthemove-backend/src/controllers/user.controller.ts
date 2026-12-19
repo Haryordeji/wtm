@@ -78,7 +78,7 @@ const deletePerUser = new RateLimiter(5, 15 * 60 * 1000);
 export const deleteMe = handler('Delete account', async (req: Request, res: Response) => {
   const userId = requireUserId(req);
   if (!deletePerUser.take(userId)) fail(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts. Try again in a few minutes.');
-  const password = bodyString(req.body, 'password')!;
+  const password = bodyString(req.body, 'password', { max: 128 })!;
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true } });
   if (!(await comparePassword(password, user.passwordHash))) fail(403, 'WRONG_PASSWORD', 'Wrong password');
   await prisma.user.delete({ where: { id: userId } });
@@ -101,7 +101,7 @@ export const getMyLists = handler('Get lists', async (req: Request, res: Respons
 
 export const searchUsers = handler('Search users', async (req: Request, res: Response) => {
   const userId = requireUserId(req);
-  const q = queryString(req, 'q');
+  const q = queryString(req, 'q', { max: 100 });
   if (!q || q.length < 2) return res.json({ users: [] });
   // Handles are stored lowercase; names match in any case. The term is
   // matched literally: in the ILIKE behind "contains", "%" and "_" would
@@ -197,11 +197,7 @@ export const blockUser = handler('Block user', async (req: Request, res: Respons
         ],
       },
     }),
-    prisma.block.upsert({
-      where: { blockerId_blockedId: { blockerId: userId, blockedId: otherId } },
-      create: { blockerId: userId, blockedId: otherId },
-      update: {},
-    }),
+    prisma.block.createMany({ data: [{ blockerId: userId, blockedId: otherId }], skipDuplicates: true }),
   ]);
   res.status(204).end();
 });

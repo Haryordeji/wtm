@@ -122,6 +122,8 @@ async function main() {
   expect(away.json.anchor.outsideServiceArea === true && away.json.items.length === 0, 'outside NYC says so');
   expect(typeof away.json.generatedAt === 'string' && typeof away.json.anchor.latitude === 'number', 'outside NYC keeps the usual shape');
   expect(away.json.phase === null && away.json.notice === null, 'outside NYC has no night');
+  const halfLocation = await call('GET', '/api/v1/recommendations', you.token, undefined, { 'X-WTM-Location': ',' });
+  expect(halfLocation.status === 400 && halfLocation.json.error.code === 'INVALID_LOCATION', 'an empty location is refused, not read as 0,0');
   expect((await call('GET', '/api/v1/recommendations', you.token)).status === 400, 'no anchor -> 400');
   expect((await call('GET', '/api/v1/recommendations?lat=40.7265&lng=-73.9840', you.token)).status === 400, 'location in the URL is ignored');
   expect((await call('GET', '/api/v1/recommendations', you.token, undefined, { 'X-WTM-Location': 'nope' })).status === 400, 'bad location header -> 400');
@@ -135,7 +137,9 @@ async function main() {
   const detail = await call('GET', `/api/v1/venues/${vid}`, you.token, undefined, HERE);
   expect(detail.status === 200 && detail.json.venue.name === pick.venue.name, 'venue detail');
   expect(detail.json.attribution.includes('OpenStreetMap'), 'detail carries data attribution');
-  expect((await call('PUT', `/api/v1/venues/${vid}/save`, you.token, { surface: 'tonight', requestId: recs.json.requestId })).status === 204, 'save');
+  // A double tap: both taps answer, and it's saved once.
+  const saves = await Promise.all([0, 1].map(() => call('PUT', `/api/v1/venues/${vid}/save`, you.token, { surface: 'tonight', requestId: recs.json.requestId })));
+  expect(saves.every((r) => r.status === 204), `save, twice at once -> ${saves.map((r) => r.status)}`);
   let lists = await call('GET', '/api/v1/users/me/lists', you.token);
   expect(lists.json.saved.some((s: any) => s.venue.id === vid), 'saved list has it');
   expect((await call('PUT', `/api/v1/venues/${vid}/rating`, you.token, { value: 'loved' })).status === 204, 'rate');
@@ -229,12 +233,29 @@ async function main() {
   expect(lock.status === 200 && lock.json.pick.status === 'locked', 'organizer locks');
   const plansNow = await call('GET', '/api/v1/plans', you.token);
   const lockedPlan = plansNow.json.plans.find((p: any) => p.isMine);
-  expect(lockedPlan && lockedPlan.joined.some((p: any) => p.firstName === 'Maya'), 'locking creates my plan with voters in');
+  expect(lockedPlan && lockedPlan.joined.length === 0 && lock.json.pick.plan?.id === lockedPlan.id && lock.json.pick.plan.viewerIn, 'locking makes it my plan and signs nobody else up');
+  const mayaLocked = await call('GET', `/api/v1/picks/${gp.json.pick.id}`, mayaLogin.token);
+  expect(mayaLocked.json.pick.plan?.id === lockedPlan.id && mayaLocked.json.pick.plan.viewerIn === false, 'a voter is offered the plan, not put on it');
+  expect((await call('POST', `/api/v1/plans/${lockedPlan.id}/join`, mayaLogin.token)).status === 204, 'a voter joins from the vote');
+  expect((await call('GET', `/api/v1/picks/${gp.json.pick.id}`, mayaLogin.token)).json.pick.plan?.viewerIn === true, 'the vote shows they are in');
   const pubLocked = await call('GET', `/api/v1/public/picks/${token}`);
   expect(pubLocked.json.pick.status === 'locked', 'public page shows locked');
   expect((await call('POST', `/api/v1/public/picks/${token}/vote`, null, { optionId: opt, name: 'Late' })).status === 409, 'no votes after lock');
   const page = await fetch(`${BASE}/p/${token}`);
   expect(page.status === 200 && (await page.text()).includes('Where are we going tonight?'), 'vote page renders');
+
+  // "Near me": the vote meets in the nearest neighborhood, and only that is kept (D-012).
+  const inBody = await call('POST', '/api/v1/picks', you.token, { latitude: 40.7265, longitude: -73.9815, memberIds: [] });
+  expect(inBody.status === 400 && inBody.json.error.code === 'ANCHOR_REQUIRED', 'coordinates in a body are ignored');
+  const near = await call('POST', '/api/v1/picks', you.token, { memberIds: [] }, { 'X-WTM-Location': '40.7265,-73.9815' });
+  expect(near.status === 201 && meta.json.areas.some((a: any) => a.name === near.json.pick.anchorLabel), `near me meets in a neighborhood -> ${near.status} ${near.json.pick?.anchorLabel}`);
+  // Taps at once: two swaps bring in two different places, and one lock wins.
+  const [o0, o1] = near.json.pick.options.map((o: any) => o.id);
+  const swaps = await Promise.all([o0, o1].map((optionId) => call('POST', `/api/v1/picks/${near.json.pick.id}/reroll`, you.token, { optionId })));
+  const swapped = await call('GET', `/api/v1/picks/${near.json.pick.id}`, you.token);
+  expect(swaps.every((r) => r.status === 200) && new Set(swapped.json.pick.options.map((o: any) => o.venue.id)).size === 3, `two swaps at once bring two different places -> ${swaps.map((r) => r.status)}`);
+  const locks = await Promise.all([o0, o1].map((optionId) => call('POST', `/api/v1/picks/${near.json.pick.id}/lock`, you.token, { optionId })));
+  expect(locks.map((r) => r.status).sort().join() === '200,409', `two locks at once: one wins -> ${locks.map((r) => r.status)}`);
 
   // --- Events ------------------------------------------------------------------------
   const ev = await call('POST', '/api/v1/events', you.token, { events: [{ type: 'impression', venueId: vid, surface: 'tonight', requestId: recs.json.requestId, position: 0 }, { type: 'save' }] });

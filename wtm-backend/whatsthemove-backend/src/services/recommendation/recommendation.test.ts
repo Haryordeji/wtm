@@ -7,6 +7,7 @@ import {
   FriendSignal,
   namesPhrase,
   nightContext,
+  openTonight,
   scoreCandidate,
   ScoringContext,
 } from './scoring';
@@ -163,6 +164,19 @@ test('nightContext: the evening ahead from 4am to 4pm, the night under way from 
   assert.deepEqual(nightContext(at('16:00:00'), 'tonight'), { phase: 'live', timeBucket: 'early', nightOfWeek: 6 });
   // Explore isn't about tonight: always the hour it is.
   assert.deepEqual(nightContext(at('11:00:00'), 'explore'), { phase: 'live', timeBucket: 'day', nightOfWeek: 6 });
+});
+
+test('openTonight: still possible tonight, by the clock', () => {
+  // Every day 5pm-2am; 2026-12-19 is a Saturday, UTC-5.
+  const bar = Array.from({ length: 7 }, () => [[1020, 1560]] as Array<[number, number]>);
+  const at = (time: string) => new Date(`2026-12-19T${time}-05:00`);
+  assert.equal(openTonight(bar, at('11:00:00')), true); // opens this evening
+  assert.equal(openTonight(bar, at('23:00:00')), true); // open now
+  assert.equal(openTonight(bar, at('01:30:00')), true); // open till 2am
+  assert.equal(openTonight(bar, at('03:00:00')), false); // closed for the night
+  const lunch = Array.from({ length: 7 }, () => [[660, 900]] as Array<[number, number]>);
+  assert.equal(openTonight(lunch, at('12:00:00')), false); // open now, but not tonight
+  assert.equal(openTonight(null, at('12:00:00')), null);
 });
 
 test('score: unknown hours cost a little, never exclude', () => {

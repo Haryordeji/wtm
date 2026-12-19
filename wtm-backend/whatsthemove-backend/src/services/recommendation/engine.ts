@@ -207,16 +207,18 @@ export async function recommend(input: RecommendInput): Promise<{
   } else {
     if (!input.anchor) throw new Error('anchor required');
     const borough = input.area?.borough ?? null;
-    // A vibe chip keeps few places, so it looks further out from the start.
-    const radius = input.vibe
-      ? Math.max(SEARCH.TONIGHT_WIDE_RADIUS_M, SEARCH.EXPLORE_RADIUS_M)
-      : input.area
-        ? SEARCH.AREA_RADIUS_M
+    // A chosen area keeps to itself, vibe or not (D-028): its chips are
+    // counted from these same places, so a chip shows what it promised. Near
+    // you, a vibe chip keeps few places, so it looks further out from the start.
+    const radius = input.area
+      ? SEARCH.AREA_RADIUS_M
+      : input.vibe
+        ? Math.max(SEARCH.TONIGHT_WIDE_RADIUS_M, SEARCH.EXPLORE_RADIUS_M)
         : input.mode === 'tonight'
           ? SEARCH.TONIGHT_RADIUS_M
           : SEARCH.EXPLORE_RADIUS_M;
     candidates = await venuesNear(input.anchor, radius, borough);
-    if (!input.vibe && input.area && candidates.length < SEARCH.AREA_MIN_CANDIDATES) {
+    if (input.area && candidates.length < SEARCH.AREA_MIN_CANDIDATES) {
       candidates = await venuesNear(input.anchor, SEARCH.TONIGHT_RADIUS_M, borough);
     } else if (!input.vibe && !input.area && input.mode === 'tonight' && candidates.length < SEARCH.MIN_CANDIDATES) {
       candidates = await venuesNear(input.anchor, SEARCH.TONIGHT_WIDE_RADIUS_M);
@@ -466,7 +468,13 @@ export async function recommend(input: RecommendInput): Promise<{
   }
 
   const ranked = input.venueIds ? scored : diversify(scored, limit);
-  if (!input.venueIds) pruneCommonReasons(ranked);
+  if (!input.venueIds) {
+    pruneCommonReasons(ranked);
+    // The top pick always says why: if it has no reason, the better of the
+    // next two that has one moves up.
+    const withReason = ranked.findIndex((r) => r.reasons.length > 0);
+    if (withReason > 0 && withReason < 3) ranked.unshift(...ranked.splice(withReason, 1));
+  }
 
   const people = (signals: FriendSignal[], kind: FriendSignal['kind']): PersonRef[] => {
     const seen = new Set<string>();

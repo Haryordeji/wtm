@@ -6,6 +6,8 @@
 // script (prisma/import-osm.ts) produces this from OpenStreetMap's
 // opening_hours syntax. Null hours mean "unknown": never claim open or closed.
 
+import { NIGHT } from '../constants/recommendation';
+
 export type WeeklyHours = Array<Array<[number, number]>>;
 
 export type HoursState = 'open' | 'closing_soon' | 'opens_later' | 'closed' | 'unknown';
@@ -135,11 +137,13 @@ export function openBetween(hours: unknown, at: Date, fromMinute: number, toMinu
   return timeline(hours, nyClock(at).weekday).some(([s, e]) => s < toMinute && e > fromMinute);
 }
 
-// The next 5am in New York after `at`: when a "night" ends and plans expire.
+// When the night `at` belongs to ends, and its plans and votes expire: the
+// next 5am in New York. From last call (4am) on, the night that counts is the
+// one ahead (NIGHT), so a plan made at 4:30am lasts until the following 5am.
 export function endOfNight(at: Date): Date {
   const { minute } = nyClock(at);
   const fiveAm = 5 * 60;
-  const minutesAhead = minute < fiveAm ? fiveAm - minute : 1440 - minute + fiveAm;
+  const minutesAhead = minute < NIGHT.LAST_CALL_HOUR * 60 ? fiveAm - minute : 1440 - minute + fiveAm;
   const end = new Date(at.getTime() + minutesAhead * 60_000);
   end.setUTCSeconds(0, 0);
   return end;

@@ -188,8 +188,9 @@ export async function groupOptions(input: {
     if (shared.length) reasons.push({ kind: 'taste', text: `Good for ${shared.map((k) => VIBE_PHRASES[k as Vibe] ?? k).join(' and ')}`, vibe: shared[0] });
     // No hours reason: reasons are stored with the pick, and hours change by
     // the minute. The app shows live hours on each option instead.
-    reasons.push({ kind: 'distance', text: `${walkMinutes(distance)} min walk from ${input.anchorLabel}` });
+    // What people say beats the walk when only three reasons fit.
     if (saysGroups.has(v.id)) reasons.push({ kind: 'groups', text: 'People say it’s good for groups' });
+    reasons.push({ kind: 'distance', text: `${walkMinutes(distance)} min walk from ${input.anchorLabel}` });
 
     scored.push({ id: v.id, score, reasons, category, neighborhood: v.neighborhood, lat: v.latitude, lng: v.longitude });
   }

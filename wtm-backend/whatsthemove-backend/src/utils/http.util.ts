@@ -48,9 +48,11 @@ const requireStorable = (key: string, v: string): string =>
   isStorableText(v) ? v : fail(400, 'INVALID_INPUT', `${key} contains characters that aren't allowed`);
 
 // Query parsing. Express gives strings (or arrays); be explicit about each.
-export function queryString(req: Request, key: string): string | null {
+export function queryString(req: Request, key: string, opts: { max?: number } = {}): string | null {
   const v = req.query[key];
-  return typeof v === 'string' && v.trim() !== '' ? requireStorable(key, v.trim()) : null;
+  if (typeof v !== 'string' || v.trim() === '') return null;
+  const s = requireStorable(key, v.trim());
+  return opts.max !== undefined && s.length > opts.max ? fail(400, 'INVALID_QUERY', `${key} is too long`) : s;
 }
 
 export function queryNumber(req: Request, key: string): number | null {
@@ -103,8 +105,10 @@ export const paramId = (req: Request, key = 'id'): string => {
 export function requestLocation(req: Request): LatLng | null {
   const raw = req.get('x-wtm-location');
   if (!raw) return null;
-  const parts = raw.split(',').map((p) => Number(p.trim()));
-  if (parts.length !== 2 || !parts.every(Number.isFinite) || !isValidLatLng(parts[0], parts[1])) {
+  const text = raw.split(',').map((p) => p.trim());
+  const parts = text.map(Number);
+  // Number('') is 0, so an empty half would read as the equator.
+  if (parts.length !== 2 || text.includes('') || !parts.every(Number.isFinite) || !isValidLatLng(parts[0], parts[1])) {
     fail(400, 'INVALID_LOCATION', 'X-WTM-Location must be "lat,lng"');
   }
   return { lat: parts[0], lng: parts[1] };

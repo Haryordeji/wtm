@@ -12,6 +12,7 @@ import { recommend } from '../services/recommendation/engine';
 import { getBlockedIds } from '../services/social-graph.service';
 import { venueSummary, venueSummarySelect, weeklySchedule } from '../services/venue-view.service';
 import { logEvent } from './event.controller';
+import { openTonight } from '../services/recommendation/scoring';
 
 async function requireVenue(id: string) {
   const v = await prisma.venue.findUnique({ where: { id }, select: { id: true, active: true } });
@@ -25,11 +26,13 @@ function anchorFrom(req: Request) {
 // Name search, nearest first when a location is given.
 export const searchVenues = handler('Search venues', async (req: Request, res: Response) => {
   requireUserId(req);
-  const q = queryString(req, 'q');
+  const q = queryString(req, 'q', { max: 100 });
   if (!q || q.length < 2) return res.json({ venues: [] });
   const anchor = anchorFrom(req);
+  // Matched literally: "%" and "_" would be wildcards in the ILIKE behind "contains".
+  const term = q.replace(/[\\%_]/g, '\\$&');
   const rows = await prisma.venue.findMany({
-    where: { active: true, name: { contains: q, mode: 'insensitive' } },
+    where: { active: true, name: { contains: term, mode: 'insensitive' } },
     select: venueSummarySelect,
     take: 60,
   });
@@ -79,6 +82,8 @@ export const getVenue = handler('Get venue', async (req: Request, res: Response)
   res.json({
     venue: { ...venueSummary(v), borough: v.borough, website: v.website, phone: v.phone, features: v.features },
     hours: hoursStatus(v.weeklyHours, now),
+    // Can you still go tonight? False means plan another night (null: hours unknown).
+    openTonight: openTonight(v.weeklyHours, now),
     schedule: weeklySchedule(v.weeklyHours),
     distanceMeters: item?.distanceMeters ?? null,
     walkMinutes: item?.walkMinutes ?? null,
@@ -106,7 +111,9 @@ export const saveVenue = handler('Save venue', async (req: Request, res: Respons
   const userId = requireUserId(req);
   const venueId = paramId(req);
   await requireVenue(venueId);
-  await prisma.save.upsert({ where: { userId_venueId: { userId, venueId } }, create: { userId, venueId }, update: {} });
+  // ON CONFLICT DO NOTHING: a double tap is a no-op. (An upsert with an empty
+  // update reads then inserts, so two at once failed on the unique index.)
+  await prisma.save.createMany({ data: [{ userId, venueId }], skipDuplicates: true });
   logEvent(userId, { type: 'save', venueId, ...actionContext(req.body) });
   res.status(204).end();
 });
@@ -187,7 +194,7 @@ export const tagVenue = handler('Tag venue', async (req: Request, res: Response)
   const unique = Array.from(new Set(tags as string[]));
   await prisma.$transaction([
     prisma.venueTag.deleteMany({ where: { userId, venueId } }),
-    prisma.venueTag.createMany({ data: unique.map((tag) => ({ userId, venueId, tag })) }),
+    prisma.venueTag.createMany({ data: unique.map((tag) => ({ userId, venueId, tag })), skipDuplicates: true }),
   ]);
   res.status(204).end();
 });

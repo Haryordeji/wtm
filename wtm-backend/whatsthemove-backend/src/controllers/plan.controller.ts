@@ -116,7 +116,7 @@ export const joinPlan = handler('Join plan', async (req: Request, res: Response)
   if (!friends.includes(plan!.userId)) fail(404, 'PLAN_NOT_FOUND', 'Plan not found');
   await prisma.$transaction(async (tx) => {
     await releaseTonight(tx, userId, now, id);
-    await tx.planJoin.upsert({ where: { planId_userId: { planId: id, userId } }, create: { planId: id, userId }, update: {} });
+    await tx.planJoin.createMany({ data: [{ planId: id, userId }], skipDuplicates: true });
   });
   logEvent(userId, { type: 'join', venueId: plan!.venueId });
   res.status(204).end();
