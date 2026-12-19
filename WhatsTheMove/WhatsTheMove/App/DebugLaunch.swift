@@ -38,6 +38,9 @@ enum DebugLaunch {
     /// The map zooms in close on its first pin, then two seconds in swipes to
     /// -wtmMapPick's card, as a person would (checks the camera follows).
     static var mapZoom: Bool { defaults.bool(forKey: "wtmMapZoom") }
+    /// Tonight opens its first pick's page four seconds in and comes back
+    /// three seconds later, as a person would (checks the map keeps its place).
+    static var roundTrip: Bool { defaults.bool(forKey: "wtmRoundTrip") }
     /// Tonight hides its first pick (or the map's -wtmMapPick) two seconds in, with Undo (nothing is sent).
     static var showsHidden: Bool { defaults.bool(forKey: "wtmHidden") }
     /// Signed out: "signUp" or "signIn" opens that screen.

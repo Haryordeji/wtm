@@ -27,9 +27,14 @@ enum AccessibilityDump {
         let defaults = UserDefaults.standard
         guard defaults.bool(forKey: "wtmAXDump"),
               let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
-              let symbol = dlsym(library, "_AXSSetAutomationEnabled") else { return }
+              let setter = dlsym(library, "_AXSSetAutomationEnabled"),
+              let getter = dlsym(library, "_AXSAutomationEnabled") else { return }
         typealias SetEnabled = @convention(c) (Int32) -> Void
-        unsafeBitCast(symbol, to: SetEnabled.self)(1)
+        typealias IsEnabled = @convention(c) () -> Int32
+        let setEnabled = unsafeBitCast(setter, to: SetEnabled.self)
+        // The switch is the simulator's, not the app's: put it back after.
+        let before = unsafeBitCast(getter, to: IsEnabled.self)()
+        setEnabled(1)
         let delay = defaults.double(forKey: "wtmAXDumpDelay")
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay > 0 ? delay : 6))
@@ -43,6 +48,7 @@ enum AccessibilityDump {
                 }
             }
             print("[AX] end")
+            setEnabled(before)
         }
     }
 

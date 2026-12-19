@@ -133,6 +133,14 @@ struct TonightView: View {
                 showingMap = DebugLaunch.showsMap
                 showingGroupVote = DebugLaunch.sheet == "groupVote"
                 showingAreaPicker = DebugLaunch.sheet == "area"
+                if DebugLaunch.roundTrip {
+                    Task {
+                        try? await Task.sleep(for: .seconds(4))
+                        if let venue = response?.items.first?.venue { path.append(venue) }
+                        try? await Task.sleep(for: .seconds(3))
+                        if !path.isEmpty { path.removeLast() }
+                    }
+                }
             }
             #endif
             .sheet(isPresented: $showingAreaPicker) {
