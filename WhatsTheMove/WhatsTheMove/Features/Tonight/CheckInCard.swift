@@ -90,8 +90,14 @@ struct CheckInCard: View {
     private func finish() {
         guard !tags.isEmpty else { return done() }
         Task {
-            try? await APIClient.shared.send("PUT", "venues/\(checkIn.venue.id)/tags", body: ["tags": Array(tags)])
-            done()
+            do {
+                try await APIClient.shared.send("PUT", "venues/\(checkIn.venue.id)/tags", body: ["tags": Array(tags)])
+                done()
+            } catch {
+                // The rating went through; say the tags didn't, and keep them
+                // picked so Done tries again.
+                errorMessage = "Couldn't save those tags. \(APIError.from(error).message)"
+            }
         }
     }
 }
