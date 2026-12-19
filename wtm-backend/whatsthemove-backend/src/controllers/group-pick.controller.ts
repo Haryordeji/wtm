@@ -21,6 +21,7 @@ import { RateLimiter } from '../utils/rate-limit.util';
 import { getBlockedIds, getFriendIds } from '../services/social-graph.service';
 import { findArea, getAreas, venueSummary, venueSummarySelect } from '../services/venue-view.service';
 import { groupOptions } from '../services/recommendation/group';
+import { committedTonight, releaseTonight } from '../services/plan.service';
 import { logEvent } from './event.controller';
 
 const MAX_INVITES = 15;
@@ -259,9 +260,11 @@ export const rerollPick = handler('Reroll pick', async (req: Request, res: Respo
   res.json({ pick: serializePick(full, viewer) });
 });
 
-// Lock the winner: it becomes the organizer's plan, and WTM members who
-// voted are marked as in (only those still friends with the organizer: a
-// plan is shared with friends, and a block either way ends that).
+// Lock the winner: it becomes the organizer's plan, replacing their other
+// commitment tonight (D-026), and WTM members who voted are marked as in:
+// only those still friends with the organizer (a plan is shared with friends,
+// and a block either way ends that), and only those not already committed
+// elsewhere tonight. A vote doesn't cancel someone's own plan.
 export const lockPick = handler('Lock pick', async (req: Request, res: Response) => {
   const { userId, pick, viewer } = await requireMemberPick(req);
   assertVoting(pick);
@@ -274,12 +277,15 @@ export const lockPick = handler('Lock pick', async (req: Request, res: Response)
 
   await prisma.$transaction(async (tx) => {
     await tx.groupPick.update({ where: { id: pick.id }, data: { status: 'locked', lockedVenueId: option.venue.id } });
-    await tx.plan.deleteMany({ where: { userId, expiresAt: { gt: now } } });
+    await releaseTonight(tx, userId, now);
     const plan = await tx.plan.create({
       data: { userId, venueId: option.venue.id, startsAt: now, expiresAt: endOfNight(now), note: pick.title },
       select: { id: true },
     });
-    if (voters.length) await tx.planJoin.createMany({ data: voters.map((id) => ({ planId: plan.id, userId: id })), skipDuplicates: true });
+    // After the organizer's old plan is gone, so its joiners count as free.
+    const busy = await committedTonight(tx, voters, now);
+    const joining = voters.filter((id) => !busy.has(id));
+    if (joining.length) await tx.planJoin.createMany({ data: joining.map((id) => ({ planId: plan.id, userId: id })), skipDuplicates: true });
   });
   logEvent(userId, { type: 'plan', venueId: option.venue.id, surface: 'tonight' });
   const full = (await loadPick({ id: pick.id }))!;

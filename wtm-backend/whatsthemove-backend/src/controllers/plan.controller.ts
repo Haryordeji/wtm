@@ -11,6 +11,7 @@ import prisma from '../utils/prisma.util';
 import { endOfNight } from '../utils/hours.util';
 import { bodyString, fail, handler, isUuid, paramId, requireUserId } from '../utils/http.util';
 import { getBlockedIds, getFriendIds } from '../services/social-graph.service';
+import { releaseTonight } from '../services/plan.service';
 import { venueSummary, venueSummarySelect } from '../services/venue-view.service';
 import { hoursStatus } from '../utils/hours.util';
 import { logEvent } from './event.controller';
@@ -86,7 +87,7 @@ export const createPlan = handler('Create plan', async (req: Request, res: Respo
 
   const expiresAt = endOfNight(now);
   const plan = await prisma.$transaction(async (tx) => {
-    await tx.plan.deleteMany({ where: { userId, expiresAt: { gt: now } } });
+    await releaseTonight(tx, userId, now);
     return tx.plan.create({ data: { userId, venueId, startsAt, expiresAt, note }, select: { id: true } });
   });
   logEvent(userId, { type: 'plan', venueId, surface: req.body?.surface ?? null, requestId: req.body?.requestId ?? null });
@@ -102,16 +103,21 @@ export const deletePlan = handler('Delete plan', async (req: Request, res: Respo
   res.status(204).end();
 });
 
-// "I'm in": only on a live plan by a friend.
+// "I'm in": only on a live plan by a friend. It replaces your other
+// commitment tonight, if any (D-026).
 export const joinPlan = handler('Join plan', async (req: Request, res: Response) => {
   const userId = requireUserId(req);
   const id = paramId(req);
+  const now = new Date();
   const plan = await prisma.plan.findUnique({ where: { id }, select: { userId: true, venueId: true, expiresAt: true } });
-  if (!plan || plan.expiresAt <= new Date()) fail(404, 'PLAN_NOT_FOUND', 'Plan not found');
+  if (!plan || plan.expiresAt <= now) fail(404, 'PLAN_NOT_FOUND', 'Plan not found');
   if (plan!.userId === userId) fail(400, 'OWN_PLAN', "It's your plan");
   const friends = await getFriendIds(userId);
   if (!friends.includes(plan!.userId)) fail(404, 'PLAN_NOT_FOUND', 'Plan not found');
-  await prisma.planJoin.upsert({ where: { planId_userId: { planId: id, userId } }, create: { planId: id, userId }, update: {} });
+  await prisma.$transaction(async (tx) => {
+    await releaseTonight(tx, userId, now, id);
+    await tx.planJoin.upsert({ where: { planId_userId: { planId: id, userId } }, create: { planId: id, userId }, update: {} });
+  });
   logEvent(userId, { type: 'join', venueId: plan!.venueId });
   res.status(204).end();
 });

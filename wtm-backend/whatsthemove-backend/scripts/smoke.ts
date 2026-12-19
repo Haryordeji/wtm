@@ -169,6 +169,16 @@ async function main() {
   const myPlans = await call('GET', '/api/v1/plans', you.token);
   const mine = myPlans.json.plans.find((p: any) => p.id === plan.json.plan.id);
   expect(mine.joined.some((p: any) => p.firstName === 'Maya'), 'I see who joined');
+  // One commitment per night (D-026), held by the server whatever the client does.
+  const commitments = async (token: string) =>
+    (await call('GET', '/api/v1/plans', token)).json.plans.filter((p: any) => p.isMine || p.viewerJoined);
+  const mayaIn = await commitments(mayaLogin.token);
+  expect(mayaIn.length === 1 && mayaIn[0].id === plan.json.plan.id, 'joining a plan replaces your other plans tonight');
+  const mayaOwn = await call('POST', '/api/v1/plans', mayaLogin.token, { venueId: vid });
+  const mayaMine = await commitments(mayaLogin.token);
+  expect(mayaOwn.status === 201 && mayaMine.length === 1 && mayaMine[0].isMine, 'making a plan replaces a join');
+  await call('DELETE', `/api/v1/plans/${mayaOwn.json.plan.id}`, mayaLogin.token);
+  expect((await call('POST', `/api/v1/plans/${plan.json.plan.id}/join`, mayaLogin.token)).status === 204, 'a friend joins again');
   const mayaRecs = await call('GET', '/api/v1/recommendations?limit=50', mayaLogin.token, undefined, HERE);
   const mine2 = mayaRecs.json.items.find((i: any) => i.venue.id === vid);
   expect(!mine2 || mine2.social.going.some((p: any) => p.firstName === 'Alex'), "a friend's plan shows as going");
