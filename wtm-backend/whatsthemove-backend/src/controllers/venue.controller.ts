@@ -4,7 +4,7 @@
 import { Request, Response } from 'express';
 import { RatingValue } from '@prisma/client';
 import prisma, { lockPerson } from '../utils/prisma.util';
-import { bodyString, fail, handler, paramId, queryString, requestLocation, requireUserId } from '../utils/http.util';
+import { bodyString, fail, handler, isUuid, paramId, queryString, requestLocation, requireUserId } from '../utils/http.util';
 import { distanceMeters, walkMinutes } from '../utils/geo.util';
 import { hoursStatus } from '../utils/hours.util';
 import { DISMISS_REASONS, isValidVenueTag, REPORT_KINDS, TAG_MIN_PEOPLE, VENUE_TAGS } from '../constants/taste';
@@ -180,6 +180,13 @@ export const undismissVenue = handler('Undismiss venue', async (req: Request, re
   const userId = requireUserId(req);
   const venueId = paramId(req);
   await prisma.dismissal.deleteMany({ where: { userId, venueId } });
+  // Undo right after hiding names the list and rank the hide came from: that
+  // hide didn't happen, so the quality report shouldn't count it. "Show again"
+  // later sends neither, and the hide stays on that list's record.
+  const { requestId, position } = actionContext(req.body);
+  if (isUuid(requestId) && position !== null) {
+    await prisma.event.deleteMany({ where: { userId, type: 'dismiss', requestId, position } });
+  }
   res.status(204).end();
 });
 

@@ -92,7 +92,7 @@ struct TonightView: View {
                     onHide: { hiddenVenue, wasSaved in
                         removePick(hiddenVenue.id)
                         undoFailed = false
-                        hidden = HiddenPick(venue: hiddenVenue, wasSaved: wasSaved)
+                        hidden = HiddenPick(venue: hiddenVenue, wasSaved: wasSaved, requestId: response?.requestId, position: servedRanks[hiddenVenue.id])
                     }
                 )
             }
@@ -288,13 +288,16 @@ struct TonightView: View {
     private struct HiddenPick {
         let venue: Venue
         let wasSaved: Bool
+        /// The list and rank the hide was logged with, so Undo can take it back.
+        var requestId: String? = nil
+        var position: Int? = nil
     }
 
     private func undoHide(_ pick: HiddenPick) {
         hidden = nil
         Task {
             do {
-                try await APIClient.shared.send("DELETE", "venues/\(pick.venue.id)/dismissal")
+                try await APIClient.shared.send("DELETE", "venues/\(pick.venue.id)/dismissal", body: ["requestId": pick.requestId, "position": pick.position])
                 if pick.wasSaved { try await APIClient.shared.send("PUT", "venues/\(pick.venue.id)/save") }
                 undoFailed = false
                 session.noteChange()
