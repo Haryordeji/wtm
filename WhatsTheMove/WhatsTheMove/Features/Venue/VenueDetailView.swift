@@ -42,6 +42,8 @@ struct VenueDetailView: View {
     @State private var pendingSwitch: Plan?
     /// Cancelling a plan friends joined asks first: they'll see it's off.
     @State private var pendingCancel: Plan?
+    /// Your plan here, for who has joined it.
+    @State private var myPlan: Plan?
     /// Hiding a saved place asks first: it also leaves your saved places.
     @State private var pendingHide: DismissReason?
     @State private var reminderOffer: ReminderOffer?
@@ -232,7 +234,7 @@ struct VenueDetailView: View {
             }
             if detail.viewer.planned {
                 VStack(alignment: .leading, spacing: Space.s) {
-                    Label("You're going tonight. Friends can see it and join.", systemImage: "checkmark.circle.fill")
+                    Label(goingLine, systemImage: "checkmark.circle.fill")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.tint)
                     Button("Directions") { openDirections(detail.venue) }
@@ -406,6 +408,7 @@ struct VenueDetailView: View {
             // surface and requestId tie this open to the list it came from (quality report).
             detail = try await APIClient.shared.get("venues/\(venueId)", query: ["surface": surface.rawValue, "requestId": requestId, "position": position.map(String.init)], near: here)
             error = nil
+            myPlan = detail?.viewer.planned == true ? await PlanActions.current() : nil
         } catch is CancellationError {
         } catch {
             self.error = APIError.from(error)
@@ -465,6 +468,16 @@ struct VenueDetailView: View {
         } catch {
             actionError = APIError.from(error).message
         }
+    }
+
+    /// "You're going tonight with Maya." once friends join; until then, that they can.
+    private var goingLine: String {
+        let alone = "You're going tonight. Friends can see it and join."
+        guard let plan = myPlan, plan.isMine, plan.venue.id == venueId else { return alone }
+        var names = plan.joined.map(\.firstName)
+        let more = plan.otherJoinCount
+        if more > 0 { names.append(names.isEmpty ? "\(more) \(more == 1 ? "other" : "others")" : "\(more) more") }
+        return names.isEmpty ? alone : "You're going tonight with \(Format.names(names))."
     }
 
     private func askToCancel(_ detail: VenueDetail) {
