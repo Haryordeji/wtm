@@ -15,18 +15,7 @@ import { categoryLabel, isValidCategory, Vibe, VIBE_KEYS, VIBE_PHRASES, VenueCat
 import { REASONS, RecommendationMode, SEARCH, SIMILAR, SOCIAL, TASTE, VIBE_FILTER } from '../../constants/recommendation';
 import { getViewerGraph, ViewerGraph } from '../social-graph.service';
 import { tasteAffinity, TasteVector, userTasteVector, venueFeatureKeys, venueTasteVector, WeightedVenue } from './taste';
-import {
-  CandidateSignals,
-  FriendSignal,
-  hoursFit,
-  nightContext,
-  NightPhase,
-  openThisEvening,
-  Reason,
-  scoreCandidate,
-  ScoringContext,
-  ViewerVenueState,
-} from './scoring';
+import { CandidateSignals, FriendSignal, hoursFit, netPeople, nightContext, NightPhase, openThisEvening, Reason, scoreCandidate, ScoringContext, ViewerVenueState } from './scoring';
 import { diversify } from './diversify';
 
 // ---------------------------------------------------------------------------
@@ -379,6 +368,7 @@ export async function recommend(input: RecommendInput): Promise<{
     nightOfWeek: night.nightOfWeek,
     nearScaleM: SEARCH.NEAR_SCALE_M[input.mode],
     userTaste,
+    vibe: input.vibe ?? undefined,
   };
 
   const scored: Array<{
@@ -459,8 +449,10 @@ export async function recommend(input: RecommendInput): Promise<{
     });
     if (result.excluded && !input.venueIds) continue;
     if (input.vibe) result.score *= VIBE_FILTER.BASE + (1 - VIBE_FILTER.BASE) * Math.min(1, vibeEvidence);
-    // On a chip list, say why a place with no such tag made it.
-    if (vibeFromCrowd && !result.reasons.some((r) => r.kind === 'taste')) {
+    // On a chip list, say why a place with no such tag made it, when enough
+    // people into that vibe say so.
+    const crowdVouches = netPeople(a.vibeFans, a.vibeMehs) >= VIBE_FILTER.CROWD_REASON_MIN_PEOPLE;
+    if (vibeFromCrowd && crowdVouches && !result.reasons.some((r) => r.kind === 'taste')) {
       result.reasons.push(crowdReason(input.vibe!));
       result.reasons.sort((x, y) => y.strength - x.strength);
     }
@@ -489,9 +481,9 @@ export async function recommend(input: RecommendInput): Promise<{
     // line off the places that are there on their crowd's word.
     if (input.vibe) {
       for (const r of ranked) {
-        if (r.reasons.length > 0) continue;
-        const net = Array.from(r.agg.vibeFans).filter((id) => !r.agg.vibeMehs.has(id)).length - r.agg.vibeMehs.size;
-        if (net >= VIBE_FILTER.CROWD_REASON_MIN_PEOPLE) r.reasons.push(crowdReason(input.vibe));
+        if (r.reasons.length === 0 && netPeople(r.agg.vibeFans, r.agg.vibeMehs) >= VIBE_FILTER.CROWD_REASON_MIN_PEOPLE) {
+          r.reasons.push(crowdReason(input.vibe));
+        }
       }
     }
     // The top pick always says why: if it has no reason, the better of the

@@ -6,6 +6,7 @@ import {
   friendsComponent,
   FriendSignal,
   namesPhrase,
+  netPeople,
   nightContext,
   openTonight,
   scoreCandidate,
@@ -266,6 +267,20 @@ test('reasons: a fact already covered by a taste match is not repeated', () => {
   const texts = r.reasons.map((x) => x.text);
   assert.ok(texts.includes('Matches your taste for live music'));
   assert.ok(!texts.includes('Live music'));
+});
+
+test("reasons: on a vibe chip, the chip's own fact is not a reason", () => {
+  const venue = candidate({ category: 'bar', features: ['beer', 'games'], venueTaste: venueTasteVector('bar', ['beer', 'games'], {}, 0) });
+  const r = scoreCandidate(ctx({ userTaste: userTasteVector(['wine'], []), vibe: 'beer' }), venue);
+  assert.deepEqual(r.reasons.map((x) => x.text), ['Pool or darts']);
+});
+
+test('crowd: people vouching for a place, net of mehs', () => {
+  assert.equal(netPeople(['a', 'b', 'c'], new Set()), 3);
+  assert.equal(netPeople(['a', 'b', 'c'], new Set(['d'])), 2);
+  // A save and then a meh from the same person counts as a meh.
+  assert.equal(netPeople(['a', 'b', 'c', 'd'], new Set(['d'])), 2);
+  assert.equal(netPeople([], new Set(['d', 'e'])), -2);
 });
 
 test('reasons: friends outrank facts', () => {

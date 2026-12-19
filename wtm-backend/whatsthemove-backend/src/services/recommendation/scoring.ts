@@ -58,6 +58,9 @@ export interface ScoringContext {
   nightOfWeek: number; // 0 = Sunday; the evening this night started on
   nearScaleM: number;
   userTaste: TasteVector;
+  // The vibe chip the list is filtered by: its own fact ("Craft beer" on
+  // Craft beer) tells nothing the chip doesn't, so it isn't a reason.
+  vibe?: string;
 }
 
 export interface CandidateInput {
@@ -233,6 +236,15 @@ function friendReasons(signals: FriendSignal[], weight: number): Reason[] {
   return reasons;
 }
 
+// How many people vouch for a place: those who loved, liked or saved it,
+// net of those who rated it meh. Someone who saved it and then rated it meh
+// counts as a meh: the rating came from going.
+export function netPeople(fans: Iterable<string>, mehs: ReadonlySet<string>): number {
+  let vouching = 0;
+  for (const id of fans) if (!mehs.has(id)) vouching += 1;
+  return vouching - mehs.size;
+}
+
 function tasteReason(keys: string[], score: number): Reason | null {
   if (!keys.length) return null;
   const phrases = keys.map((k) => VIBE_PHRASES[k as Vibe] ?? k);
@@ -315,7 +327,7 @@ export function scoreCandidate(ctx: ScoringContext, c: CandidateInput): Scored {
   const tasteKeys = tasteScore >= TASTE.EXPLAIN_MIN_SCORE ? sharedTasteKeys(ctx.userTaste, c.venueTaste) : [];
   const taste = tasteReason(tasteKeys, tasteScore);
   if (taste) reasons.push(taste);
-  reasons.push(...featureReasons(c.features, tasteKeys));
+  reasons.push(...featureReasons(c.features, ctx.vibe ? [...tasteKeys, ctx.vibe] : tasteKeys));
   if (components.popular >= POPULAR.EXPLAIN_MIN_SCORE && c.signals.popularPeople >= POPULAR.EXPLAIN_MIN_PEOPLE) {
     reasons.push({ kind: 'popular', text: 'Popular on WTM', strength: 0.5 });
   }
