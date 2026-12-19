@@ -233,6 +233,12 @@ struct Anchor: Codable, Hashable {
     let latitude: Double?
     let longitude: Double?
     let outsideServiceArea: Bool?
+
+    /// Where walk times are measured from: you (rounded) or an area's center.
+    var coordinate: CLLocationCoordinate2D? {
+        guard let latitude, let longitude else { return nil }
+        return .init(latitude: latitude, longitude: longitude)
+    }
 }
 
 struct PicksResponse: Codable {
