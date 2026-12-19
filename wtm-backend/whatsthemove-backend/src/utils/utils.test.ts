@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { endOfNight, formatClock, hoursStatus, nyClock, WeeklyHours } from './hours.util';
+import { endOfNight, formatClock, hoursStatus, nyClock, openBetween, WeeklyHours } from './hours.util';
 import { distanceMeters, isInServiceArea, walkMinutes } from './geo.util';
 import { ageOn, normalizePhone } from '../controllers/auth.controller';
+import { tonightNotice } from '../controllers/recommendation.controller';
 
 // 2026-04-17 is a Friday. New York is UTC-4 in April (EDT).
 const ny = (iso: string) => new Date(`${iso}-04:00`);
@@ -71,6 +72,23 @@ test('unknown hours never claim open or closed', () => {
 test('24 hours', () => {
   const always: WeeklyHours = Array.from({ length: 7 }, () => [[0, 1440]] as Array<[number, number]>);
   assert.equal(hoursStatus(always, ny('2026-04-17T03:00:00')).label, 'Open 24 hours');
+});
+
+test('openBetween: is it open at any time this evening (4pm to 4am)', () => {
+  const evening = (at: Date) => openBetween(bar, at, 16 * 60, 28 * 60);
+  assert.equal(evening(ny('2026-04-17T11:00:00')), true); // Friday: opens 5pm
+  assert.equal(evening(ny('2026-04-19T11:00:00')), false); // Sunday: closed (Saturday's night ends 4am)
+  const lunch: WeeklyHours = Array.from({ length: 7 }, () => [[660, 900]] as Array<[number, number]>);
+  assert.equal(openBetween(lunch, ny('2026-04-17T12:00:00'), 16 * 60, 28 * 60), false); // open now, done by 3pm
+  assert.equal(openBetween(null, ny('2026-04-17T12:00:00'), 16 * 60, 28 * 60), null);
+});
+
+test('tonightNotice: says why the list is for later, naming the night right after last call', () => {
+  const sat = (time: string) => new Date(`2026-12-19T${time}-05:00`);
+  assert.equal(tonightNotice('live', sat('22:00:00')), null);
+  assert.equal(tonightNotice(null, sat('11:00:00')), null);
+  assert.equal(tonightNotice('ahead', sat('04:30:00')), 'Bars are closed now. These picks are for Saturday night.');
+  assert.equal(tonightNotice('ahead', sat('11:00:00')), 'Picks for tonight, including places that open later.');
 });
 
 test('endOfNight is the next 5am in New York', () => {

@@ -127,6 +127,14 @@ export function hoursStatus(hours: unknown, at: Date): HoursStatus {
   return { state: 'closed', label: 'Closed today', minutesUntilChange: null };
 }
 
+// Whether the place is open at any moment between two times of the New York
+// day `at` falls on, in minutes from that day's midnight (past 1440 runs into
+// the next morning). Null when hours are unknown.
+export function openBetween(hours: unknown, at: Date, fromMinute: number, toMinute: number): boolean | null {
+  if (!isWeeklyHours(hours)) return null;
+  return timeline(hours, nyClock(at).weekday).some(([s, e]) => s < toMinute && e > fromMinute);
+}
+
 // The next 5am in New York after `at`: when a "night" ends and plans expire.
 export function endOfNight(at: Date): Date {
   const { minute } = nyClock(at);

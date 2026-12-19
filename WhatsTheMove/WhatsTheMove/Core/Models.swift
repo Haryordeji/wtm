@@ -227,6 +227,13 @@ struct PicksResponse: Codable {
     var items: [Pick]
     /// Vibe chips with enough matching places here tonight. Only on unfiltered requests.
     var availableVibes: [String]?
+    /// "live" while the night is under way; "ahead" before it starts (4am to 4pm),
+    /// when the list includes places that open later tonight.
+    var phase: String?
+    /// One line explaining an "ahead" list, or nil.
+    var notice: String?
+
+    var isEveningAhead: Bool { phase == "ahead" }
 }
 
 struct ScheduleDay: Codable, Hashable {

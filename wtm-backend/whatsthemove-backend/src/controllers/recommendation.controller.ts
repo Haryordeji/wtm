@@ -6,10 +6,24 @@
 import { Request, Response } from 'express';
 import { fail, handler, queryNumber, queryString, requestLocation, requireUserId } from '../utils/http.util';
 import { isInServiceArea, LatLng } from '../utils/geo.util';
-import { RECOMMENDATION_MODES, RecommendationMode, SEARCH } from '../constants/recommendation';
+import { NIGHT, RECOMMENDATION_MODES, RecommendationMode, SEARCH } from '../constants/recommendation';
 import { isValidVibe, VENUE_CATEGORIES, VENUE_TAGS, VIBES } from '../constants/taste';
 import { recommend } from '../services/recommendation/engine';
 import { findArea, getAreas } from '../services/venue-view.service';
+import { NightPhase } from '../services/recommendation/scoring';
+import { nyClock } from '../utils/hours.util';
+
+const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+// One line for the app when "tonight" means the evening ahead, so a list of
+// places that open later doesn't read as a mistake. Right after last call it
+// names the night, since "tonight" at 4am could mean the one just ending.
+export function tonightNotice(phase: NightPhase | null, at: Date): string | null {
+  if (phase !== 'ahead') return null;
+  const { hour, weekday } = nyClock(at);
+  if (hour < NIGHT.CLOSED_NOTICE_UNTIL_HOUR) return `Bars are closed now. These picks are for ${WEEKDAY_NAMES[weekday]} night.`;
+  return 'Picks for tonight, including places that open later.';
+}
 
 export const getRecommendations = handler('Get recommendations', async (req: Request, res: Response) => {
   const userId = requireUserId(req);
@@ -46,15 +60,20 @@ export const getRecommendations = handler('Get recommendations', async (req: Req
   // Traveling: say so plainly instead of returning bars 300 miles away, in
   // the same response shape as a normal list.
   const outsideServiceArea = !isInServiceArea(anchor);
-  const result = outsideServiceArea ? null : await recommend({ userId, mode, anchor, vibe, limit, area, at: new Date() });
+  const at = new Date();
+  const result = outsideServiceArea ? null : await recommend({ userId, mode, anchor, vibe, limit, area, at });
   res.json({
     requestId: result?.requestId ?? null,
     anchor: { kind: anchorKind, label: anchorLabel, latitude: anchor.lat, longitude: anchor.lng, outsideServiceArea },
-    generatedAt: new Date().toISOString(),
+    generatedAt: at.toISOString(),
     items: result?.items ?? [],
     // Vibe chips worth showing here (each has a few places nearby). Null
     // when a vibe is already applied: the app keeps the chips it had.
     availableVibes: result?.availableVibes ?? null,
+    // 'live' (the night under way) or 'ahead' (before it starts: places that
+    // open later tonight count). Null outside the service area.
+    phase: result?.phase ?? null,
+    notice: tonightNotice(result?.phase ?? null, at),
   });
 });
 

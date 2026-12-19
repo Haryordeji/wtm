@@ -10,11 +10,11 @@
 
 import prisma from '../../utils/prisma.util';
 import { distanceMeters, LatLng, walkMinutes } from '../../utils/geo.util';
-import { hoursStatus, nyClock } from '../../utils/hours.util';
-import { isValidCategory, TAG_MIN_PEOPLE, timeBucketForHour, VenueCategory, VIBE_PHRASES, Vibe } from '../../constants/taste';
-import { ADJUST, TASTE } from '../../constants/recommendation';
+import { hoursStatus } from '../../utils/hours.util';
+import { isValidCategory, TAG_MIN_PEOPLE, VenueCategory, VIBE_PHRASES, Vibe } from '../../constants/taste';
+import { TASTE } from '../../constants/recommendation';
 import { cityPopularityMax } from './engine';
-import { contextComponent } from './scoring';
+import { contextComponent, hoursFit, nightContext, openThisEvening } from './scoring';
 import { cosine, TasteVector, userTasteVector, venueTasteVector, WeightedVenue } from './taste';
 import { diversify } from './diversify';
 
@@ -140,10 +140,10 @@ export async function groupOptions(input: {
   }
   const saysGroups = new Set(tagRows.filter((t) => t._count._all >= TAG_MIN_PEOPLE).map((t) => t.venueId));
 
-  const clock = nyClock(input.at);
-  const bucket = timeBucketForHour(clock.hour);
-  const jsWeekday = (clock.weekday + 1) % 7;
-  const night = clock.hour < 5 ? (jsWeekday + 6) % 7 : jsWeekday;
+  // A group vote is always for tonight: the night under way, or before it
+  // starts, the evening ahead (NIGHT).
+  const night = nightContext(input.at, 'tonight');
+  const hoursCtx = { mode: 'tonight' as const, phase: night.phase, timeBucket: night.timeBucket };
   const exclude = new Set(input.exclude ?? []);
   const W = GROUP.WEIGHTS;
 
@@ -151,8 +151,8 @@ export async function groupOptions(input: {
   for (const v of candidates) {
     if (vetoed.has(v.id) || exclude.has(v.id)) continue;
     const hours = hoursStatus(v.weeklyHours, input.at);
-    if (hours.state === 'closed') continue;
-    if (hours.state === 'opens_later' && (hours.minutesUntilChange ?? Infinity) > ADJUST.OPENS_LATER_MAX_WAIT_MIN) continue;
+    const fit = hoursFit(hoursCtx, hours, night.phase === 'ahead' ? openThisEvening(v.weeklyHours, input.at) : null);
+    if (fit.excluded) continue;
 
     const category: VenueCategory = isValidCategory(v.category) ? v.category : 'bar';
     const venueFans = fans.get(v.id) ?? new Map();
@@ -174,11 +174,9 @@ export async function groupOptions(input: {
       W.near * Math.exp(-distance / GROUP.NEAR_SCALE_M) +
       W.members * (1 - Math.exp(-(memberLove.get(v.id) ?? 0))) +
       W.popular * (Math.log1p(popRaw) / Math.log1p(popMax)) +
-      W.context * contextComponent(category, bucket, night) +
+      W.context * contextComponent(category, night.timeBucket, night.nightOfWeek) +
       W.quality * v.dataQuality;
-    if (hours.state === 'unknown') score *= ADJUST.HOURS_UNKNOWN[bucket];
-    if (hours.state === 'closing_soon') score *= ADJUST.CLOSING_SOON;
-    if (hours.state === 'opens_later') score *= ADJUST.OPENS_LATER;
+    score *= fit.factor;
     if (saysGroups.has(v.id)) score += 0.03;
 
     // Reasons, best first, all about the place and the group.

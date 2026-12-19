@@ -115,6 +115,18 @@ export const POPULAR = {
   EXPLAIN_MIN_PEOPLE: 3,
 };
 
+// What "tonight" means by the New York clock. From 4pm until 4am it's the night
+// under way: open now beats opening later (ADJUST.OPENS_LATER). From 4am, when
+// NYC bars stop serving, until 4pm it's the evening ahead: a place counts if
+// it's open at any time from 4pm to 4am, opening later costs nothing because
+// almost everything does, and the list is ranked for prime time.
+export const NIGHT = {
+  LIVE_FROM_HOUR: 16,
+  LAST_CALL_HOUR: 4,
+  // Until this hour, the evening-ahead notice says bars are closed.
+  CLOSED_NOTICE_UNTIL_HOUR: 6,
+};
+
 // Multipliers applied after the weighted sum.
 export const ADJUST = {
   // Unknown hours is a small risk in the evening, when nearly every bar is

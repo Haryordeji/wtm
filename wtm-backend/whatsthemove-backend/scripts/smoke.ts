@@ -114,11 +114,14 @@ async function main() {
   expect(!names(recs.json.items).some((n: string) => ['Zoe', 'Eli', 'Nina', 'Theo'].includes(n)), 'friends of friends are never named');
   expect(recs.json.items.every((i: any) => i.social.circleCount === null || i.social.circleCount >= 3), 'circle counts only at 3+');
   expect(recs.json.items.every((i: any) => i.hours.state !== 'closed'), 'tonight never shows a closed place');
+  expect(['live', 'ahead'].includes(recs.json.phase), 'tonight says whether the night is under way');
+  expect((recs.json.phase === 'ahead') === (typeof recs.json.notice === 'string'), 'a list for later in the evening says so');
   const browse = await call('GET', '/api/v1/recommendations?area=williamsburg&mode=explore', you.token);
   expect(browse.json.anchor.label === 'Williamsburg' && browse.json.items.length > 0, 'browse an area without location');
   const away = await call('GET', '/api/v1/recommendations', you.token, undefined, { 'X-WTM-Location': '34.05,-118.24' });
   expect(away.json.anchor.outsideServiceArea === true && away.json.items.length === 0, 'outside NYC says so');
   expect(typeof away.json.generatedAt === 'string' && typeof away.json.anchor.latitude === 'number', 'outside NYC keeps the usual shape');
+  expect(away.json.phase === null && away.json.notice === null, 'outside NYC has no night');
   expect((await call('GET', '/api/v1/recommendations', you.token)).status === 400, 'no anchor -> 400');
   expect((await call('GET', '/api/v1/recommendations?lat=40.7265&lng=-73.9840', you.token)).status === 400, 'location in the URL is ignored');
   expect((await call('GET', '/api/v1/recommendations', you.token, undefined, { 'X-WTM-Location': 'nope' })).status === 400, 'bad location header -> 400');

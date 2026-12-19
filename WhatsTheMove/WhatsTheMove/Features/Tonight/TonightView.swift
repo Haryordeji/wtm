@@ -219,6 +219,11 @@ struct TonightView: View {
                 EmptyView()
             }
         }
+        // Before the evening, the list is for later tonight: say so, so
+        // "Opens at 5pm" doesn't read as a mistake.
+        if let notice = response?.notice {
+            NoticeBar(systemImage: "clock", text: notice)
+        }
         if let error, response != nil {
             NoticeBar(systemImage: "exclamationmark.triangle", text: "Couldn't refresh. \(error.message)", actionTitle: "Retry") {
                 Task { await load() }
@@ -285,7 +290,8 @@ struct TonightView: View {
     private var emptyState: some View {
         if let vibe, let label = session.meta?.vibeLabel(vibe) {
             ContentUnavailableView {
-                Label("Nothing open for \(label.lowercased()) here right now", systemImage: "moon.zzz")
+                Label("Nothing open for \(label.lowercased()) here \(response?.isEveningAhead == true ? "tonight" : "right now")",
+                      systemImage: "moon.zzz")
             } description: {
                 Text("Try everything around here, or another neighborhood.")
             } actions: {
@@ -295,9 +301,12 @@ struct TonightView: View {
             .padding(.top, Space.xl)
         } else {
             ContentUnavailableView {
-                Label("Nothing open around here right now", systemImage: "moon.zzz")
+                Label(response?.isEveningAhead == true ? "Nothing open around here tonight" : "Nothing open around here right now",
+                      systemImage: "moon.zzz")
             } description: {
-                Text("Places we know are open will show up here. Try another neighborhood.")
+                Text(response?.isEveningAhead == true
+                     ? "Places open this evening will show up here. Try another neighborhood."
+                     : "Places we know are open will show up here. Try another neighborhood.")
             } actions: {
                 Button("Choose a neighborhood") { showingAreaPicker = true }
                     .buttonStyle(.secondary)

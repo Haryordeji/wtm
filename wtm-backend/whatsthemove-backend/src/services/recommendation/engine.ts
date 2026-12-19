@@ -10,12 +10,22 @@ import { randomUUID } from 'crypto';
 import { Prisma, RatingValue } from '@prisma/client';
 import prisma from '../../utils/prisma.util';
 import { boundingBox, distanceMeters, LatLng, walkMinutes } from '../../utils/geo.util';
-import { hoursStatus, HoursStatus, nyClock } from '../../utils/hours.util';
-import { categoryLabel, isValidCategory, timeBucketForHour, Vibe, VIBE_KEYS, VIBE_PHRASES, VenueCategory } from '../../constants/taste';
+import { hoursStatus, HoursStatus } from '../../utils/hours.util';
+import { categoryLabel, isValidCategory, Vibe, VIBE_KEYS, VIBE_PHRASES, VenueCategory } from '../../constants/taste';
 import { REASONS, RecommendationMode, SEARCH, SIMILAR, SOCIAL, TASTE, VIBE_FILTER } from '../../constants/recommendation';
 import { getViewerGraph, ViewerGraph } from '../social-graph.service';
 import { tasteAffinity, TasteVector, userTasteVector, venueFeatureKeys, venueTasteVector, WeightedVenue } from './taste';
-import { CandidateSignals, FriendSignal, Reason, scoreCandidate, ScoringContext, ViewerVenueState } from './scoring';
+import {
+  CandidateSignals,
+  FriendSignal,
+  nightContext,
+  NightPhase,
+  openThisEvening,
+  Reason,
+  scoreCandidate,
+  ScoringContext,
+  ViewerVenueState,
+} from './scoring';
 import { diversify } from './diversify';
 
 // ---------------------------------------------------------------------------
@@ -183,6 +193,8 @@ export async function recommend(input: RecommendInput): Promise<{
   // Vibe chips worth offering here tonight (VIBE_FILTER); null when the
   // request was itself filtered or was for specific venues.
   availableVibes: string[] | null;
+  // Whether "tonight" meant the night under way or the evening ahead (NIGHT).
+  phase: NightPhase;
 }> {
   const at = input.at ?? new Date();
   const limit = Math.min(input.limit ?? SEARCH.DEFAULT_LIMIT, SEARCH.MAX_LIMIT);
@@ -347,13 +359,12 @@ export async function recommend(input: RecommendInput): Promise<{
 
   // 6. Score.
   const popMax = await cityPopularityMax();
-  const clock = nyClock(at);
-  const jsWeekday = (clock.weekday + 1) % 7; // nyClock is Mon=0; JS is Sun=0
-  const nightOfWeek = clock.hour < 5 ? (jsWeekday + 6) % 7 : jsWeekday;
+  const night = nightContext(at, input.mode);
   const ctx: ScoringContext = {
     mode: input.mode,
-    timeBucket: timeBucketForHour(clock.hour),
-    nightOfWeek,
+    phase: night.phase,
+    timeBucket: night.timeBucket,
+    nightOfWeek: night.nightOfWeek,
     nearScaleM: SEARCH.NEAR_SCALE_M[input.mode],
     userTaste,
   };
@@ -416,6 +427,7 @@ export async function recommend(input: RecommendInput): Promise<{
       distanceM: distanceM ?? 0,
       dataQuality: v.dataQuality,
       hours,
+      openThisEvening: night.phase === 'ahead' ? openThisEvening(v.weeklyHours, at) : null,
       signals: {
         friends: a.friend,
         circlePeople: a.circle.size,
@@ -490,7 +502,7 @@ export async function recommend(input: RecommendInput): Promise<{
   }));
 
   const availableVibes = vibeCounts ? VIBE_KEYS.filter((k) => (vibeCounts.get(k) ?? 0) >= VIBE_FILTER.CHIP_MIN_PLACES) : null;
-  return { requestId: randomUUID(), items, candidateCount: candidates.length, availableVibes };
+  return { requestId: randomUUID(), items, candidateCount: candidates.length, availableVibes, phase: night.phase };
 }
 
 export type { ViewerGraph };

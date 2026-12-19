@@ -1,4 +1,5 @@
-// Pure scoring: no database, no clock reads. engine.ts gathers the inputs.
+// Pure scoring: no database, no clock reads (instants come in as arguments).
+// engine.ts gathers the inputs.
 //
 // A candidate's score is a weighted sum of eight 0..1 components (weights per
 // surface in constants/recommendation.ts), then multipliers for hours, the
@@ -10,6 +11,7 @@ import {
   Component,
   FRIEND_SIGNAL_WEIGHTS,
   FriendSignalKind,
+  NIGHT,
   POPULAR,
   RecommendationMode,
   SIMILAR,
@@ -17,8 +19,8 @@ import {
   TASTE,
   WEIGHTS,
 } from '../../constants/recommendation';
-import { CATEGORY_TIME_FIT, FEATURE_FACTS, TimeBucket, VIBE_PHRASES, Vibe, VenueCategory, weekdayFit } from '../../constants/taste';
-import { HoursStatus } from '../../utils/hours.util';
+import { CATEGORY_TIME_FIT, FEATURE_FACTS, TimeBucket, timeBucketForHour, VIBE_PHRASES, Vibe, VenueCategory, weekdayFit } from '../../constants/taste';
+import { HoursStatus, nyClock, openBetween } from '../../utils/hours.util';
 import { cosine, sharedTasteKeys, TasteVector } from './taste';
 
 export interface FriendSignal {
@@ -45,8 +47,13 @@ export interface ViewerVenueState {
   planned: boolean;
 }
 
+// 'live': the night under way. 'ahead': before it starts, tonight means the
+// evening ahead (NIGHT).
+export type NightPhase = 'live' | 'ahead';
+
 export interface ScoringContext {
   mode: RecommendationMode;
+  phase: NightPhase;
   timeBucket: TimeBucket;
   nightOfWeek: number; // 0 = Sunday; the evening this night started on
   nearScaleM: number;
@@ -61,6 +68,8 @@ export interface CandidateInput {
   distanceM: number;
   dataQuality: number;
   hours: HoursStatus;
+  // Open at some point between 4pm and 4am; needed when the phase is 'ahead'.
+  openThisEvening?: boolean | null;
   signals: CandidateSignals;
   viewer: ViewerVenueState;
 }
@@ -123,6 +132,50 @@ export function circleComponent(people: number, weighted: number): number {
 }
 
 export const nearComponent = (distanceM: number, scaleM: number) => Math.exp(-distanceM / scaleM);
+
+// The night a request is about. Explore isn't tied to tonight, so it's always
+// 'live' and ranked for the hour it is.
+export function nightContext(at: Date, mode: RecommendationMode): { phase: NightPhase; timeBucket: TimeBucket; nightOfWeek: number } {
+  const { hour, weekday } = nyClock(at);
+  const jsWeekday = (weekday + 1) % 7; // nyClock counts from Monday; nights from Sunday
+  const ahead = mode === 'tonight' && hour >= NIGHT.LAST_CALL_HOUR && hour < NIGHT.LIVE_FROM_HOUR;
+  return {
+    phase: ahead ? 'ahead' : 'live',
+    timeBucket: ahead ? 'prime' : timeBucketForHour(hour),
+    // Until last call, the night belongs to the evening it started on.
+    nightOfWeek: hour < NIGHT.LAST_CALL_HOUR ? (jsWeekday + 6) % 7 : jsWeekday,
+  };
+}
+
+export const openThisEvening = (weeklyHours: unknown, at: Date) =>
+  openBetween(weeklyHours, at, NIGHT.LIVE_FROM_HOUR * 60, (24 + NIGHT.LAST_CALL_HOUR) * 60);
+
+// How a place's hours shape its score: a multiplier, or out of the list.
+// Tonight hides closed places and ones that open too late to matter. Before
+// the evening it keeps anything open this evening, at no cost for opening
+// later. Unknown hours cost more as the night gets later.
+export function hoursFit(
+  ctx: Pick<ScoringContext, 'mode' | 'phase' | 'timeBucket'>,
+  hours: HoursStatus,
+  openTonight?: boolean | null
+): { excluded: boolean; factor: number } {
+  if (hours.state === 'unknown') return { excluded: false, factor: ADJUST.HOURS_UNKNOWN[ctx.timeBucket] };
+  const tonight = ctx.mode === 'tonight';
+  if (tonight && ctx.phase === 'ahead') return { excluded: openTonight !== true, factor: 1 };
+  switch (hours.state) {
+    case 'closing_soon':
+      return { excluded: false, factor: ADJUST.CLOSING_SOON };
+    case 'opens_later':
+      if (!tonight) return { excluded: false, factor: 1 };
+      return (hours.minutesUntilChange ?? Infinity) > ADJUST.OPENS_LATER_MAX_WAIT_MIN
+        ? { excluded: true, factor: 1 }
+        : { excluded: false, factor: ADJUST.OPENS_LATER };
+    case 'closed':
+      return { excluded: tonight, factor: 1 };
+    default:
+      return { excluded: false, factor: 1 };
+  }
+}
 
 export const contextComponent = (category: VenueCategory, bucket: TimeBucket, nightOfWeek: number) =>
   (CATEGORY_TIME_FIT[category]?.[bucket] ?? 0.5) * weekdayFit(category, nightOfWeek);
@@ -216,27 +269,8 @@ export function scoreCandidate(ctx: ScoringContext, c: CandidateInput): Scored {
   let score = 0;
   for (const key of Object.keys(w) as Component[]) score += w[key] * components[key];
 
-  // Hours. Tonight hides closed places and ones that open too late to matter.
-  let excluded = false;
-  switch (c.hours.state) {
-    case 'unknown':
-      score *= ADJUST.HOURS_UNKNOWN[ctx.timeBucket];
-      break;
-    case 'closing_soon':
-      score *= ADJUST.CLOSING_SOON;
-      break;
-    case 'opens_later':
-      if (ctx.mode === 'tonight') {
-        if ((c.hours.minutesUntilChange ?? Infinity) > ADJUST.OPENS_LATER_MAX_WAIT_MIN) excluded = true;
-        score *= ADJUST.OPENS_LATER;
-      }
-      break;
-    case 'closed':
-      if (ctx.mode === 'tonight') excluded = true;
-      break;
-    case 'open':
-      break;
-  }
+  const { excluded, factor } = hoursFit(ctx, c.hours, c.openThisEvening);
+  score *= factor;
 
   // The viewer's own history.
   if (c.viewer.saved) score += ADJUST.OWN_SAVED_BONUS;

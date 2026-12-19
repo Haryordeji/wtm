@@ -9,7 +9,7 @@
 //   reason    share of picks that say why at all
 //   personal  share with a reason about you or your friends (not just facts)
 //   friends   share with a friend reason
-//   open      share known to be open (vs hours unknown)
+//   hours     share with known hours: open, or (before the evening) opening tonight
 //   walk      median walk in minutes
 //   kinds     distinct categories (variety)
 // Then, for neighborhoods on a river or borough line, browsing by area:
@@ -31,6 +31,10 @@ const TIMES: Array<[string, string]> = [
   ['Sat 1am', '2026-12-19T06:00:00Z'],
   ['Sat 3am', '2026-12-19T08:00:00Z'],
   ['Tue 9pm', '2026-12-23T02:00:00Z'],
+  // Before the evening: tonight means the evening ahead (NIGHT).
+  ['Sat 4:30am', '2026-12-19T09:30:00Z'],
+  ['Sat 11am', '2026-12-19T16:00:00Z'],
+  ['Sat 3pm', '2026-12-19T20:00:00Z'],
 ];
 const PERSONAL = /^(friends_|own_|similar|circle|taste)/;
 const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}%` : '-');
@@ -81,7 +85,7 @@ async function areaRows(userId: string, at: Date) {
 
 async function main() {
   const handles = process.argv.slice(2).length ? process.argv.slice(2) : ['qa_solo', 'demo_you', 'demo_bg0'];
-  const header = ['list'.padEnd(18), '  n', '  reason', ' personal', ' friends', '  open', ' walk', ' kinds'].join(' ');
+  const header = ['list'.padEnd(18), '  n', '  reason', ' personal', ' friends', ' hours', ' walk', ' kinds'].join(' ');
   for (const handle of handles) {
     const user = await prisma.user.findUnique({ where: { handle }, select: { id: true, vibes: true } });
     if (!user) {

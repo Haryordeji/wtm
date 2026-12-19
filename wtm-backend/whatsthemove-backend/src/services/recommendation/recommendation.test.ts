@@ -1,6 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CandidateInput, circleComponent, friendsComponent, FriendSignal, namesPhrase, scoreCandidate, ScoringContext } from './scoring';
+import {
+  CandidateInput,
+  circleComponent,
+  friendsComponent,
+  FriendSignal,
+  namesPhrase,
+  nightContext,
+  scoreCandidate,
+  ScoringContext,
+} from './scoring';
+import { ADJUST } from '../../constants/recommendation';
 import { cosine, sharedTasteKeys, tasteAffinity, userTasteVector, venueTasteVector } from './taste';
 import { diversify } from './diversify';
 import { HoursStatus } from '../../utils/hours.util';
@@ -9,6 +19,7 @@ const open: HoursStatus = { state: 'open', label: 'Open till 2am', minutesUntilC
 
 const ctx = (over: Partial<ScoringContext> = {}): ScoringContext => ({
   mode: 'tonight',
+  phase: 'live',
   timeBucket: 'prime',
   nightOfWeek: 5,
   nearScaleM: 1400,
@@ -122,6 +133,36 @@ test('score: tonight hides closed places and ones opening too late, explore keep
   assert.equal(scoreCandidate(ctx(), candidate({ hours: closed })).excluded, true);
   assert.equal(scoreCandidate(ctx(), candidate({ hours: late })).excluded, true);
   assert.equal(scoreCandidate(ctx({ mode: 'explore' }), candidate({ hours: closed })).excluded, false);
+});
+
+test('score: before the evening, tonight keeps what opens this evening at full weight', () => {
+  const ahead = ctx({ phase: 'ahead' });
+  const later: HoursStatus = { state: 'opens_later', label: 'Opens at 5pm', minutesUntilChange: 400 };
+  const openNow = scoreCandidate(ahead, candidate({ openThisEvening: true }));
+  const opensLater = scoreCandidate(ahead, candidate({ hours: later, openThisEvening: true }));
+  assert.equal(opensLater.excluded, false);
+  assert.equal(opensLater.score, openNow.score);
+  // Open now but done before the evening (a lunch spot), or closed tonight.
+  assert.equal(scoreCandidate(ahead, candidate({ openThisEvening: false })).excluded, true);
+  assert.equal(scoreCandidate(ahead, candidate({ hours: later, openThisEvening: false })).excluded, true);
+  // Unknown hours: kept, at the evening's small cost.
+  const unknown: HoursStatus = { state: 'unknown', label: null, minutesUntilChange: null };
+  const u = scoreCandidate(ahead, candidate({ hours: unknown, openThisEvening: null }));
+  assert.equal(u.excluded, false);
+  assert.ok(Math.abs(u.score - openNow.score * ADJUST.HOURS_UNKNOWN.prime) < 1e-9);
+  // Once the night is under way, opening later costs again.
+  assert.ok(scoreCandidate(ctx(), candidate({ hours: { ...later, minutesUntilChange: 60 } })).score < openNow.score);
+});
+
+test('nightContext: the evening ahead from 4am to 4pm, the night under way from 4pm to 4am', () => {
+  // 2026-12-19 is a Saturday; New York is UTC-5 in December.
+  const at = (time: string) => new Date(`2026-12-19T${time}-05:00`);
+  assert.deepEqual(nightContext(at('03:59:00'), 'tonight'), { phase: 'live', timeBucket: 'very_late', nightOfWeek: 5 });
+  assert.deepEqual(nightContext(at('04:00:00'), 'tonight'), { phase: 'ahead', timeBucket: 'prime', nightOfWeek: 6 });
+  assert.deepEqual(nightContext(at('15:59:00'), 'tonight'), { phase: 'ahead', timeBucket: 'prime', nightOfWeek: 6 });
+  assert.deepEqual(nightContext(at('16:00:00'), 'tonight'), { phase: 'live', timeBucket: 'early', nightOfWeek: 6 });
+  // Explore isn't about tonight: always the hour it is.
+  assert.deepEqual(nightContext(at('11:00:00'), 'explore'), { phase: 'live', timeBucket: 'day', nightOfWeek: 6 });
 });
 
 test('score: unknown hours cost a little, never exclude', () => {
