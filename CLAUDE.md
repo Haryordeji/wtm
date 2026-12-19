@@ -1,6 +1,6 @@
 # WTM (WhatsTheMove)
 
-An iOS app for deciding where to go out tonight. You see which bars your friends are at, get bar picks that fit you, and share live location with close friends. It's NYC-focused: a SwiftUI app plus a Node/Express/Prisma/Postgres API. You are the product and engineering team; the user is the founder.
+An iOS app that tells you and your friends where to go out tonight, and why: picks with reasons, friends' plans you can join, and group votes anyone can answer from a link (`docs/PRODUCT.md`, DECISIONS D-010). NYC-focused: a SwiftUI app plus a Node/Express/Prisma/Postgres API. You are the product and engineering team; the user is the founder.
 
 ## Every session starts here
 
@@ -18,24 +18,28 @@ An iOS app for deciding where to go out tonight. You see which bars your friends
 - `docs/PRODUCT.md`: what WTM is, who it's for, the open questions
 - `docs/ARCHITECTURE.md`: code map, data model, endpoints, recommendation engine
 - `docs/ROADMAP.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md` (plus CURRENT_STATE and BACKLOG above)
-- `docs/RECOMMENDATION_SPEC.md`: scoring algorithm spec (written before the demographics refactor)
-- `docs/archive/`: the April worklog and audit. History, not instructions.
+- `docs/discovery/`: research behind product calls (competitors, the revival strategy)
+- `docs/archive/`: the April worklog, audit and scoring spec. History, not instructions.
 
-## Commands (verified 2026-12-18)
+## Commands (verified 2026-12-19)
 
-Backend, from `wtm-backend/whatsthemove-backend/`:
-- `npx tsc --noEmit`: type-check. The only automated check today.
-- `npx prisma validate`: schema check.
-- `npm run dev`: API on http://localhost:3000. Needs the Postgres DB from `DATABASE_URL` in `.env`, created, migrated and seeded.
+Backend, from `wtm-backend/whatsthemove-backend/` (needs `.env`; keys in `.env.example`):
+- `npx tsc --noEmit`: type-check.
+- `npm test`: unit tests (node:test, D-019): scoring, reasons, hours, taste.
+- `npm run dev`: API on http://localhost:3000. Needs Postgres with the `DATABASE_URL` database created and migrated.
 - `npx prisma migrate dev --name <name>`: create and apply a migration locally.
-- `npm run prisma:seed`: load venues from `bars.csv` (gitignored and not in the repo).
+- `npm run db:seed`: load the 1,831 venues from `prisma/data/nyc-venues.json` (OpenStreetMap, with Foursquare categories; never deletes, deactivates what's gone). `npm run db:seed -- --demo` also builds a fake social world (`demo_*` accounts; see `prisma/seed.ts`).
+- `npm run data:venues`: rebuild that JSON from OpenStreetMap plus the committed Foursquare matches (network; D-017, D-021, D-029; refreshing the matches: `prisma/foursquare/README.md`).
+- `BASE_URL=http://localhost:3000 npm run smoke`: end-to-end checks against a running server, including every privacy rule in D-015.
+- `npm run eval`: offline recommendation report (reason coverage, personal and friend reasons, known hours, walk times) for demo users at fixed times of the week. Run with `NODE_ENV=test` to hide Prisma's query log.
 
 iOS, from `WhatsTheMove/`:
 - `xcodebuild -project WhatsTheMove.xcodeproj -target WhatsTheMove -sdk iphonesimulator -configuration Debug SYMROOT=/tmp/wtm-build build`
-- The app lands in `/tmp/wtm-build/Debug-iphonesimulator/WhatsTheMove.app`. Run and screenshot it with `xcrun simctl` (commands in `.claude/agents/ux-critic.md`).
+- Install `/tmp/wtm-build/Debug-iphonesimulator/WhatsTheMove.app` with `xcrun simctl install booted <app>`, then `xcrun simctl launch booted com.ayo.WhatsTheMove -apiBaseURL http://localhost:3000`.
+- Debug builds take launch arguments to reach any state for screenshots (`App/DebugLaunch.swift`): `-wtmDevToken <jwt>` signs in; `-wtmTab tonight|friends|you`; `-wtmVenue <id>`; `-wtmPick <id>`; `-wtmSheet groupVote|area|rate|report|settings`; `-wtmMap YES`; `-wtmWelcome signUp|signIn`; `-wtmOnboarding location|favorites`. Get a token from `POST /api/v1/auth/login`, keep it in a file outside the repo, and pass `"$(cat <file>)"`, never the token itself.
 - Building with `-scheme` fails on this Mac (Xcode 26.6: "iOS 26.5 is not installed") until that platform is installed in Xcode > Settings > Components.
 
-No test runner, linter or CI exists yet.
+No linter or CI yet.
 
 ## How to work
 
@@ -49,7 +53,7 @@ No test runner, linter or CI exists yet.
 
 **Be autonomous.** Decide reversible things yourself: implementation, refactors, UI details, copy, backlog order. Don't ask what you can find out by reading or testing. Research unfamiliar APIs before using them. Use the specialist agents for independent research and review. When a task is done, update the docs and go on to the next backlog item, unless the user scoped the session.
 
-**The founder's mandate (2026-12-18):** own WTM end to end. Product direction, design, engineering and priorities are yours to decide, including substantial rethinks. Record big calls in `docs/DECISIONS.md` and flag them in the session handoff so the founder can veto. Work on the `revival` branch and commit each verified milestone there. `main` stays the April baseline.
+**The founder's mandate (2026-12-18, extended 2026-12-19):** own WTM end to end. The 2026-12-19 brief puts the recommendation engine, location intelligence and the social graph first. Product direction, design, engineering and priorities are yours to decide, including substantial rethinks. Record big calls in `docs/DECISIONS.md` and flag them in the session handoff so the founder can veto. Work on the `revival` branch and commit each verified milestone there. `main` stays the April baseline.
 
 **Ask first**, in one clear batched message, before:
 - pushing, merging into `main`, force-pushing or rewriting history

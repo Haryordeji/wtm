@@ -4,31 +4,33 @@ Prioritized next actions, loaded into every session. The top unblocked item is n
 
 Format: `ID` title (size S/M/L). Why. **Done when:** ... **Status:** open | blocked (on what) | in progress.
 
-## P0: Make it runnable and stop the leaks
+## P0: Finish the polish pass (M3)
 
-- `B-01` Restore local dev environment (M). Nothing past the login screen can be verified until this is done. **Done when:** `whatsthemove` DB created and migrated; venues seeded; 3+ test accounts with friendships, close friends and presences; `npm run dev` answers `/health`; the app in the simulator logs in and shows For You. **Status:** blocked. The founder needs to supply `bars.csv`, or pick one of: (a) re-export from Google Places, which needs an API key and costs money, or (b) a small hand-made dev fixture of venues.
-- `B-02` Stop logging the register body (S). It logs plaintext passwords. **Done when:** `auth.controller.ts` logs no request bodies; grep finds no body or token logging; tsc passes. **Status:** open.
-- `B-03` Close the venue-presence leak (S). Any user can see who's at any bar. **Done when:** `GET /presence/venue/:venueId` is removed (iOS doesn't use it) or limited to friends; a curl as a non-friend gets nothing; recorded in DECISIONS.md. **Status:** open.
-- `B-04` First product review (M). Needs B-01. Run `/product-review` on the running app. **Done when:** report in `docs/reviews/`, and the top findings are ranked into this backlog. **Status:** blocked on B-01.
+- `B-20` Second review pass (M). **Done when:** ux-critic and qa-reviewer pass the rebuilt app with no must-fix findings, including the "built" items in `docs/reviews/2026-12-19-ux-review.md` (plan switching, the check-in tap, hiding a place, a new vote's Done). **Status:** in progress (both reviews running).
+- `B-36` Tonight by time of day (S). During the day, Tonight hides bars opening more than 3 hours later, so at 11am most picks have unknown hours; after 4am (when NYC bars must stop serving) it still lists unknown-hours places. **Done when:** before 5pm, places opening later tonight are kept with "Opens 5pm"; from 4am to 8am, Tonight says bars are closed and offers tomorrow's picks; `npm run eval` gains 11am and 4am rows.
 
-## P1: Direction (needs the founder)
+## P1: Founder decisions (blocked)
 
-- `B-05` Pick the wedge (M). The engine needs friends out at the same time, so who are the first 20-50 users and what job does WTM do for them? Run `/product-discovery`. **Done when:** the founder accepts a decision in DECISIONS.md, and ROADMAP.md is updated. **Status:** open, needs founder input (see the open questions in PRODUCT.md).
-- `B-06` Presence visibility controls (M). Venue presence is automatic with no opt-out. **Done when:** a decision on default visibility and an "invisible" option, then built and verified. **Status:** needs founder decision.
-- `B-07` Location permission flow (M). Ask for When In Use in context first, and Always only when a feature needs it, with an explanation. **Done when:** a fresh install never sees an Always prompt before seeing value, verified in the simulator. **Status:** open, after B-06.
+- `B-21` Venue data for launch (M). OpenStreetMap plus Foursquare's open categories (D-029) is free but half the places still have no hours, and Foursquare's release is from February 2025. **Done when:** the founder keeps this, adds a paid source for hours and freshness (Google Places or Foursquare's API, metered), or hand-curates the launch neighborhoods. **Status:** blocked on the founder.
+- `B-22` Hosting and a domain (M). The vote link, share links and a privacy policy need a public server. **Done when:** a host and domain are chosen and paid for by the founder, and the API runs there with production config. **Status:** blocked on the founder.
+- `B-23` Apple Developer account (S for us). Needed for TestFlight, push notifications, Sign in with Apple and universal links. **Status:** blocked on the founder.
+- `B-24` Account security (M). No phone verification and no password reset, and sign-up's `PHONE_EXISTS` reveals that a number has an account. **Done when:** the founder picks SMS codes (a paid provider) and/or Sign in with Apple, it's built, and sign-up no longer reveals existing accounts. **Status:** blocked on the founder.
+- `B-25` Launch neighborhoods and the first group (S). Density matters more than coverage. **Status:** blocked on the founder.
 
-## P2: Quality
+## P2: Product and engineering (unblocked)
 
-- `B-08` QR scan actions for existing relationships (S). Return friendshipId and closeFriendshipId from `GET /users/:userId`. **Done when:** every relationship state works from a QR scan, verified by curl and in the simulator.
-- `B-09` Configurable API base URL (S). Debug vs Release, plus a way to test on a device. **Done when:** no hardcoded localhost in Release.
-- `B-10` Accessibility and visual pass (M), after B-04. Contrast of `tmOrange`, Dynamic Type overflow on login, VoiceOver labels, dark mode. **Done when:** ux-critic passes the core screens at default and largest text, light and dark.
-- `B-11` First automated tests (M). Scoring, friend tiers and preference validation are pure logic where bugs stay silent. **Done when:** a test runner is chosen (recorded in DECISIONS.md), the core scoring paths are covered, and the run command is in CLAUDE.md.
-- `B-12` Tighten other-user data and debug endpoints (S). Limit `/users/:userId` and search fields by relationship; make debug routes opt-in. **Done when:** a non-friend can't see age or college, and debug routes are off unless explicitly enabled.
-- `B-13` Search debounce and cancellation (S). **Done when:** typing fast sends at most one request per pause, and stale results never overwrite newer ones.
-- `B-14` Age minimum (S). 18 vs 21. **Status:** needs founder decision.
+- `B-26` Enforce one commitment per night on the server (S). D-026 is enforced in the app only. **Done when:** joining a plan while you hold another releases the old one in the same transaction, with a test.
+- `B-27` House picks for new users (M). A brand-new account now gets reasons on 50 to 90% of picks (D-029), weakest late at night and where most places are plain bars. **Done when:** a small curated list per launch neighborhood feeds a "WTM pick" reason, and `npm run eval` shows above 80% at every time for a new account. Needs the founder's taste, or B-21.
+- `B-28` Log what the engine served (M). Impressions record what was shown, not what was ranked or why. **Done when:** each recommendation request stores mode, area or vibe, the ranked venue ids and reason kinds (never coordinates), joined to events by `requestId`. Before TestFlight.
+- `B-29` Map pins name friends to VoiceOver (S). Only the selected card does today.
+- `B-30` Push notifications for votes and plans (M). Needs B-23.
+- `B-31` Invite links, username share links and a link preview for the vote page (M). Needs B-22.
+- `B-32` Privacy policy and terms linked from Settings and the vote page (S). Needs B-22.
 
-## P3: Hygiene
+## P3: When measurements say so
 
-- `B-15` Untrack `.DS_Store` and `xcuserdata`, add them to `.gitignore`, merge the duplicate backend READMEs, remove the stray `wtm-backend/package-lock.json` (S).
-- `B-16` Remove the legacy recommendations path and `matchPercentage` once confirmed unused (S).
-- `B-17` Deterministic checks (S). Hooks or a `verify` script, as recommended on 2026-12-18. **Status:** waiting for the founder's OK.
+- `B-33` Precompute per-venue aggregates (popularity, fans' vibes, co-engagement) when recommendation p95 passes 300 ms or venues pass 10,000.
+- `B-34` Split the engine into gather and rank stages when a second candidate source arrives (events, a paid feed).
+- `B-37` Refresh Foursquare matches when a newer open release is reachable (S). The one used is from February 2025. Steps in `prisma/foursquare/README.md`.
+- `B-35` Install the iOS 26.5 simulator runtime (S). Lets the project build by scheme and use the asset catalog again. The founder's machine.
+- `B-17` Deterministic checks (S). A `verify` script or hooks running tsc, tests and the iOS build. **Status:** waiting for the founder's OK.

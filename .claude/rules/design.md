@@ -7,12 +7,12 @@ paths:
 
 The standard: WTM should feel like a polished, first-party-quality iOS app that a 22 to 30 year old would happily show friends. Design is part of every feature, not a pass at the end.
 
-## Where the design is today (verified 2026-12-18)
+## Where the design is today (verified 2026-12-19)
 
-- Brand color: `Color.tmOrange` (#F29940) and `Color.tmBackground` (cream), defined in `TheMoveApp.swift`. The tab bar is tinted orange. The asset catalog's AccentColor is empty.
-- Mostly system text styles, plus a few hardcoded `.system(size:)` values. Spacing is mixed (4, 8, 10, 12, 16, 20, 24, 30, 40), and corner radii are 10, 12 and 16.
-- No accessibility modifiers, haptics or localization. Hardcoded `Color.white` / `Color.gray` in places, so dark mode is unverified beyond the login screen.
-- Orange against white is 2.2:1 contrast, which fails WCAG AA for text and for white text on orange buttons. Black on orange is 9.4:1.
+- Everything visual is defined in code in `Design/Theme.swift` (D-024): colors with light and dark values, spacing (`Space`: 4, 8, 12, 16, 24, 32) and radii (`Radius.card` 16, `Radius.control` 14).
+- Brand orange #F29940 (`wtmFill`) fills the one primary button and selected chips, with near-black text on it (`wtmOnFill`, 8.4:1). Orange text and icons use `wtmAccent`: #A9530A in light mode (5.4:1 on white) and the brand orange in dark mode. Hours use `wtmOpen`, `wtmSoon` and `wtmClosed`, errors use `wtmError`; all pass 4.5:1 in both modes. Pages use grouped backgrounds (`wtmPage`, `wtmCard`).
+- Venue names are set in the serif system font (`.venueName(...)`) so places read apart from UI text. Everything else uses system text styles.
+- Checked in the simulator on 2026-12-19: Tonight, venue, Friends, group vote, sign-up and onboarding, in light and dark and at the largest accessibility size.
 
 ## Native first
 
@@ -21,7 +21,7 @@ The standard: WTM should feel like a polished, first-party-quality iOS app that 
 
 ## Information architecture and navigation
 
-- Three tabs today: For You, Close Friends, Profile. Adding, removing or renaming a tab is a product decision.
+- Three tabs (D-010): Tonight ("where should I go?"), Friends ("what's my circle doing?"), You (your places, taste and settings). Adding, removing or renaming a tab is a product decision.
 - Each tab gets one `NavigationStack`. Use sheets for focused sub-tasks, and full-screen covers only for flows the user must finish.
 - Every screen answers: where am I, what can I do here, what happens next.
 
@@ -31,22 +31,24 @@ The standard: WTM should feel like a polished, first-party-quality iOS app that 
 - Spacing comes from 4, 8, 12, 16, 24, 32 and 40. Use 16 for standard horizontal margins. Converge existing screens onto this set when you touch them.
 - Surfaces and text use semantic colors (`.primary`, `.secondary`, `Color(.systemBackground)`, `Color(.secondarySystemBackground)`) so dark mode works. Orange is for the primary action and brand moments, not decoration.
 - Orange can't carry text against white or cream. For text on orange, use a dark foreground or a darker brand shade that passes contrast.
-- Define a new brand color once, in the asset catalog with light and dark variants.
+- Define a new color once, in `Design/Theme.swift`, with light and dark values that pass contrast (not the asset catalog: D-024).
 
 ## Components and consistency
 
-- Reuse what exists (`BarCard`, `BadgedPinView`, `ScoreDots`, `Banner`, `LocationPinView`, the initials avatar) before making something new. The same concept looks the same everywhere: avatars, pills, primary and secondary buttons, list rows.
+- Reuse what exists before making something new: `PickCard`, `ReasonRow`, `HoursText`, `Chip`, `Avatar` and `AvatarStack`, `NoticeBar`, `LoadingView` and `ErrorStateView` (`Design/Components.swift`). The same concept looks the same everywhere.
+- Buttons have three roles. `.primary` is the one main action on a screen, full width. `.primaryCompact` is a row's own commit action ("Add", "Accept", "You're in"). `.secondary` and `.secondaryWide` are everything else: gray fill and normal text color. Don't tint system bordered buttons with the accent; that fails contrast.
+- Capsules mean "you can tap this" (chips, buttons). Information is plain text, not pills.
 - One primary action per screen.
 
 ## Motion and feedback
 
 - Animation shows cause and effect (selection, insertion, state change). Keep it short and use system springs. Respect Reduce Motion.
-- Use `.sensoryFeedback` for meaningful moments (request accepted, favorite toggled, sharing turned on), not every tap.
+- Use `.sensoryFeedback` for meaningful moments (request accepted, saved, joined a plan, a rating), not every tap.
 
 ## Accessibility (required, not polish)
 
 - Every icon-only button and map pin gets an `.accessibilityLabel`. Combine elements that read as one thing.
-- Color is never the only signal: the score tiers and the "out now" dot also need text or shape.
+- Color is never the only signal: hours states pair an icon with words, selected chips carry the selected trait, and map pins are numbered.
 - Tap targets are at least 44x44 pt. Contrast is at least 4.5:1 for text and 3:1 for large text and UI parts.
 - Layouts survive the largest accessibility text size. Key content scrolls rather than clipping (the login screen currently clips).
 
@@ -56,7 +58,7 @@ Every screen that loads data designs all of its states:
 - **Loading**: in place, without layout jumps.
 - **Empty**: says why, plus one useful next action.
 - **Error**: plain language and a retry, keeping stale data when that's better than blank.
-- **Degraded**: no location permission, no friends out, profile incomplete, sharing off. `RecommendationView`'s banners are the pattern.
+- **Degraded**: location off, approximate or stale, outside NYC, no friends yet, a new account with no taste yet. Tonight's `NoticeBar`s and the "Make these picks yours" card are the pattern.
 - **Permission flows**: explain the value before the system prompt. Ask for When In Use in context, and Always only when a feature needs it.
 
 ## Copy

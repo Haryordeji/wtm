@@ -1,42 +1,48 @@
 # Roadmap
 
-Milestones, not tasks; tasks live in BACKLOG.md. Each milestone is Proposed until the founder accepts it. Claude maintains this file and proposes changes, and the founder decides direction.
+Milestones, not tasks; tasks live in BACKLOG.md. Claude maintains this file under the founder's mandate (CLAUDE.md), and the founder can veto any direction.
 
-Last updated: 2026-12-18.
+Last updated: 2026-12-19.
 
 ## M0. Operating system (done, 2026-12-18)
 
 Claude Code configuration, docs, specialist agents and skills, so any session can pick up the work.
 
-## M1. Revive and verify (proposed, next)
+## M1. Revive and verify (done, 2026-12-19)
 
-Goal: WTM runs end to end again, and we know what's actually true.
-- Restore the local environment and test data (B-01).
-- Fix the two verified privacy leaks (B-02, B-03).
-- Run a full product review on the running app (B-04).
+The local environment runs end to end again: Postgres, 1,947 OpenStreetMap venues at the time (D-017; 1,831 after D-029), a demo social world, and the app in the simulator. The April privacy problems are gone with the features that caused them (D-011).
 
-Exit: core journeys run in the simulator, CURRENT_STATE.md is re-verified screen by screen, and the review's top findings are ranked.
+## M2. Choose the wedge (decided 2026-12-19; flagged for the founder's veto)
 
-## M2. Choose the wedge (proposed)
+WTM answers "where should we go tonight?" for a friend group in NYC (D-010): Tonight (picks with reasons), Group pick (three fair options, voted by link) and Friends (plans and the places friends love). The engine (D-013), the social graph rules (D-015) and the location model (D-012) follow from it, and the iOS app was rebuilt around it (D-022).
 
-Goal: one specific first user group and one job WTM does better than anything else for them, plus what to cut to get there.
-- `/product-discovery` on the target group and the cold-start problem (B-05).
-- Decide presence visibility and the permission model (B-06, B-07).
+## M3. Polish the core loop (in progress)
 
-Exit: an accepted decision in DECISIONS.md, and this roadmap rewritten around it.
+Goal: every journey is first-party quality and honest about what it knows.
+- UX review of 2026-12-19: must-fix items done; should-fix items done except those blocked on hosting or the founder (BACKLOG).
+- QA review of 2026-12-19: all twelve findings fixed (`reviews/2026-12-19-qa-review.md`).
+- Cold start: every pick says why (D-025), helped by Foursquare's open categories (D-029).
+- Area browsing stays in the area (D-028); group votes name only people you may see (D-027).
+- Second review pass: running.
 
-## M3. Real people on a real night (proposed)
+Exit: a second ux-critic and qa-reviewer pass with no must-fix findings.
 
-Goal: the first group uses WTM on an actual night out.
-- Hosted backend with production config, an API URL that isn't localhost, and a TestFlight build.
-- Privacy basics shipped: visibility controls, When In Use first, a privacy policy.
-- Minimal, privacy-respecting usage signal, so we learn whether people come back (needs a decision).
+## M4. Real people on a real night (proposed; blocked on founder decisions)
 
-Exit: a defined number of real users (set in M2) use it on at least one night, and we know what they did.
+Goal: the first friend group uses WTM on an actual night out.
+- Founder decisions: venue data (OpenStreetMap or paid), launch neighborhoods, hosting and a domain, the Apple Developer account, phone verification or Sign in with Apple, the first group.
+- A hosted API with production config, the vote link on a real domain, a TestFlight build.
+- A privacy policy and terms, linked from the app.
+- Measurement on (D-016), so we see whether they come back.
 
-## Later (unprioritized parking lot)
+Exit: one real group decides with WTM on two different weekends, and we know what they did.
 
-- Automated tests and CI (B-11, B-17).
-- Spatial index for venues (PostGIS or a bounding box) once the venue count or traffic grows.
-- Shared cache and job runner (e.g. Redis) once there's more than one server instance.
-- Push notifications (friend request, close friend nearby).
+## Later (parking lot)
+
+- Push notifications for votes and plans (needs APNs and the developer account).
+- Invite links, and a link preview for the vote page.
+- Better venue categories from Foursquare's open data (being evaluated) or a paid source.
+- A curated house list for new users and thin neighborhoods.
+- Precomputed candidates or a spatial index, when traffic needs it.
+- A learned ranking model, once events give enough signal (D-013, D-016).
+- A shared cache and job runner, once there's more than one server.

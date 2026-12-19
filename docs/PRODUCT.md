@@ -1,58 +1,59 @@
-# Product
+# WTM: product
 
-What WTM is, who it's for, and why it should win. Labels: **Verified** means seen in this repo (source given). **Assumed** means inferred and not confirmed by the founder. **Unknown** means nobody has answered it yet.
+The strategy as of 2026-12-19 (D-010). Research behind it: `discovery/2026-12-19-revival-strategy.md`. What changed from the April build and why: `DECISIONS.md` D-010 to D-017. No real users have used WTM yet, so everything about user behavior below is a hypothesis to test.
 
-Last reviewed: 2026-12-18.
+## One line
 
-## What it is (verified)
+WTM tells you and your friends where to go tonight, and why.
 
-WhatsTheMove ("WTM") is an iOS app for deciding where to go out tonight. Login tagline: "Find your people, find your place" (`Authentication/LoginView.swift`).
+## Who it's for
 
-Three tabs (`MainTabView.swift`):
+The person who ends up deciding where their friends go out: early-to-late 20s, NYC, goes out a few times a month, has a group chat that can't decide. Their friends benefit even without the app, because they vote by link.
 
-- **For You**: a map and a ranked list of nearby bars. Each bar is scored on which friends are there now, how similar the current crowd is to you, and how well the bar fits your taste. Tapping a bar opens a detail sheet with the score breakdown, who's there, and a favorite button.
-- **Close Friends**: live location of close friends on a map. All-or-nothing and mutual: you see others only while you share yourself.
-- **Profile**: your profile, friends and requests, search, and QR codes for adding people.
+## The problem
 
-Under the hood:
+At 9pm the group chat is ten messages deep, and nobody has picked anywhere. Google and Yelp rank by strangers. Instagram saves are scattered and not about tonight. Beli and Corner know your friends' favorite restaurants, but not what's open now, near everyone, and right for this group. Bars and nightlife are mostly walk-in, so this decision happens late, on the spot, and in groups.
 
-- **Automatic presence.** The app sends your location every 60 s in the foreground and on significant moves in the background. The server checks you in at any venue within 50 m, and friends see "N friends here" on that bar. There's no manual check-in. (`LocationManager.swift`, `presence.controller.ts`)
-- **Social graph.** Friend requests, then mutual "close friend" requests between existing friends.
-- **Taste profile.** Age, college, industry, NYC neighborhood, 10 bar-preference questions (bar type, noise, drinks, music, crowd size, distance and so on) and up to 5 ranked favorite bars. (`ProfileCompletionView.swift`, `constants/preferences.ts`)
+## What WTM answers
 
-## Who it's for (verified from data, not from a written strategy)
+1. **Where should I go?** Tonight: picks near you (or in any neighborhood you choose) that are open, fit your taste and the time of night, with your friends' opinions folded in.
+2. **Why this place?** Every pick says why, in words: "Maya is going tonight", "Maya and 2 friends loved it", "Fans of Dear Irving love it too", "Matches your taste for cocktails and live music", "Open till 4am".
+3. **What's happening in my circle?** Friends: who has a plan tonight (and "I'm in"), open group votes, and the places your friends love, ranked for you.
 
-- **New York City.** The neighborhood list is NYC-only (`constants/demographics.ts`). Venues come from a Google Places export (`bars.csv`, gitignored and not in the repo).
-- **Young professionals and students.** The industry list includes finance, tech, consulting, grad school and student, and sign-up asks for college. Age buckets start at 21.
-- The algorithm spec is titled "BarFinder" (`docs/RECOMMENDATION_SPEC.md`). That's probably an earlier working name.
+And the wedge: **Group pick**. Choose who's coming and where to meet. WTM proposes three different options that are fair to everyone's taste (no one's worst match wins). Share one link in the group chat, and everyone votes, with or without the app. Lock it, and it becomes the plan.
 
-## Core loop (assumed)
+## The loop
 
-Deciding where to go, open WTM, see where friends are and which bar fits, go. Your presence then makes you visible to friends, which gives them a reason to open WTM.
+1. Open WTM to decide (alone or for the group) and get a pick with a reason.
+2. Go, with a plan your friends can see and join.
+3. Next day, one tap: "How was it?" Loved, liked or meh, plus a few chips (easy to talk, dancing, no cover...).
+4. Your picks get better, your friends' picks get your opinion, and the place gets real attributes.
+5. People who voted by link install to make their own picks.
 
-This is inferred from the scoring weights (60% live friend presence). It isn't written down anywhere.
+## Principles
 
-## Differentiation (hypotheses, unverified)
+- **Useful with zero friends.** Onboarding picks (vibes plus a few favorite places) are enough for good picks on night one. The network makes it better, but it isn't required.
+- **Explicit over passive.** No background tracking, no live map. You share where you're going, never where you are. Location is private and used only to rank (D-012).
+- **Honest data.** Never claim a place is open when we don't know. Show sources. Let people report mistakes.
+- **Decide fast.** A pick in under a minute, a group vote in under two.
+- **Taste, not demographics.** No college, industry or age matching (D-014).
 
-1. Friends' whereabouts at bars, detected automatically with no check-in step.
-2. Close-friends-only live location that's mutual by design.
-3. Taste plus crowd matching ("people like you are here").
+## What we're not building (now)
 
-Nobody has checked whether users want these or whether they're defensible. Competitors aren't researched yet; candidates to look at include Snap Map, Find My, Life360, group chats, Google Maps and Yelp, Partiful, and Beli. Verify before citing any of them.
+A chronological social feed (dead at low density), a live friend map, reservations and ticketing, restaurants as a primary category, ranking games, chat inside the app (the group chat already exists, so we live inside it through the link).
 
-## Product tensions (verified in code; the consequences are analysis)
+## How we'll know it works (D-016)
 
-1. **Cold start.** 90% of the score (social 60%, crowd 30%) needs other WTM users to be out right now. With nobody out and fewer than 5 fans per bar, every bar scores 0.05 and the ranking falls back to distance. The code comment in `recommendation.service.ts` says so. Value depends on user density in one place on one night.
-2. **Privacy.** Venue presence is automatic and no opt-out was found. Friends always see which bar you're at while the app has location. The app asks for Always location on the first launch of the main tab.
-3. **Onboarding weight.** Sign-up has 8 inputs (phone, handle, first name, last name, age, college, password, confirm password; `RegisterView.swift`). Then a 4-step profile completion comes before recommendations are personalized.
-4. **Age.** Sign-up accepts 18+. US bars are 21+, and the age buckets start at 21.
-5. **Identity.** Phone number plus password, with no phone verification.
+- **North star**: group picks locked plus plans made, per weekend.
+- **Recommendation quality**: per impression, saves and plans or "beens" within 48 hours. Dismissals are the guardrail. Not clicks.
+- **Growth**: link voters who install.
+- **Retention**: people who decide with WTM on two different weekends in a month.
 
-## Open questions for the founder (unknown)
+## Open questions for the founder
 
-- What's the goal of the revival: launch to real users, portfolio, learning, or something else?
-- Who's the first user group: one campus, one friend circle, one neighborhood? Is NYC still the market?
-- Has anyone besides test accounts used WTM (TestFlight, friends)? Is there any usage data?
-- Which job is primary: "where are my friends tonight" or "which bar should we go to"?
-- Is there a business model in mind (bars as customers, promotions, none yet)?
-- Earlier iterations of this idea exist outside this repo (sibling folders `../the-move`, `../themove`, `../WhatsTheMove`, `../IOS/TheMove`). Not reviewed. Is anything there worth keeping?
+1. **Venue data for launch.** OpenStreetMap now (free; no photos, ratings or prices; half without hours). Pay for Google Places or Foursquare, or hand-curate launch neighborhoods?
+2. **Launch neighborhoods.** The engine covers all five boroughs, but density matters. Which 2-3 adjacent neighborhoods first (for example East Village, LES and Williamsburg)?
+3. **Accounts.** Phone + password today with no verification. Before TestFlight: SMS codes (a paid provider) and/or Sign in with Apple?
+4. **Hosting.** The vote link needs a public server. Where, and on what domain?
+5. **The first 20 users.** Whose friend group tries this first?
+6. **Your veto.** D-010 to D-015 change what WTM is. Anything you disagree with?

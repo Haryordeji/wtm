@@ -15,32 +15,149 @@ Alternatives: what else was considered.
 Consequences: what this makes easier or harder; how to undo.
 ```
 
+## D-029 2026-12-19 Venue kinds and closures from Foursquare OS Places (Accepted; flagged for veto)
+Context: OpenStreetMap called 64% of venues a plain "bar" and only 7 cocktail bars, so the cocktails, dive and wine chips were mostly hidden and a new account got a reason on 10 to 30% of picks (D-025). Foursquare publishes OS Places free under Apache 2.0: categories and closure dates, no hours.
+Decision: at build time (`prisma/build-venue-data.ts`), high-confidence Foursquare matches (1,620 venues; matcher in `prisma/foursquare/`) (1) give a kind to venues OSM calls only "bar" (554): the first Foursquare label with a kind, in Foursquare's order, with Night Club counted only as its main label; OSM's specific tags win; (2) add features from labels that say where or for whom (rooftop, gay bar, piano bar, pool hall); (3) drop places Foursquare marks closed (112) unless an OSM mapper confirmed them later. Same pass: a day open more than 20 hours is an OSM typo, so hours unknown (8 venues); same-name records within 50 m are one place (3); a coffee shop tagged as a bar is dropped. The diversity re-rank no longer exempts plain "bar", which now pushed every labeled place below unlabeled bars.
+Why: `npm run eval` (East Village, top 10), before and after: a new account (cocktails, wine) on Friday at 10pm went from reasons on 10% of picks to 80%, and from 2 kinds of place to 4; its cocktails chip went from 4 places at a 79 minute median walk to 10 places at 5 minutes. An account with friends went from 1 or 2 kinds to 4 to 6, with reasons still on 100%. It's free, adds no runtime dependency, and sends no user data anywhere. A spot check of 30 random category changes: all matched the right place, and the new kind was plausible for 18 of the 22 that could be judged.
+Alternatives: a paid source (Google Places or Foursquare's API: hours, photos, fresher data; money and a founder decision, still open in BACKLOG); taking Foursquare's kind for pubs too (about half of the pub to cocktail bar changes looked wrong); importing the places Foursquare has and we don't (no hours, noisy).
+Consequences: the release is from February 2025, so closures since then rely on OSM, and some closures may be wrong (a bar that reopened). Venue reports ("closed", "not a bar") are the correction loop. Friend-backed picks in the demo account's top 10 fell from 70 to 80% to 20 to 70% depending on the night: taste matching finally has real categories, and by D-013's weights one friend's love is worth about a strong taste match. Watch what real people act on; raise the social weights if friends' places win. License: Apache 2.0, notice and license kept in `prisma/data/`, credited in Settings, on venue detail and on the vote page. The matcher needs Python and duckdb (dev only). Undo: delete `fsq-places.json` and rebuild.
+
+## D-028 2026-12-19 Browsing an area stays in its borough (Accepted)
+Context: browsing Williamsburg ranked a Manhattan bar second. The search was a 3 km circle around the area's center, widened to 6 km, which crosses the East River. Group votes named for an area did the same. The new area table in `npm run eval` showed a demo account browsing Dumbo got 10% of its top 10 in Brooklyn and none in Dumbo, at a 2.7 km median distance.
+Decision: browsing an area (not "near me") searches only that area's borough, within 1.5 km of its center (about a 20 minute walk), widening to 3 km in the same borough when fewer than 25 places turn up. Group votes named for an area keep to its borough, swaps included. "Near me" is unchanged: someone standing in Williamsburg may well take the L into Manhattan.
+Why: an area's name is a promise about where the places are, and in New York the rivers are the real barrier. Boroughs approximate them, and every venue has one.
+Alternatives: water polygons or transit-aware distance (needs data and work); a steeper distance decay alone (bounded: distance is 22% of the score, so taste and friends still pulled picks 2.5 km away).
+Consequences: Dumbo went to 100% in Brooklyn, 60% in Dumbo itself, at a 0.5 km median; Williamsburg from 80% to 100% in Brooklyn. Tunables: `SEARCH.AREA_RADIUS_M`, `SEARCH.AREA_MIN_CANDIDATES`. A neighborhood split by a borough line (Ridgewood) is already two areas.
+
+## D-027 2026-12-19 Who a group vote names, and the 3-person floor (Accepted)
+Context: the 2026-12-19 QA review found a group vote showed a voter's name to someone who had blocked them, the public vote page named members, and a place tag counted by one person (including a blocked one) was shown.
+Decision: in a group vote you see the names of yourself, your friends (never across a block), the organizer, and guests who typed a name on the public page. Everyone else is a count (`otherVoterCount`, `otherWaitingCount`). The public page names no member and shows no user ids. A block between you and the organizer hides the vote from you, and locking a vote gives "I'm in" only to voters still friends with the organizer. Place tags show only once 3 people said the same thing, not counting anyone blocked either way; the same floor applies to the "good for groups" reason, and people blocked by or blocking any member don't shape a vote's options. The unused per-member columns (`vibes`, `origin_*`) are dropped: less stored about guests.
+Why: D-015's rules (blocks hide both ways, friends of friends are never named) hold inside a vote too, and a vote mixes the organizer's friends, who may not know each other. The organizer's name already heads the vote, and guests chose a name for a public page.
+Alternatives: name everyone in a vote (leaks names to strangers and across blocks); name no one (friends' votes are the useful signal).
+Consequences: the app shows "Maya and 2 others", or "1 vote" when no voter can be named. Both fields are additive. Undo the column removal by re-adding the columns (every row held defaults).
+
+## D-026 2026-12-19 One commitment per night (Accepted)
+Context: making a plan silently replaced the plan you had, and "I'm in" on a friend's plan left you committed to your own as well (UX review, 2026-12-19).
+Decision: you hold at most one commitment a night: your own plan, or one friend's plan you joined. Making or joining a plan while committed elsewhere asks first ("Switch your plan?"), then releases the old one (deletes your plan or leaves your friend's) and moves the next-day reminder. The app enforces this (`Core/PlanActions.swift`); the server already replaces your own plan when you create one.
+Why: friends act on where you say you're going, so two "going" signals mislead them, and the check-in reminder has to point at the place you actually went.
+Alternatives: allow several plans (confusing for friends, and nothing suggests people want it).
+Consequences: the server doesn't yet refuse a join while you hold another plan, so another client could create both (BACKLOG).
+
+## D-025 2026-12-19 Cold start: every pick says why (Accepted)
+Context: the offline evaluation (`npm run eval`) showed a new account got a reason on 10% of prime-time picks; vibe chips could return places over an hour's walk away; places with unknown hours ranked like open ones at 3am.
+Decision: (1) the venue's own facts ("Live music", "Pool or darts", "Shows the game") become reasons when nothing personal applies, at most two per pick; (2) a vibe filter needs evidence of at least 0.3 and searches 6 km without widening further; (3) a vibe chip shows only when at least 3 places for it are within 2.5 km tonight (`availableVibes`); (4) unknown hours cost 10% before midnight, 20% at 12 to 2am and 40% after 2am; (5) each taste reason carries its vibe, so the app shows a matching icon; (6) the app shows "Make these picks yours" when fewer than 3 of the top 10 picks have a personal reason, opening the places-you-love picker.
+Why: "why is this place relevant to me?" is one of the three questions WTM must answer, and a new user decides on their first list whether to come back.
+Alternatives: a curated house list for new users (needs the founder's curation; BACKLOG), a learned model (no data yet, and premature).
+Consequences: tunables in `constants/recommendation.ts` (`VIBE_FILTER`, `ADJUST.HOURS_UNKNOWN`). Result (`npm run eval`, 2026-12-19): with any history (favorites or friends) 100% of picks carry a reason; a brand-new account in the East Village still gets one on only 10 to 30%, because most nearby places are tagged only as "bar" and a generic reason ("Open till 4am", "2 min walk") would repeat what the card already shows. The limit is venue data (D-017): OpenStreetMap tags almost no cocktail bars as such, so that chip is often hidden. Update: Foursquare's open categories (D-029) took a new account to reasons on 50 to 90% of picks; a curated house list is still in the backlog.
+
+## D-024 2026-12-19 Colors and design tokens live in code (Accepted)
+Context: compiling color sets in the asset catalog needs the iOS 26.5 simulator runtime, which isn't installed on this Mac, and the design rules said to use the catalog.
+Decision: colors (light and dark values), spacing and radii live in `Design/Theme.swift`, each color with its contrast ratio in a comment.
+Why: the app builds on this machine without a multi-gigabyte runtime install, and color changes are reviewable in diffs.
+Alternatives: install the runtime (the founder's machine and time), keep the catalog.
+Consequences: Xcode's color previews don't show these. If the project moves back to the catalog, Theme.swift is the source of truth.
+
+## D-023 2026-12-19 API v1: one contract for the rebuilt app (Accepted)
+Context: the April API under `/api` converted between snake_case and camelCase in middleware, took coordinates in query strings, and returned scores.
+Decision: everything is under `/api/v1`, with camelCase JSON end to end (the case-converter middleware is gone). Location arrives only in an `X-WTM-Location: lat,lng` header, rounded by the app to 3 decimals (about 100 m), read by `requestLocation(req)`, never stored or logged. Responses carry reasons, never scores. Hours have one shape: `{ state, label, minutesUntilChange }`.
+Why: coordinates in URLs end up in proxy and server logs, and the header keeps them out (D-012). Removing the converter closed a class of 500 errors on unusual keys found in QA. A version prefix lets a future breaking change ship beside installed builds.
+Consequences: the April app can't talk to this API; it was replaced (D-022).
+
+## D-022 2026-12-19 Rebuild the iOS app rather than refactor it (Accepted)
+Context: the April app's tabs (For You, Close Friends, Profile) were built for passive presence and close-friend locations (removed, D-011), demographic matching (removed, D-014) and a scored list, and the API contract changed (D-023).
+Decision: a new SwiftUI app in the same Xcode project and bundle id, with three tabs: Tonight, Friends and You. Onboarding is vibes, then location explained before the prompt, then places you love. The design system is in code (D-024). The April screens were deleted (they remain on `main`).
+Why: nearly every screen's job changed, so refactoring would have kept April's structure (three views of about 600 lines, a DTO layer, location heartbeats) for no benefit.
+Preserved: the Xcode project and bundle id (signing and installs), the Keychain token, and the `@Observable` app-wide state pattern. Rebuilt: everything else. The project now uses a synchronized folder, so new files need no project edits.
+Alternatives: refactor screen by screen (slower, and the screens' jobs no longer exist).
+
+## D-021 2026-12-19 opening_hours as a dev-only dependency (Accepted)
+Decision: parse OpenStreetMap opening hours with the `opening_hours` npm package (v3, LGPL-3.0, actively maintained) inside the data build script only. The server reads the pre-parsed weekly schedule.
+Why: the syntax (rules, ranges, past-midnight, holidays) is too rich to hand-parse reliably, and keeping it out of the runtime keeps the server's dependencies small.
+Consequences: re-run `npm run data:venues` after changing the parsing rules.
+
+## D-020 2026-12-19 The group vote page is served by the API (Accepted)
+Decision: `/p/:token` is a single self-contained HTML page from Express, same origin as `/api/public/picks/:token`. No framework, no cookies, no analytics; strict CSP; all text set with textContent.
+Why: people without the app must be able to vote from a group chat link (the growth loop in D-010), and a page this small doesn't justify a web stack.
+Alternatives: an App Clip (needs the Apple Developer account and associated domains: later), a separate web app (more to deploy).
+Consequences: the vote link only works where the API is reachable, so it needs hosting before anyone outside this Mac can use it (ask first).
+
+## D-019 2026-12-19 Tests run on node:test (Accepted)
+Decision: unit tests use Node's built-in runner through ts-node (`npm test`); `npm run smoke` drives a running server through every endpoint family and the privacy rules.
+Why: no new dependency. Vitest 5 requires Node 22 or 24 and its install crashed npm on this Mac's Node 23.
+Consequences: if the project moves to an LTS Node, Vitest is a fine upgrade; the tests are plain `assert`.
+
+## D-018 2026-12-19 New migration baseline for the revival (Accepted)
+Decision: the five April migrations and `venue_model_overhaul.sql` were replaced by one baseline migration for the new schema.
+Why: no database depended on them (the local DB was gone and nothing was deployed), the April history couldn't be replayed cleanly (the overhaul SQL was run by hand), and the schema changed almost entirely.
+Consequences: they remain on `main` (`837091c`). Any future DB starts from the baseline.
+
+## D-017 2026-12-19 Venue data from OpenStreetMap (Accepted for development; production source is the founder's call)
+Decision: seed NYC nightlife from OpenStreetMap through Overpass, transformed by `prisma/build-venue-data.ts` and committed as `prisma/data/nyc-venues.json` with ODbL attribution.
+Why: `bars.csv` (Google Places export) is gone and paid sources need an account and money. OSM gives 1,947 venues with hours for about half, free.
+Alternatives: Google Places (photos, ratings, hours; metered), Foursquare (paid tiers), hand curation (doesn't scale, but the best launch-neighborhood quality).
+Consequences: no photos, prices or ratings; two thirds are a plain "bar". Venue taste also learns from fans' vibes (D-013). Hours shown only when known. Users can report wrong data. Update: Foursquare's free open data now supplies kinds and closures on top of OSM (D-029); 1,831 venues as of 2026-12-19.
+
+## D-016 2026-12-19 Measure recommendations by what people do, keep events 90 days (Accepted)
+Decision: an `events` table logs impressions (from the app) and actions (server-side: open, save, rate, dismiss, plan, join), tied to the list's `requestId`. No coordinates. Rows older than 90 days are deleted daily.
+Metrics: north star is locked group picks plus plans per weekend. Recommendation quality: per impression, the save rate and the plan or "been" rate within 48 hours; dismiss rate as the guardrail; weekly returning deciders. Clicks alone don't count.
+Consequences: tuning weights from data becomes possible once there is traffic. No analytics SDK (that would need the founder's OK).
+
+## D-015 2026-12-19 Social graph semantics and visibility (Accepted)
+Decision: friends are accepted Friendships with no block either way. Pending carries no signal and grants no visibility. Declining, cancelling and unfriending delete the row (silent). Requesting someone who requested you accepts. A block hides both people from each other everywhere and removes the friendship. A user's saves and ratings reach friends only while `activityVisibility = friends`; `private` means used for their own picks only. Friends-of-friends are never named and count only from 3 distinct people. Mutual friends are shown only as the viewer's own friends. Plans are visible to the owner's friends regardless of activity visibility, because posting one is explicit.
+Why: the founder's brief asked for precise semantics and no leaks through "some social connection".
+Consequences: `scripts/smoke.ts` checks each rule.
+
+## D-014 2026-12-19 Drop demographics and the preference quiz (Accepted, supersedes D-004)
+Decision: remove college, industry, neighborhood and age buckets, plus the 10-question quiz. Onboarding asks for vibe chips (12) and a few favorite places. Birth date stays, used only for a 21+ gate and never shown.
+Why: demographic crowd matching needs scale WTM doesn't have, feels creepy, and the original spec's college "caliber clusters" are elitist. Favorites and vibes give the engine real taste signal in under a minute.
+Consequences: the April affinity matrices and bar profiles are gone (on `main`).
+
+## D-013 2026-12-19 Recommendation engine v2 (Accepted, supersedes D-001)
+Decision: score = weighted sum of eight 0..1 components: friends (loved, liked, saved, going tonight; weighted by taste affinity, aged), circle (anonymous friends-of-friends), taste (cosine of user and venue vibe vectors; venues also learn from fans' vibes), similar ("fans of X love it too", co-engagement), popular (city-wide, normalized), context (category by time of night and weekday), near (distance decay) and data quality. Weights differ by surface (tonight vs explore). Then multipliers for hours, your own history and fatigue, a diversity re-rank, and reasons from the components that contributed. Group picks blend everyone's fit (half average, half worst) and veto places anyone dismissed or rated meh. All tunables in `src/constants/recommendation.ts`.
+Why: it works with zero friends (taste, popularity, time, distance) and gets better with every friend and rating, with a reason for each pick. Simple enough to tune by hand until events say otherwise.
+Alternatives: keep D-001 (dead without live presence), learned ranking (no data yet).
+
+## D-012 2026-12-19 Three separate kinds of location use (Accepted)
+Decision: (1) private discovery: the app sends coordinates per request, only while in use; the server ranks with them and never stores or logs them. (2) Explicit sharing: a plan or a group pick says where you're going, never where you are; group anchors are rounded to about 100 m and labeled by neighborhood. (3) Venue social display: shows friends' saved, loved and planned activity at a place, never live presence. Without location permission, people browse by neighborhood.
+Why: the founder's brief: using location for discovery must not imply sharing it.
+
+## D-011 2026-12-19 Remove passive presence, Always location, close friends and the live map (Accepted, supersedes D-003, D-005, D-006, D-007, D-008)
+Decision: delete the presence heartbeat and geofence check-ins, the close-friends tier and the live location map. The app asks only for When In Use location.
+Why: the engine depended on many friends being out at the same moment with tracking on, a signal that doesn't exist at launch, while the privacy cost (Always permission, check-ins with no opt-out, a who's-here endpoint) hit every user on day one. Live location is a commodity (Find My, Snap Map, Life360), not a reason to pick WTM. Research: docs/discovery/2026-12-19-revival-strategy.md.
+Consequences: the code is on `main` if a future, opt-in "we're here" for a plan's group is wanted.
+
+## D-010 2026-12-19 What WTM is now (Accepted under the founder's mandate; flagged for veto)
+Decision: WTM answers "where should we go tonight?" for someone in their 20s in NYC and their friends. Three things: Tonight (picks near you or in any neighborhood, with reasons), Group pick (three options fair to everyone, voted by link, no app needed to vote), and Friends (tonight's plans and the places your friends love). The taste graph (saves, ratings, vibes) is the engine's fuel, not the product.
+Why: competitor research (docs/discovery/2026-12-19-revival-strategy.md) found friends' lists and rankings already owned by Beli, Corner and Snap, and nobody owning the walk-in group decision after 9pm. The vote link grows WTM through people without the app.
+Alternatives: Beli for bars (crowded), a live friend map (commodity, creepy), the original passive presence model (D-011).
+Consequences: success is measured in locked group plans per weekend (D-016).
+
 ## D-009 2026-12-18 Restructure the Claude Code setup and docs (Accepted)
 Context: the old CLAUDE.md was 41 KB of reference, status and history, and parts of it were wrong (see CURRENT_STATE.md issue 16).
 Decision: a short CLAUDE.md plus `.claude/rules`, `.claude/agents` and `.claude/skills`. Reference material moved to `docs/ARCHITECTURE.md`, and status to `docs/CURRENT_STATE.md`. `RECOMMENDATION_SPEC.md` moved to `docs/`; `WORKLOG.md` and `CLOSE_FRIENDS_MAP_AUDIT.md` moved to `docs/archive/`.
 Why: the founder asked for a durable operating setup. Always-loaded context should be small and true.
 Consequences: the old CLAUDE.md is in git at `837091c`. The file moves are Claude's call and easy to revert with `git mv`.
 
-## D-008 2026-04-12 Roaming location gets its own table (Accepted)
+## D-008 2026-04-12 Roaming location gets its own table (Superseded by D-011)
 Decision: a `UserLocation` table (1:1 with user) instead of extending `Presence`.
 Why: Presence's `@@unique([userId, venueId, active])` constraint "is load-bearing for the bar-check-in flow" (`docs/archive/CLOSE_FRIENDS_MAP_AUDIT.md`, risk 1).
 
-## D-007 2026-04-12 Location sharing is all-or-nothing and mutual (Accepted)
+## D-007 2026-04-12 Location sharing is all-or-nothing and mutual (Superseded by D-011)
 Decision: if you don't share, you can't see. The server returns 403 `SHARING_DISABLED`, and opted-out users' coordinates are never stored.
 Why: "you share to see" (schema comment and opt-in copy). Keeping the data out of the DB is a "cleaner privacy posture" (`presence.controller.ts` comment).
 
-## D-006 2026-04-12 30-minute staleness for close-friend locations (Accepted)
+## D-006 2026-04-12 30-minute staleness for close-friend locations (Superseded by D-011)
 Decision: `LOCATION_STALE_MINUTES = 30`, versus 15 min for venue presence.
 Why: roaming updates come with significant-location-change events, "which can go quiet for a while when the user is stationary" (`constants/presence.ts`). The April audit had recommended reusing 15 min.
 
-## D-005 2026-04-12 Poll the close friends map every 30 s; no push or WebSockets (Accepted)
+## D-005 2026-04-12 Poll the close friends map every 30 s; no push or WebSockets (Superseded by D-011)
 Why: "30s is acceptable latency... Push would require a whole new infra layer" (`docs/archive/WORKLOG.md`).
 
-## D-004 2026-04-12 Closed-set demographics (Accepted)
+## D-004 2026-04-12 Closed-set demographics (Superseded by D-014)
 Decision: drop high school, replace employer with industry, and limit neighborhood to an NYC id list (`constants/demographics.ts`).
 Why: "Swap free-text demographics for closed-set dropdowns" (migration `20260412200000_refactor_user_demographics`). Fixed ids keep the affinity matrices meaningful (inference).
 
-## D-003 2026-04-12 Delete stale presence rows instead of flagging them inactive (Accepted)
+## D-003 2026-04-12 Delete stale presence rows instead of flagging them inactive (Superseded by D-011)
 Why: two inactive rows for the same user and venue would collide on the unique key (`jobs/presence-cleanup.ts`).
 
 ## D-002 2026-04-12 In-process jobs and caches (Accepted)
@@ -48,6 +165,6 @@ Decision: `setInterval` jobs and in-memory `Map` caches inside the API process.
 Why: an in-memory cache is "fine at MVP scale", and "Moving to a horizontally-scaled deploy means swapping this for Redis" (`services/friend-tier-cache.ts`).
 Consequences: running more than one server instance needs a new decision.
 
-## D-001 2026-04-12 Recommendation score = 0.60 social + 0.30 crowd + 0.10 barfit (Accepted)
+## D-001 2026-04-12 Recommendation score = 0.60 social + 0.30 crowd + 0.10 barfit (Superseded by D-013)
 Source: `docs/RECOMMENDATION_SPEC.md`, `constants/recommendation.ts`. Why these weights: not recorded.
 Consequences: with few users the score is mostly empty, and ranking falls back to distance (see PRODUCT.md, tension 1).

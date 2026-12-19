@@ -1,53 +1,56 @@
 # Engineering rules
 
-Derived from the code as of 2026-12-18. When code and these rules disagree, follow the code's established pattern and fix the rule. `docs/ARCHITECTURE.md` has the full map.
+Derived from the code as of 2026-12-19 (the revival rebuild). When code and these rules disagree, follow the code's established pattern and fix the rule. `docs/ARCHITECTURE.md` has the full map.
 
 ## General
 
 - Follow the patterns already here. Don't introduce a new architecture (view models, repositories, DI containers, new state libraries) for one feature. Propose it to the software-architect agent first if you think the codebase needs it.
-- Make the smallest change that fully solves the problem. Remove code you replace. Extract shared helpers on the third copy, not the second. The Haversine helper is already at three (`venue.controller.ts`, `presence.controller.ts`, `recommendation.service.ts`), so extract it the next time you touch one of them.
-- Readable over clever. Comments explain why, not what. The repo's habit of explaining trade-offs in comments (see `presence.controller.ts`) is good; keep it.
+- Make the smallest change that fully solves the problem. Remove code you replace. Extract shared helpers on the third copy, not the second.
+- Readable over clever. Comments explain why, not what. The repo's habit of explaining trade-offs in comments (see `services/social-graph.service.ts`) is good; keep it.
 
 ## iOS (`WhatsTheMove/`)
 
-- SwiftUI only. Deployment target iOS 18.5, Swift 5 language mode, no third-party packages so far. Adding one follows the dependency rules at the end of this file.
-- **App-wide state**: `@Observable` singletons (`AuthenticationManager.shared`, `LocationManager.shared`) injected in `TheMoveApp` with `.environment(...)` and read with `@Environment(Type.self)`. Don't add singletons for screen state.
-- **Screen state**: `@State` in the view. Load data in `@MainActor` async functions that call `APIClient.shared`, triggered from `.task` or `.refreshable`. Long-running loops go inside `.task` so they cancel on disappear (pattern: `ClosefriendsView.swift`).
-- **Networking**: every request goes through `Networking/APIClient.swift`. Response DTOs live in `APIModels.swift` (Codable, decoded with `convertFromSnakeCase`) and map into domain types in `Models.swift` with `toX()` functions. Views use domain types, not DTOs. Throw and handle `APIError`; 401 already logs out.
-- **Files**: one main type per file, with a header comment and `// MARK: -` sections. Keep a `#Preview` with the environment objects injected. Three views are already about 600 lines (`RecommendationView`, `ProfileCompletionView`, `ProfileView`). Extract subviews before adding to them.
-- **Adding a Swift file**: the project uses classic groups, so a new file must be added to `project.pbxproj` (file reference, build file, group, Sources phase) or it won't compile. Edit it carefully and build right away to confirm. Prefer an existing file when the code belongs there.
-- **Concurrency**: mutate UI state on the main actor. Don't add new Sendable warnings. The existing one in `LocationManager` is known.
-- **Secrets**: tokens only in Keychain (`KeychainHelper`). Never in UserDefaults or logs.
+- SwiftUI only. Deployment target iOS 18.5, Swift 5 language mode, no third-party packages. Adding one follows the dependency rules at the end of this file.
+- **Structure**: `App/` (entry point, root routing, tabs, debug launch arguments), `Core/` (APIClient, Session, LocationService, models, small services like reminders and plan actions), `Design/` (Theme, Components), `Features/<Area>/` (screens: Tonight, Venue, Friends, Group, You, Onboarding). The project uses a synchronized folder, so a new Swift file under `WhatsTheMove/WhatsTheMove/` compiles without editing `project.pbxproj`.
+- **App-wide state**: two `@Observable` objects created in `WTMApp` and injected with `.environment(...)`: `Session` (the signed-in user, reference data such as vibes and areas, and `changeCounter`, which screens watch to reload after a change made elsewhere; call `noteChange()` after a write) and `LocationService`. Read them with `@Environment(Type.self)`. Don't add singletons for screen state. `CheckInRequests` (notification taps) is the one small shared counter.
+- **Screen state**: `@State` in the view. Load in async functions that call `APIClient.shared`, triggered from `.task(id:)` or `.refreshable`. Polling loops go inside `.task` so they cancel on disappear (pattern: `GroupVoteView`).
+- **Networking**: every request goes through `Core/APIClient.swift`, against `/api/v1`. Types in `Core/Models.swift` decode the JSON directly (camelCase, ISO 8601 dates); there's no DTO layer. Location goes only in the `X-WTM-Location` header through APIClient's `near:` parameter, rounded to 3 decimals, never in a URL or body (D-012). Throw and handle `APIError`; a 401 signs out.
+- **Files**: one main type per file, with a header comment that says why it exists, and `// MARK: -` sections. Extract subviews before a file passes about 500 lines.
+- **Design system**: colors live in code in `Design/Theme.swift` (D-024). Shared pieces live in `Design/Components.swift`: button styles `.primary`, `.primaryCompact`, `.secondary` and `.secondaryWide`, plus `Chip`, `ReasonRow`, `HoursText`, `Avatar` and the loading, empty and error views. Use them rather than tinting system buttons with the accent, which fails contrast.
+- **Debug launch arguments** (`App/DebugLaunch.swift`, DEBUG only) reach any screen or state for screenshots. Add one when you add a screen that's hard to reach.
+- **Concurrency**: mutate UI state on the main actor. Don't add Sendable warnings.
+- **Secrets**: the auth token lives only in the Keychain (`KeychainStore`). Never in UserDefaults or logs.
 
 ## Backend (`wtm-backend/whatsthemove-backend/`)
 
-- **Layers**: `routes/*.routes.ts` (paths + `authenticateToken`) call `controllers/*.controller.ts` (validate input, query, shape the response), which use `services/*` (domain logic like scoring, graph and caches), with `jobs/*` for batch recomputes started from `server.ts`. `constants/*` holds tunables and closed sets. Import Prisma from `utils/prisma.util`.
-- **Naming**: kebab-case file names with a role suffix (`friend.controller.ts`); camelCase functions; SCREAMING_SNAKE constants and error codes.
-- **API conventions**: REST under `/api`; camelCase JSON; errors as `{ error: { message, code } }` with honest status codes (400 bad input, 401 no or bad auth, 403 not allowed, 404 missing, 500 unexpected). Validate at the controller boundary and type-check request values explicitly. Closed sets live in `constants/` with `isValidX` helpers, and their ids must stay stable because the affinity matrices key on them.
+- **Layers**: `routes/api.routes.ts` (paths and `authenticateToken`) calls `controllers/*.controller.ts` (validate input, query, shape the response), which use `services/*`: `social-graph.service.ts` (who counts as a friend, blocks, visibility), `venue-view.service.ts` (the venue shape every endpoint returns) and `services/recommendation/` (`engine.ts` gathers and ranks candidates, `scoring.ts` is pure scoring and reasons, `group.ts` group picks, `diversify.ts`, `taste.ts`). `constants/recommendation.ts` holds every weight and threshold; `constants/taste.ts` the vibes and venue features. Helpers in `utils/` (`http.util.ts` has `requestLocation` and the error envelope). Import Prisma from `utils/prisma.util`.
+- **Naming**: kebab-case file names with a role suffix (`plan.controller.ts`); camelCase functions; SCREAMING_SNAKE constants and error codes.
+- **API conventions**: REST under `/api/v1`; unauthenticated endpoints under `/api/v1/public`; the group vote page at `/p/:token` (D-020). camelCase JSON; errors as `{ error: { message, code } }` with honest status codes (400 bad input, 401 no or bad auth, 403 not allowed, 404 missing, 409 conflict, 413 too large, 422 valid but can't be done, 429 rate limited, 500 unexpected). Validate at the controller boundary. Closed sets live in `constants/` and their keys stay stable, because stored data uses them.
+- **Location**: read only from the `X-WTM-Location: lat,lng` header with `requestLocation(req)`. Never accept coordinates in a query or body, and never store or log them (D-012).
+- **Responses**: never return internal scores. Reasons are the explanation. Hours use one shape everywhere: `{ state, label, minutesUntilChange }`, and unknown hours are never shown as open.
 - **Back-compat**: an installed iOS build decodes these responses. Add fields freely, but don't rename or remove one until the iOS code that reads it has shipped a replacement.
 - **Handlers**: async, with try/catch, `console.error('<Action> error:', error)`, and a 500 envelope. Never return stack traces or internal messages to clients outside development.
-- **Database**: Prisma models in camelCase with `@map` / `@@map` to snake_case columns and plural tables; uuid ids; `onDelete: Cascade` foreign keys; `createdAt` / `updatedAt`. Use `prisma.$transaction` when several writes must agree (see `favorite-bar.controller.ts`).
-- **Migrations**: every schema change goes through `npx prisma migrate dev --name <snake_case_name>` against the local DB, and the migration SQL gets committed. Never edit an applied migration. Destructive changes (dropping columns or tables, rewriting data, `prisma migrate reset`) are fine on local dev data; record schema removals in DECISIONS.md. On any other database they need the user's OK.
-- **Jobs and caches** are in-process (`setInterval`, `Map`) and assume a single server (DECISIONS D-002). Anything that must survive restarts or run on multiple instances needs a decision first.
+- **Database**: Prisma models in camelCase with `@map` / `@@map` to snake_case columns and plural tables; uuid ids; `createdAt` / `updatedAt`. Foreign keys to users cascade; foreign keys to venues restrict, so reseeding can't silently delete people's activity. Use `prisma.$transaction` when several writes must agree.
+- **Migrations**: every schema change goes through `npx prisma migrate dev --name <snake_case_name>` against the local DB, and the migration SQL gets committed. Never edit an applied migration. Destructive changes are fine on local dev data; record schema removals in DECISIONS.md. On any other database they need the user's OK.
+- **Jobs and caches** are in-process (`setInterval`, `Map`) and assume a single server (D-002). Today: the hourly retention job (`jobs/retention.job.ts`: events, vote anchors, old plans and votes) and the city popularity and area caches. A second server on the same database starts with `JOBS=off`. Anything that must survive restarts or run on several instances needs a decision first.
 
 ## Security and privacy
 
-- Location, presence, the friend graph, phone numbers and demographics are sensitive. Collect, store and return the minimum.
-- Every endpoint that returns data about another user checks the relationship (friend or close friend) on the server. Never rely on the client to filter.
+- Location, the friend graph, plans, activity (saves and ratings), phone numbers and birth dates are sensitive. Collect, store and return the minimum.
+- Every endpoint that returns data about another user checks the relationship on the server through `social-graph.service.ts` (rules in D-015: blocks hide both ways, pending grants nothing, friends-of-friends are never named). Never rely on the client to filter. `npm run smoke` checks the rules; extend it when you add one.
 - Never log request bodies, passwords, tokens, phone numbers or coordinates.
-- Secrets live only in `.env` (gitignored), with keys documented in `.env.example`. Never commit `.env`, tokens or `bars.csv`. Don't put real tokens into commands that get saved as permission rules.
-- `/api/debug/*` must never be reachable in production.
+- Secrets live only in `.env` (gitignored), with keys documented in `.env.example`. Never commit `.env` or tokens. Don't put real tokens into commands that get saved as permission rules.
+- No debug endpoints. If one is ever needed, it must be impossible to reach in production.
 
 ## Performance
 
-Scale today is tiny. Full venue scans per heartbeat and per recommendation, and the N+1 queries in user search, are acceptable until measurements say otherwise. Don't optimize speculatively, but don't add per-request work that grows with total users.
+Scale today is tiny (about 2,000 venues, a handful of users). The engine scores every venue inside a radius per request, which is fine here. Don't optimize speculatively, but don't add per-request work that grows with total users. Precompute or index when measurements say so (BACKLOG).
 
 ## Testing and verification
 
-- There are no automated tests yet. The minimum for every change is:
-  - Backend: `npx tsc --noEmit`, then exercise each changed endpoint with curl against the local server and check status codes and bodies, including the failure cases.
-  - iOS: the target build (command in CLAUDE.md), then run the changed flow in the simulator and capture screenshots of the changed states.
-- Add automated tests where logic is pure and bugs would stay silent: scoring, friend tiers, validation, date and staleness math. Pick the runner once (backlog B-11) and record it in DECISIONS.md. Adding an iOS test target means editing the project file, so propose it first.
+- Backend: `npx tsc --noEmit` and `npm test`, then exercise each changed endpoint with curl against a local server (status codes and bodies, including failure cases), then `npm run smoke`. Engine changes: also `npm run eval` before and after, and say what moved.
+- iOS: the target build (command in CLAUDE.md), then run the changed flow in the simulator and capture screenshots of the changed states: light and dark, default and largest text.
+- Add unit tests where logic is pure and bugs stay silent: scoring and reasons, the social graph rules, validation, hours and date math. Tests run on node:test (D-019). An iOS test target means editing the project file, so propose it first.
 - Report exactly what you ran and what happened. "Should work" isn't verification.
 
 ## Dependencies

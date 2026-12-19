@@ -2,6 +2,18 @@
 
 Dated log, newest first. Write one entry for every session that changed anything: what changed, how it was verified, what wasn't verified, and what's next. Keep entries short and put the details in commits and docs. For work before 2026-12-18, the per-phase notes are in `docs/archive/WORKLOG.md`.
 
+## 2026-12-19: Revival rebuild
+
+Under the founder's "take ownership" brief: rethought the product, rebuilt the engine, the social graph and the iOS app, and had them reviewed independently. Branch `revival`, local commits from `b616bc7` on, nothing pushed.
+
+- Product: competitor research and strategy (`discovery/2026-12-19-revival-strategy.md`), PRODUCT.md rewritten, D-010 to D-017. WTM answers where to go tonight, why, and what your circle is doing. Passive presence, Always location, close friends and the live map are gone (D-011); location has three separate uses (D-012).
+- Old codebases: the four older WTM folders were moved to the macOS Trash (two had unpushed commits) after their product docs were copied to `docs/archive/origins/`.
+- Backend: API v1 (D-023); recommendation engine v2 with reasons, cold start and variety (D-013, D-025); social graph rules (D-015); measurement and retention (D-016); OpenStreetMap venues with Foursquare's open categories and closures (D-017, D-029); area browsing kept in its borough (D-028); QA hardening (D-027, `reviews/2026-12-19-qa-review.md`).
+- iOS: rebuilt around Tonight, Friends and You (D-022, D-024, D-026); first UX review's must-fix items fixed (`reviews/2026-12-19-ux-review.md`).
+- Verified: `npx tsc --noEmit`; `npm test` (58); `npm run smoke` (101) against a local server; `npm run eval` before and after each engine change; the iOS target build; simulator screenshots in light, dark and the largest text size.
+- Not verified: a real device, notification taps, VoiceOver end to end, real users.
+- Next: the second review pass (B-20), Tonight by time of day (B-36), then the founder decisions (B-21 to B-25).
+
 ## 2026-12-18: Claude Code operating system
 
 - Read the whole repo and replaced the 41 KB CLAUDE.md with a short one, plus `.claude/rules` (product, engineering, design, workflow), four agents (product-strategist, software-architect, ux-critic, qa-reviewer) and three skills (product-discovery, ship-feature, product-review).
