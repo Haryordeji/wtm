@@ -323,6 +323,8 @@ struct PlanRow: View {
                         }
                         .buttonStyle(.primaryCompact)
                         .disabled(isWorking)
+                        .accessibilityLabel("You're in with \(plan.owner.firstName)")
+                        .accessibilityAddTraits(.isSelected)
                         .accessibilityHint("Leaves this plan")
                     } else {
                         Button(action: toggleJoin) {
@@ -330,6 +332,7 @@ struct PlanRow: View {
                         }
                         .buttonStyle(.secondary)
                         .disabled(isWorking)
+                        .accessibilityLabel("I'm in with \(plan.owner.firstName)")
                         .accessibilityHint("Lets \(plan.owner.firstName) know you're coming")
                     }
                 }

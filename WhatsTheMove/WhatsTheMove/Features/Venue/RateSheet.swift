@@ -66,12 +66,17 @@ struct RateSheet: View {
 
                     if rating != nil, let venueTags = session.meta?.venueTags {
                         VStack(alignment: .leading, spacing: Space.m) {
-                            Text("What was it like? (optional)").font(.headline)
+                            Text("What was it like? (optional, up to 5)")
+                                .font(.headline)
+                                .accessibilityAddTraits(.isHeader)
                             FlowLayout {
                                 ForEach(venueTags) { tag in
                                     Chip(title: tag.label, isSelected: tags.contains(tag.key)) {
                                         if tags.contains(tag.key) { tags.remove(tag.key) } else if tags.count < 5 { tags.insert(tag.key) }
                                     }
+                                    // At five, the rest wait until one is taken off.
+                                    .disabled(tags.count >= 5 && !tags.contains(tag.key))
+                                    .opacity(tags.count >= 5 && !tags.contains(tag.key) ? 0.5 : 1)
                                 }
                             }
                         }

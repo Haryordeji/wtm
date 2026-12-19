@@ -122,6 +122,8 @@ struct PickCard: View {
 /// Bookmark toggle for "want to go". 44 pt target.
 struct SaveButton: View {
     let isSaved: Bool
+    /// Heard and spoken with the button, so it makes sense alone in a list.
+    var placeName: String?
     let action: () -> Void
 
     var body: some View {
@@ -133,7 +135,7 @@ struct SaveButton: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isSaved ? "Saved" : "Save")
+        .accessibilityLabel(placeName.map { isSaved ? "Saved, \($0)" : "Save \($0)" } ?? (isSaved ? "Saved" : "Save"))
         .accessibilityHint(isSaved ? "Removes it from your want-to-go list" : "Adds it to your want-to-go list")
         .sensoryFeedback(.impact(weight: .light), trigger: isSaved)
     }

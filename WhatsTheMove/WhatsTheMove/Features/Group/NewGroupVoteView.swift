@@ -58,6 +58,8 @@ struct NewGroupVoteView: View {
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel))
                         }
                     }
+                    .accessibilityLabel("Meet around, \(whereLabel)")
+                    .accessibilityHint("Choose where to meet")
                 } header: {
                     Text("Meet around")
                 } footer: {
@@ -89,6 +91,7 @@ struct NewGroupVoteView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(invited.contains(friend.user.id) ? .isSelected : [])
+                            .accessibilityHint(invited.contains(friend.user.id) ? "Takes them off the vote" : "Asks them to vote")
                         }
                     }
                 } header: {

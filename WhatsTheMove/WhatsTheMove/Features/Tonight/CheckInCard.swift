@@ -33,13 +33,17 @@ struct CheckInCard: View {
                     .frame(minHeight: 44)
                     .contentShape(.rect)
             } else if let venueTags = session.meta?.venueTags {
-                Text("Thanks. What was it like?")
+                Text("Thanks. What was it like? (up to 5)")
                     .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
                 FlowLayout {
                     ForEach(venueTags) { tag in
                         Chip(title: tag.label, isSelected: tags.contains(tag.key)) {
                             if tags.contains(tag.key) { tags.remove(tag.key) } else if tags.count < 5 { tags.insert(tag.key) }
                         }
+                        // At five, the rest wait until one is taken off.
+                        .disabled(tags.count >= 5 && !tags.contains(tag.key))
+                        .opacity(tags.count >= 5 && !tags.contains(tag.key) ? 0.5 : 1)
                     }
                 }
                 Button(tags.isEmpty ? "Skip" : "Done") { finish() }
@@ -73,6 +77,8 @@ struct CheckInCard: View {
             do {
                 try await APIClient.shared.send("PUT", "venues/\(checkIn.venue.id)/rating", body: ["value": value.rawValue, "surface": "lists"])
                 rating = value
+                // The buttons give way to the tags: say what happened.
+                AccessibilityNotification.Announcement("Saved: \(value.title)").post()
                 CheckInReminder.cancel(venueId: checkIn.venue.id)
                 session.noteChange()
             } catch {

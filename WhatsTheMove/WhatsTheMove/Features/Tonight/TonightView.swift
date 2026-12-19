@@ -234,6 +234,20 @@ struct TonightView: View {
                 }
                 .padding(.horizontal, -Space.l)
                 .sensoryFeedback(.selection, trigger: vibe)
+                // One stop for VoiceOver instead of one per chip, before the
+                // picks: swipe up or down to change the vibe.
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Vibe")
+                .accessibilityValue(vibes.first(where: { $0.key == vibe })?.label ?? "Anything")
+                .accessibilityAdjustableAction { direction in
+                    let keys: [String?] = [nil] + vibes.map(\.key)
+                    guard let index = keys.firstIndex(of: vibe) else { return }
+                    switch direction {
+                    case .increment: if index + 1 < keys.count { vibe = keys[index + 1] }
+                    case .decrement: if index > 0 { vibe = keys[index - 1] }
+                    @unknown default: break
+                    }
+                }
             }
         }
     }
@@ -406,17 +420,19 @@ struct TonightView: View {
                 PickCard(pick: pick, style: index == 0 ? .top : index < 5 ? .standard : .compact, showsWalk: showsWalk)
             }
             .buttonStyle(.plain)
-            // For VoiceOver, saving is an action on the card, so a lone "Save"
-            // isn't read before the place it's for.
+            // VoiceOver can save from the card's actions, and hears the card
+            // before its bookmark, which names the place (Voice Control
+            // users tap it by that name).
             .accessibilityValue(pick.viewer.saved ? "Saved" : "")
             .accessibilityAction(named: pick.viewer.saved ? "Remove from saved" : "Save") {
                 toggleSave(pick, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index)
             }
+            .accessibilitySortPriority(1)
             .overlay(alignment: .topTrailing) {
-                SaveButton(isSaved: pick.viewer.saved) { toggleSave(pick, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index) }
+                SaveButton(isSaved: pick.viewer.saved, placeName: pick.venue.name) { toggleSave(pick, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index) }
                     .padding(Space.s)
-                    .accessibilityHidden(true)
             }
+            .accessibilityElement(children: .contain)
             .onAppear {
                 EventLogger.shared.impression(venueId: pick.venue.id, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index)
             }
@@ -666,6 +682,7 @@ private struct PlanBanner: View {
                 Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
             }
             .buttonStyle(SecondaryButtonStyle(fullWidth: typeSize.isAccessibilitySize))
+            .accessibilityLabel("Directions to \(plan.venue.name)")
         }
         .cardBackground()
     }

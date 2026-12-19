@@ -312,6 +312,9 @@ struct VenueDetailView: View {
                 ActionTile(title: detail.viewer.rating?.title ?? "Been", systemImage: detail.viewer.rating?.symbol ?? "checkmark.circle", isOn: detail.viewer.rating != nil) {
                     showingRate = true
                 }
+                // It opens the rating, so it isn't read as a switch.
+                .accessibilityLabel(detail.viewer.rating.map { "Your rating, \($0.title)" } ?? "Been here? Rate it")
+                .accessibilityRemoveTraits(.isSelected)
                 if !detail.viewer.planned {
                     ActionTile(title: "Directions", systemImage: "arrow.triangle.turn.up.right.diamond", isOn: false) {
                         openDirections(detail.venue)
@@ -385,7 +388,8 @@ struct VenueDetailView: View {
                     }
                     .font(.subheadline.weight(day.day == today ? .semibold : .regular))
                     .foregroundStyle(day.day == today ? .primary : .secondary)
-                    .accessibilityElement(children: .combine)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(day.day == today ? "Today, \(day.day), \(day.text)" : "\(day.day), \(day.text)")
                 }
             }
             .cardBackground()
@@ -650,8 +654,7 @@ private struct MapHeader: View {
         .onTapGesture { venue.openInMaps() }
         .padding(.top, Space.s)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Map")
-        .accessibilityHint("Opens \(venue.name) in Maps")
+        .accessibilityLabel("Open \(venue.name) in Maps")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { venue.openInMaps() }
     }

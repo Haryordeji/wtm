@@ -19,7 +19,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
-                Picker("Your saves and ratings", selection: $visibility) {
+                Picker("Who sees your saves and ratings", selection: $visibility) {
                     Text("Friends").tag(ActivityVisibility.friends)
                     Text("Only me").tag(ActivityVisibility.onlyMe)
                 }
