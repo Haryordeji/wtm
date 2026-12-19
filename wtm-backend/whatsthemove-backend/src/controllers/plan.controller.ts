@@ -88,11 +88,12 @@ export const createPlan = handler('Create plan', async (req: Request, res: Respo
   const expiresAt = endOfNight(now);
   const plan = await prisma.$transaction(async (tx) => {
     await releaseTonight(tx, userId, now);
-    return tx.plan.create({ data: { userId, venueId, startsAt, expiresAt, note }, select: { id: true } });
+    // Read back inside the lock: the same person's next request can replace
+    // this plan the moment the lock is released (D-026).
+    return tx.plan.create({ data: { userId, venueId, startsAt, expiresAt, note }, select: planSelect });
   });
   logEvent(userId, { type: 'plan', venueId, surface: req.body?.surface ?? null, requestId: req.body?.requestId ?? null, position: req.body?.position ?? null });
-  const [full] = await loadPlans({ id: plan.id });
-  res.status(201).json({ plan: serializePlan(full, userId, new Set(), now) });
+  res.status(201).json({ plan: serializePlan(plan, userId, new Set(), now) });
 });
 
 export const deletePlan = handler('Delete plan', async (req: Request, res: Response) => {
