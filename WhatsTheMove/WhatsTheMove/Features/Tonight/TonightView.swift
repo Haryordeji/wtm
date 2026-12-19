@@ -51,6 +51,10 @@ struct TonightView: View {
 
     private var loadKey: String { "\(areaSlug)|\(vibe ?? "")|\(location.access)" }
     private var isLoading: Bool { loadsInFlight > 0 }
+    /// Pull to refresh shows the system's spinner over the same list, so the
+    /// list stays at full strength and the header's spinner stays hidden.
+    @State private var refreshing = false
+    private var showsUpdating: Bool { isLoading && !refreshing }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -175,7 +179,11 @@ struct TonightView: View {
             .padding(.bottom, Space.xl)
         }
         .background(Color.wtmPage)
-        .refreshable { await load() }
+        .refreshable {
+            refreshing = true
+            defer { refreshing = false }
+            await load()
+        }
     }
 
     private var header: some View {
@@ -198,7 +206,7 @@ struct TonightView: View {
             .accessibilityHint("Choose where to look")
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .trailing) {
-                if isLoading, response != nil {
+                if showsUpdating, response != nil {
                     ProgressView().accessibilityLabel("Updating picks")
                 }
             }
@@ -367,8 +375,8 @@ struct TonightView: View {
                 EventLogger.shared.impression(venueId: pick.venue.id, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index)
             }
             // The old list stays visible but dimmed while a new vibe or area loads.
-            .opacity(isLoading ? 0.5 : 1)
-            .animation(.easeOut(duration: 0.2), value: isLoading)
+            .opacity(showsUpdating ? 0.5 : 1)
+            .animation(.easeOut(duration: 0.2), value: showsUpdating)
         }
         if response.items.count == 1 {
             GroupVoteRow { showingGroupVote = true }
