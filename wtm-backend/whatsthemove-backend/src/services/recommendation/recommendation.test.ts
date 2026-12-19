@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   CandidateInput,
   circleComponent,
+  crowdReason,
   friendsComponent,
   FriendSignal,
   namesPhrase,
@@ -10,6 +11,7 @@ import {
   nightContext,
   openTonight,
   promoteTopReason,
+  pruneCommonReasons,
   reachFactor,
   scoreCandidate,
   ScoringContext,
@@ -306,6 +308,22 @@ test('crowd: people vouching for a place, net of mehs', () => {
   // A meh and a later save from the same person count as a meh.
   assert.equal(netPeople(['a', 'b', 'c', 'd'], new Set(['d'])), 2);
   assert.equal(netPeople([], new Set(['d', 'e'])), -2);
+});
+
+test('pruning: a line on most of the list goes, but the crowd line stays, within the cap too', () => {
+  const late = { kind: 'taste', text: 'Matches your taste for late nights', strength: 0.7 } as const;
+  const crowd = crowdReason('beer');
+  assert.equal(crowd.kind, 'crowd');
+  const strong = (text: string) => ({ kind: 'friends_loved', text, strength: 1.5 }) as const;
+  const items = Array.from({ length: 10 }, (_, i) => ({
+    reasons: i < 6 ? [late, crowd] : i === 6 ? [strong('Maya loved it'), strong('Sam loved it'), strong('Jo loved it'), crowd] : [late, strong(`Friend ${i} loved it`)],
+  }));
+  pruneCommonReasons(items);
+  // Six of ten share each line: the taste line goes, the crowd line stays.
+  assert.deepEqual(items[0].reasons.map((r) => r.text), ['Popular with people into craft beer']);
+  // A card with three stronger reasons keeps the crowd line as its third.
+  assert.deepEqual(items[6].reasons.map((r) => r.text), ['Maya loved it', 'Sam loved it', 'Popular with people into craft beer']);
+  assert.deepEqual(items[7].reasons.map((r) => r.text), ['Friend 7 loved it']);
 });
 
 test('top pick: the best of the next two that says why moves up', () => {

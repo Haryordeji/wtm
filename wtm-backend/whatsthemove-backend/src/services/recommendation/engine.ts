@@ -11,11 +11,11 @@ import { Prisma, RatingValue } from '@prisma/client';
 import prisma from '../../utils/prisma.util';
 import { boundingBox, distanceMeters, LatLng, walkMinutes } from '../../utils/geo.util';
 import { hoursStatus, HoursStatus } from '../../utils/hours.util';
-import { categoryLabel, isValidCategory, Vibe, VIBE_KEYS, VIBE_PHRASES, VenueCategory } from '../../constants/taste';
-import { REASONS, RecommendationMode, SEARCH, SIMILAR, SOCIAL, TASTE, VIBE_FILTER } from '../../constants/recommendation';
+import { categoryLabel, isValidCategory, VIBE_KEYS, VenueCategory } from '../../constants/taste';
+import { RecommendationMode, SEARCH, SIMILAR, SOCIAL, TASTE, VIBE_FILTER } from '../../constants/recommendation';
 import { getViewerGraph, ViewerGraph } from '../social-graph.service';
 import { tasteAffinity, TasteVector, userTasteVector, venueFeatureKeys, venueTasteVector, WeightedVenue } from './taste';
-import { CandidateSignals, FriendSignal, hoursFit, netPeople, nightContext, NightPhase, openThisEvening, promoteTopReason, Reason, scoreCandidate, ScoringContext, ViewerVenueState } from './scoring';
+import { CandidateSignals, crowdReason, FriendSignal, hoursFit, netPeople, nightContext, NightPhase, openThisEvening, promoteTopReason, pruneCommonReasons, Reason, scoreCandidate, ScoringContext, ViewerVenueState } from './scoring';
 import { diversify } from './diversify';
 
 // ---------------------------------------------------------------------------
@@ -157,31 +157,6 @@ async function tasteVectorsFor(userIds: string[]): Promise<Map<string, TasteVect
   return out;
 }
 
-// A reason that appears on most of a list ("Matches your taste for late
-// nights" at 2am) stops informing. Keep it only where it's all a card has.
-// Time-of-night reasons only stand in when nothing else does.
-const crowdReason = (vibe: string): Reason => ({
-  kind: 'taste',
-  text: `Popular with people into ${VIBE_PHRASES[vibe as Vibe] ?? vibe}`,
-  strength: 0.65,
-  vibe,
-});
-
-export function pruneCommonReasons(items: Array<{ reasons: Reason[] }>) {
-  const counts = new Map<string, number>();
-  for (const it of items) for (const r of it.reasons) counts.set(r.text, (counts.get(r.text) ?? 0) + 1);
-  const common = new Set(
-    items.length >= REASONS.MIN_LIST
-      ? Array.from(counts.entries()).filter(([, n]) => n / items.length >= REASONS.COMMON_SHARE).map(([t]) => t)
-      : []
-  );
-  for (const it of items) {
-    const specific = it.reasons.filter((r) => !common.has(r.text) && r.kind !== 'context');
-    const fallback = it.reasons.filter((r) => common.has(r.text) || r.kind === 'context').slice(0, 1);
-    it.reasons = (specific.length ? specific : fallback).slice(0, REASONS.PER_ITEM);
-  }
-}
-
 // ---------------------------------------------------------------------------
 // recommend()
 // ---------------------------------------------------------------------------
@@ -319,7 +294,7 @@ export async function recommend(input: RecommendInput): Promise<{
     if (intoVibe(s.user.vibes)) a.vibeFans.add(s.userId);
     if (graph.visibleFriendIds.has(s.userId)) {
       a.friend.push({ userId: s.userId, firstName: s.user.firstName, kind: 'saved', ageDays: ageDays(s.createdAt, at), affinity: 0.5 });
-    } else if (graph.circleIds.has(s.userId)) {
+    } else if (graph.circleIds.has(s.userId) && !a.mehs.has(s.userId)) {
       a.circle.set(s.userId, Math.max(a.circle.get(s.userId) ?? 0, 0.5));
     }
   }
@@ -345,15 +320,18 @@ export async function recommend(input: RecommendInput): Promise<{
     const anchorIds = anchors.map((a) => a.venueId);
     const [aRatings, aSaves] = await Promise.all([
       prisma.rating.findMany({
-        where: { venueId: { in: anchorIds }, value: { in: ['loved', 'liked'] }, userId: { not: userId }, user: { activityVisibility: 'friends' } },
-        select: { venueId: true, userId: true },
+        where: { venueId: { in: anchorIds }, userId: { not: userId }, user: { activityVisibility: 'friends' } },
+        select: { venueId: true, userId: true, value: true },
       }),
       prisma.save.findMany({
         where: { venueId: { in: anchorIds }, userId: { not: userId }, user: { activityVisibility: 'friends' } },
         select: { venueId: true, userId: true },
       }),
     ]);
-    for (const row of [...aRatings, ...aSaves]) {
+    // A save next to a meh isn't a fan's (netPeople).
+    const mehs = new Set(aRatings.filter((r) => r.value === 'meh').map((r) => `${r.venueId}:${r.userId}`));
+    const anchorFanRows = [...aRatings.filter((r) => r.value !== 'meh'), ...aSaves.filter((s) => !mehs.has(`${s.venueId}:${s.userId}`))];
+    for (const row of anchorFanRows) {
       if (blocked.has(row.userId)) continue;
       if (!anchorFans.has(row.venueId)) anchorFans.set(row.venueId, new Set());
       anchorFans.get(row.venueId)!.add(row.userId);
@@ -481,10 +459,9 @@ export async function recommend(input: RecommendInput): Promise<{
   const ranked = input.venueIds ? scored : diversify(scored, limit);
   if (!input.venueIds) {
     pruneCommonReasons(ranked);
-    // On a chip list the tag alone tells nothing the chip doesn't: a card
-    // left with nothing to say gets what people into that vibe think of it,
-    // when enough of them do. Added after pruning, so it can't push the same
-    // line off the places that are there on their crowd's word.
+    // On a chip list the tag alone tells nothing the chip doesn't: a tagged
+    // place left with nothing to say gets what people into that vibe think
+    // of it, when enough of them do.
     if (input.vibe) {
       for (const r of ranked) {
         if (r.reasons.length === 0 && netPeople(r.agg.vibeFans, r.agg.vibeMehs) >= VIBE_FILTER.CROWD_REASON_MIN_PEOPLE) {

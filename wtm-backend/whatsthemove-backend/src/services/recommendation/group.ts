@@ -124,7 +124,7 @@ export async function groupOptions(input: {
       prisma.rating.findMany({ where: { userId: { in: input.memberIds }, venueId: { in: ids } }, select: { venueId: true, value: true } }),
       prisma.dismissal.findMany({ where: { userId: { in: input.memberIds }, venueId: { in: ids } }, select: { venueId: true } }),
       prisma.rating.findMany({
-        where: { venueId: { in: ids }, value: { in: ['loved', 'liked'] }, userId: { notIn: blocked }, user: { activityVisibility: 'friends' } },
+        where: { venueId: { in: ids }, userId: { notIn: blocked }, user: { activityVisibility: 'friends' } },
         select: { venueId: true, userId: true, value: true, user: { select: { vibes: true } } },
       }),
       prisma.save.findMany({
@@ -144,12 +144,16 @@ export async function groupOptions(input: {
     for (const r of memberRatings) if (r.value !== 'meh') memberLove.set(r.venueId, (memberLove.get(r.venueId) ?? 0) + (r.value === 'loved' ? 1 : 0.5));
 
     const fans = new Map<string, Map<string, { w: number; vibes: string[] }>>();
+    // A save next to a meh isn't a fan's (netPeople in scoring.ts).
+    const fanMehs = new Set(fanRatings.filter((r) => r.value === 'meh').map((r) => `${r.venueId}:${r.userId}`));
     for (const r of fanRatings) {
+      if (r.value === 'meh') continue;
       const m = fans.get(r.venueId) ?? new Map();
       m.set(r.userId, { w: Math.max(m.get(r.userId)?.w ?? 0, r.value === 'loved' ? 1 : 0.5), vibes: r.user.vibes });
       fans.set(r.venueId, m);
     }
     for (const s of fanSaves) {
+      if (fanMehs.has(`${s.venueId}:${s.userId}`)) continue;
       const m = fans.get(s.venueId) ?? new Map();
       m.set(s.userId, { w: Math.max(m.get(s.userId)?.w ?? 0, 0.4), vibes: s.user.vibes });
       fans.set(s.venueId, m);

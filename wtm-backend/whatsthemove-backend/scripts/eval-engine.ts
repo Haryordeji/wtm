@@ -46,9 +46,9 @@ const TIMES: Array<[string, string]> = [
   ['Sat 11am', '2026-12-19T16:00:00Z'],
   ['Sat 3pm', '2026-12-19T20:00:00Z'],
 ];
+// "Popular with people into wine" (kind crowd) is about other people, not you.
 const PERSONAL = /^(friends_|own_|similar|circle|taste)/;
-// "Popular with people into wine" is about other people, not you.
-const personal = (r: { kind: string; text: string }) => PERSONAL.test(r.kind) && !r.text.startsWith('Popular with people into');
+const personal = (r: { kind: string }) => PERSONAL.test(r.kind);
 const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}%` : '-');
 const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : 0);
 

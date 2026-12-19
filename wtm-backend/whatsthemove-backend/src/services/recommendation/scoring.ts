@@ -13,6 +13,7 @@ import {
   FriendSignalKind,
   NIGHT,
   POPULAR,
+  REASONS,
   RecommendationMode,
   SIMILAR,
   SOCIAL,
@@ -87,6 +88,7 @@ export type ReasonKind =
   | 'similar'
   | 'circle'
   | 'taste'
+  | 'crowd'
   | 'popular'
   | 'context'
   | `feature_${Vibe}`;
@@ -95,7 +97,7 @@ export interface Reason {
   kind: ReasonKind;
   text: string;
   strength: number;
-  vibe?: string; // the vibe a taste reason is about, for the app's icon
+  vibe?: string; // the vibe a taste or crowd reason is about, for the app's icon
 }
 
 export interface Scored {
@@ -239,6 +241,38 @@ function friendReasons(signals: FriendSignal[], weight: number): Reason[] {
     reasons.push({ kind: 'friends_saved', text, strength: 1.0 + weight });
   }
   return reasons;
+}
+
+// On a chip list, why a place without that tag is there: enough people into
+// that vibe vouch for it (netPeople). Its own kind, because it's about the
+// chip you tapped, not about you.
+export const crowdReason = (vibe: string): Reason => ({
+  kind: 'crowd',
+  text: `Popular with people into ${VIBE_PHRASES[vibe as Vibe] ?? vibe}`,
+  strength: 0.65,
+  vibe,
+});
+
+// A reason that appears on most of a list ("Matches your taste for late
+// nights" at 2am) stops informing. Keep it only where it's all a card has.
+// Time-of-night reasons only stand in when nothing else does. The crowd line
+// stays however many cards share it, within the cap too: it's why that
+// place is in the chip's list at all (QA tenth pass).
+export function pruneCommonReasons(items: Array<{ reasons: Reason[] }>) {
+  const counts = new Map<string, number>();
+  for (const it of items) for (const r of it.reasons) counts.set(r.text, (counts.get(r.text) ?? 0) + 1);
+  const common = new Set(
+    items.length >= REASONS.MIN_LIST
+      ? Array.from(counts.entries()).filter(([, n]) => n / items.length >= REASONS.COMMON_SHARE).map(([t]) => t)
+      : []
+  );
+  for (const it of items) {
+    const specific = it.reasons.filter((r) => r.kind === 'crowd' || (!common.has(r.text) && r.kind !== 'context'));
+    const fallback = it.reasons.filter((r) => common.has(r.text) || r.kind === 'context').slice(0, 1);
+    const kept = specific.length ? specific : fallback;
+    const crowd = kept.findIndex((r) => r.kind === 'crowd');
+    it.reasons = crowd >= REASONS.PER_ITEM ? [...kept.slice(0, REASONS.PER_ITEM - 1), kept[crowd]] : kept.slice(0, REASONS.PER_ITEM);
+  }
 }
 
 // The top pick always says why: if it has no reason, the better of the next

@@ -115,7 +115,7 @@ struct HoursStatus: Codable, Hashable {
 struct Reason: Codable, Hashable {
     let kind: String
     let text: String
-    /// The vibe a taste reason is about ("wine"), for its icon.
+    /// The vibe a taste or crowd reason is about ("wine"), for its icon.
     var vibe: String? = nil
 
     /// SF Symbol for the reason: what it's about, not a generic sparkle.
@@ -129,7 +129,7 @@ struct Reason: Codable, Hashable {
         case "similar": return "person.2.fill"
         case "circle", "fits_everyone": return "person.3.fill"
         case "groups": return "person.3.sequence.fill"
-        case "taste": return vibe.map(Self.symbol(forVibe:)) ?? "checkmark.circle.fill"
+        case "taste", "crowd": return vibe.map(Self.symbol(forVibe:)) ?? "checkmark.circle.fill"
         case "popular": return "flame.fill"
         case "context": return "moon.stars.fill"
         case "hours": return "clock.fill"
