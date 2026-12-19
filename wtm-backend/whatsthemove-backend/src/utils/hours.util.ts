@@ -117,7 +117,10 @@ export function hoursStatus(hours: unknown, at: Date): HoursStatus {
   }
 
   const next = line.find(([s]) => s > minute);
-  if (next && next[0] - minute <= OPENS_LATER_WINDOW_MIN) {
+  // Within 18 hours, or before the night ahead ends: at 5:50am a place that
+  // opens at midnight opens tonight, not "Closed today".
+  const nightEnds = minute < NIGHT.LAST_CALL_HOUR * 60 ? 5 * 60 : 1440 + 5 * 60;
+  if (next && (next[0] - minute <= OPENS_LATER_WINDOW_MIN || next[0] < nightEnds)) {
     const wait = next[0] - minute;
     const tomorrow = next[0] >= 1440 + 5 * 60; // after 5am tomorrow reads as "tomorrow"
     return {

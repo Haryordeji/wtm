@@ -50,6 +50,15 @@ test('closing soon within the last hour', () => {
   assert.equal(s.minutesUntilChange, 40);
 });
 
+test('a place that opens at midnight opens tonight, even from early morning', () => {
+  // Opens only Friday night after midnight (Saturday 00:00-04:00).
+  const lateOnly: WeeklyHours = [[], [], [], [], [], [[0, 240]], []];
+  const s = hoursStatus(lateOnly, ny('2026-04-17T05:50:00')); // Friday 5:50am, 18h10m before it opens
+  assert.equal(s.state, 'opens_later');
+  assert.equal(s.label, 'Opens at midnight');
+  assert.equal(hoursStatus(lateOnly, ny('2026-04-16T05:50:00')).state, 'closed'); // Thursday: not tonight
+});
+
 test('opens later today', () => {
   const s = hoursStatus(bar, ny('2026-04-17T15:00:00'));
   assert.equal(s.state, 'opens_later');
