@@ -344,7 +344,7 @@ export const rerollPick = handler('Reroll pick', async (req: Request, res: Respo
       return;
     }
   }
-  fail(409, 'BUSY', 'Someone else is changing these options. Try again.');
+  fail(409, 'BUSY', 'These options just changed. Try again.');
 });
 
 // Lock the winner: it becomes the organizer's plan, replacing their other
