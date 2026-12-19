@@ -22,10 +22,20 @@ enum CheckInReminder {
             await add(venueId: venueId, venueName: venueName)
             return nil
         case .notDetermined:
+            // "Not now" holds for two weeks, so the offer doesn't follow every plan.
+            if let declined = UserDefaults.standard.object(forKey: declinedKey) as? Date,
+               Date().timeIntervalSince(declined) < 14 * 24 * 3600 { return nil }
             return ReminderOffer(venueId: venueId, venueName: venueName)
         default:
             return nil
         }
+    }
+
+    private static let declinedKey = "checkInReminder.declinedAt"
+
+    /// After "Not now".
+    static func declined() {
+        UserDefaults.standard.set(Date(), forKey: declinedKey)
     }
 
     /// After the person said yes to the offer.
@@ -75,7 +85,7 @@ extension View {
             presenting: offer.wrappedValue
         ) { current in
             Button("Remind me") { Task { await CheckInReminder.requestAndSchedule(current) } }
-            Button("Not now", role: .cancel) {}
+            Button("Not now", role: .cancel) { CheckInReminder.declined() }
         } message: { current in
             Text("Tomorrow afternoon we'll ask how \(current.venueName) was. One tap, and your picks get better.")
         }

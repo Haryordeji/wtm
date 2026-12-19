@@ -135,8 +135,6 @@ struct TonightView: View {
                         withAnimation { checkIns.removeAll { $0.id == checkIn.id } }
                     }
                 }
-                // Below your plan: what you're doing tonight comes before a new vote.
-                GroupVoteRow { showingGroupVote = true }
                 content
             }
             .padding(.horizontal, Space.l)
@@ -266,6 +264,10 @@ struct TonightView: View {
         let needsTaste = response.items.prefix(10).filter({ $0.reasons.contains(where: \.isPersonal) }).count < 3
         let showsWalk = response.anchor.kind == "location"
         ForEach(Array(response.items.enumerated()), id: \.element.id) { index, pick in
+            // The first pick leads; the group vote is offered right after it.
+            if index == 1 {
+                GroupVoteRow { showingGroupVote = true }
+            }
             if needsTaste, index == min(2, response.items.count - 1), index > 0 || response.items.count == 1 {
                 MakeItYoursCard { showingFavorites = true }
             }
@@ -283,6 +285,9 @@ struct TonightView: View {
             // The old list stays visible but dimmed while a new vibe or area loads.
             .opacity(isLoading ? 0.5 : 1)
             .animation(.easeOut(duration: 0.2), value: isLoading)
+        }
+        if response.items.count == 1 {
+            GroupVoteRow { showingGroupVote = true }
         }
     }
 
@@ -395,13 +400,16 @@ private struct GroupVoteRow: View {
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Deciding with friends?")
+                    // Short at accessibility sizes, so it doesn't push the picks off screen.
+                    Text(typeSize.isAccessibilitySize ? "Start a group vote" : "Deciding with friends?")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.primary)
-                    Text("Start a group vote. They vote from a link, no app needed.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !typeSize.isAccessibilitySize {
+                        Text("Start a group vote. They vote from a link, no app needed.")
+                            .font(.footnote)
+                            .foregroundStyle(Color.wtmSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: Space.s)
                 Image(systemName: "chevron.right")
@@ -430,7 +438,7 @@ private struct MakeItYoursCard: View {
                     .font(.headline)
                 Text("Heart a few places you love and WTM learns your taste. Friends make it even better.")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.wtmSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button(action: action) {
@@ -473,10 +481,11 @@ private struct PlanBanner: View {
                     Text(plan.venue.name)
                         .font(.venueName(.title3))
                         .foregroundStyle(Color.primary)
+                    HoursText(hours: plan.hours)
                     if let detail {
                         Text(detail)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.wtmSecondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -36,8 +36,8 @@ struct FavoritesPicker: View {
                 VStack(alignment: .leading, spacing: Space.s) {
                     Text("Places you love")
                         .font(.system(.largeTitle, design: .serif).weight(.bold))
-                    Text("Pick three or more and your picks get a lot better. Anywhere you'd happily go back to.")
-                        .foregroundStyle(.secondary)
+                    Text("Pick a few, three or more if you can, and your picks get a lot better. Anywhere you'd happily go back to.")
+                        .foregroundStyle(Color.wtmSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.bottom, Space.s)
@@ -45,14 +45,14 @@ struct FavoritesPicker: View {
 
                 // In the page, under the title, rather than above it in the nav bar.
                 HStack(spacing: Space.s) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    Image(systemName: "magnifyingglass").foregroundStyle(Color.wtmSecondary).accessibilityHidden(true)
                     TextField("Search bars, pubs and clubs", text: $query)
                         .focused($searchFocused)
                         .submitLabel(.search)
                         .autocorrectionDisabled()
                     if !query.isEmpty {
                         Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(Color.wtmSecondary)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Clear search")
@@ -65,7 +65,7 @@ struct FavoritesPicker: View {
             }
 
             if !chosen.isEmpty {
-                Section("Your picks") {
+                Section("Your places") {
                     ForEach(chosen) { venue in row(venue) }
                 }
             }
@@ -75,7 +75,7 @@ struct FavoritesPicker: View {
                     ProgressView().frame(maxWidth: .infinity)
                 } else if shown.isEmpty {
                     Text(query.count >= 2 ? "No places match \"\(query)\"." : "No suggestions right now. Search instead.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.wtmSecondary)
                 }
                 ForEach(shown.filter { venue in !chosen.contains { $0.id == venue.id } }) { venue in row(venue) }
             }
@@ -122,7 +122,7 @@ struct FavoritesPicker: View {
             HStack(spacing: Space.m) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(venue.name).font(.venueName(.headline)).foregroundStyle(Color.primary)
-                    Text(venue.kindAndPlace).font(.subheadline).foregroundStyle(.secondary)
+                    Text(venue.kindAndPlace).font(.subheadline).foregroundStyle(Color.wtmSecondary)
                 }
                 Spacer()
                 Image(systemName: isChosen ? "heart.fill" : "heart")

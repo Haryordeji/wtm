@@ -63,6 +63,7 @@ struct RateSheet: View {
                     if current != nil {
                         Button("Remove my rating", role: .destructive) { remove() }
                             .font(.subheadline)
+                            .foregroundStyle(Color.wtmError)
                             .frame(minHeight: 44)
                     }
 

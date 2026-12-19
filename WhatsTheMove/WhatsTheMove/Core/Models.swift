@@ -122,7 +122,8 @@ struct Reason: Codable, Hashable {
     var symbol: String {
         if kind.hasPrefix("feature_") { return Self.symbol(forVibe: String(kind.dropFirst("feature_".count))) }
         switch kind {
-        case "friends_going", "own_planned", "distance": return "figure.walk"
+        case "friends_going", "own_planned": return "person.fill.checkmark"
+        case "distance": return "figure.walk"
         case "friends_loved", "own_loved": return "heart.fill"
         case "friends_saved", "own_saved": return "bookmark.fill"
         case "similar": return "person.2.fill"
@@ -251,6 +252,8 @@ struct TagCount: Codable, Hashable, Identifiable {
 struct VenueDetail: Codable {
     let venue: Venue
     let hours: HoursStatus
+    /// Whether you could still go tonight (nil: hours unknown). False means another night.
+    var openTonight: Bool?
     let schedule: [ScheduleDay]?
     let distanceMeters: Int?
     let walkMinutes: Int?
@@ -403,19 +406,40 @@ struct GroupPick: Codable, Hashable, Identifiable {
     let otherWaitingCount: Int?
     let myVoteOptionId: String?
     let myName: String?
+    /// Once locked: the organizer's plan it became, while they're still going
+    /// there, and whether you said you're in. Locking signs nobody up but the
+    /// organizer. Nil if you can't join it (not the organizer's friend) or the
+    /// organizer has changed plans.
+    let plan: LockedPlan?
+
+    struct LockedPlan: Codable, Hashable {
+        let id: String
+        let viewerIn: Bool
+    }
 
     /// Untitled votes are told apart by who started them.
     var displayTitle: String {
         if let title, !title.isEmpty { return title }
         return creator.isMe ? "Your group vote" : "\(creator.firstName)'s group vote"
     }
-    /// Still deciding, or decided for tonight.
-    var isCurrent: Bool { status == .voting || (status == .locked && expiresAt > .now) }
     var lockedOption: GroupOption? { options.first { $0.venue.id == lockedVenueId } }
-    var leadingOption: GroupOption? {
-        let top = options.max { $0.voteCount < $1.voteCount }
-        return (top?.voteCount ?? 0) > 0 ? top : nil
+    /// The options with the most votes: more than one when tied, none before any vote.
+    var leaders: [GroupOption] {
+        let top = options.map(\.voteCount).max() ?? 0
+        return top > 0 ? options.filter { $0.voteCount == top } : []
     }
+    /// The one option ahead, when there's no tie.
+    var leadingOption: GroupOption? { leaders.count == 1 ? leaders[0] : nil }
+    /// People who haven't voted, named or not.
+    var waitingCount: Int { waitingOn.count + (otherWaitingCount ?? 0) }
+    /// The leader can't be caught by the votes still to come.
+    var isDecided: Bool {
+        guard let leader = leadingOption else { return false }
+        let runnerUp = options.filter { $0.id != leader.id }.map(\.voteCount).max() ?? 0
+        return leader.voteCount > runnerUp + waitingCount
+    }
+    /// You're going to the locked place: the organizer, or you said you're in.
+    var viewerGoing: Bool { status == .locked && plan?.viewerIn == true }
 }
 
 struct GroupOption: Codable, Hashable, Identifiable {

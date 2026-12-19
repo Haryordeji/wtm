@@ -39,7 +39,7 @@ struct NewGroupVoteView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Friday drinks", text: $title)
+                    TextField("\(Date.now.formatted(.dateTime.weekday(.wide))) drinks", text: $title)
                         .submitLabel(.done)
                 } header: {
                     Text("Name it (optional)")
@@ -53,11 +53,15 @@ struct NewGroupVoteView: View {
                             Label(whereLabel, systemImage: areaSlug.isEmpty ? "location" : "mappin.and.ellipse")
                                 .foregroundStyle(Color.primary)
                             Spacer()
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel))
                         }
                     }
                 } header: {
                     Text("Meet around")
+                } footer: {
+                    if areaSlug.isEmpty && canUseLocation {
+                        Text("WTM uses your neighborhood. Nobody sees where you are.")
+                    }
                 }
 
                 Section {
@@ -65,7 +69,7 @@ struct NewGroupVoteView: View {
                         ProgressView().frame(maxWidth: .infinity)
                     } else if friends.isEmpty {
                         Text("No friends on WTM yet. That's fine: share the link and everyone votes from it.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.wtmSecondary)
                     } else {
                         ForEach(friends) { friend in
                             Button {
@@ -140,18 +144,20 @@ struct NewGroupVoteView: View {
                 "title": title.trimmingCharacters(in: .whitespaces).isEmpty ? nil : title.trimmingCharacters(in: .whitespaces),
                 "memberIds": Array(invited),
             ]
+            // "Near me" sends the location in the header only (D-012): the server
+            // picks the nearest neighborhood and stores only that.
+            var here: CLLocationCoordinate2D?
             if !areaSlug.isEmpty {
                 body["area"] = areaSlug
             } else if let fix = await location.currentLocation() {
-                body["latitude"] = (fix.coordinate.latitude * 1000).rounded() / 1000
-                body["longitude"] = (fix.coordinate.longitude * 1000).rounded() / 1000
+                here = fix.coordinate
             } else {
                 errorMessage = "Choose a neighborhood to meet around."
                 showingAreaPicker = true
                 return
             }
             do {
-                let response: GroupPickResponse = try await APIClient.shared.send("POST", "picks", body: body)
+                let response: GroupPickResponse = try await APIClient.shared.send("POST", "picks", body: body, near: here)
                 created = response.pick
                 session.noteChange()
             } catch {

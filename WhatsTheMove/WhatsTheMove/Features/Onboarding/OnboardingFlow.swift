@@ -63,7 +63,7 @@ private struct StepScaffold<Content: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text(message)
                         .font(.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.wtmSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 content

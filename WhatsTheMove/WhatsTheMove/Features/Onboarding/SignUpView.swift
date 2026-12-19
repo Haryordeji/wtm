@@ -49,7 +49,7 @@ struct SignUpView: View {
 
             Section {
                 HStack(spacing: 2) {
-                    Text("@").foregroundStyle(.secondary)
+                    Text("@").foregroundStyle(Color.wtmSecondary)
                     TextField("username", text: $handle)
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)

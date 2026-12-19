@@ -29,7 +29,7 @@ struct WelcomeView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Text("Picks that fit you and your friends, with the reason each one fits. Decide together with one link.")
                             .font(.title3)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.wtmSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -71,7 +71,7 @@ private struct SamplePick: View {
                     .font(.venueName(.title3))
                 Text("Cocktail bar · East Village · 6 min walk")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.wtmSecondary)
             }
             VStack(alignment: .leading, spacing: Space.s) {
                 ReasonRow(reason: Reason(kind: "friends_going", text: "Maya is going tonight"))
@@ -83,7 +83,7 @@ private struct SamplePick: View {
         .overlay(alignment: .topTrailing) {
             Text("Example")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.wtmSecondary)
                 .padding(Space.m)
         }
         .accessibilityElement(children: .combine)

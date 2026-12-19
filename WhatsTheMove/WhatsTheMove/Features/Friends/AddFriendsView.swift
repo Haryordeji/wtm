@@ -41,7 +41,7 @@ struct AddFriendsView: View {
                             Avatar(name: user.firstName, size: 40)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(user.firstName) \(user.lastName)").font(.body)
-                                Text(subtitle(user)).font(.subheadline).foregroundStyle(.secondary)
+                                Text(subtitle(user)).font(.subheadline).foregroundStyle(Color.wtmSecondary)
                             }
                             .accessibilityElement(children: .combine)
                             Spacer()
@@ -84,9 +84,9 @@ struct AddFriendsView: View {
                 .buttonStyle(.primaryCompact)
                 .disabled(working == user.id)
         case .requestSent:
-            Text("Requested").font(.subheadline).foregroundStyle(.secondary)
+            Text("Requested").font(.subheadline).foregroundStyle(Color.wtmSecondary)
         case .friends:
-            Text("Friends").font(.subheadline).foregroundStyle(.secondary)
+            Text("Friends").font(.subheadline).foregroundStyle(Color.wtmSecondary)
         case .me, .blocked:
             EmptyView()
         }

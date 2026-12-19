@@ -16,7 +16,7 @@ struct EditVibesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.l) {
                 Text("These shape your picks along with the places you rate.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.wtmSecondary)
                 if let vibes = session.meta?.vibes {
                     FlowLayout {
                         ForEach(vibes) { vibe in

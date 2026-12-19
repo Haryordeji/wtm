@@ -22,6 +22,8 @@ struct FriendsView: View {
     @State private var path = NavigationPath()
     /// "I'm in" while you're committed elsewhere tonight: ask before switching.
     @State private var pendingJoin: PendingJoin?
+    /// Leaving a friend's plan asks first: one tap shouldn't undo "I'm in".
+    @State private var pendingLeave: Plan?
     @State private var reminderOffer: ReminderOffer?
     @State private var actionError: String?
 
@@ -77,6 +79,17 @@ struct FriendsView: View {
                 Button("Keep \(pending.current.venue.name)", role: .cancel) {}
             } message: { pending in
                 Text(PlanActions.switchMessage(from: pending.current))
+            }
+            .confirmationDialog(
+                pendingLeave.map { "Leave \($0.owner.firstName)'s plan?" } ?? "",
+                isPresented: Binding(get: { pendingLeave != nil }, set: { if !$0 { pendingLeave = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingLeave
+            ) { plan in
+                Button("Leave plan", role: .destructive) { leave(plan) }
+                Button("Stay in", role: .cancel) {}
+            } message: { plan in
+                Text("\(plan.owner.firstName) will see you're not coming to \(plan.venue.name).")
             }
             .alert("Couldn't update the plan", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -140,7 +153,7 @@ struct FriendsView: View {
                 if home.plans.isEmpty {
                     Text("No plans yet tonight. Open any place and tap \u{201C}I'm going tonight\u{201D} to let friends know.")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.wtmSecondary)
                 } else {
                     ForEach(home.plans) { plan in
                         PlanRow(plan: plan, isWorking: joining == plan.id, open: { path.append(plan.venue) }) { toggleJoin(plan) }
@@ -151,7 +164,8 @@ struct FriendsView: View {
             }
 
             Section {
-                ForEach(home.picks.filter(\.isCurrent)) { pick in
+                // Tonight's votes: still voting, decided, or called off.
+                ForEach(home.picks) { pick in
                     NavigationLink {
                         GroupVoteView(pickId: pick.id, initial: pick)
                     } label: {
@@ -165,20 +179,6 @@ struct FriendsView: View {
                 }
             } header: {
                 Text("Group votes")
-            }
-
-            // Finished votes, apart from the ones still deciding.
-            let past = home.picks.filter { !$0.isCurrent }
-            if !past.isEmpty {
-                Section("Earlier") {
-                    ForEach(past) { pick in
-                        NavigationLink {
-                            GroupVoteView(pickId: pick.id, initial: pick)
-                        } label: {
-                            GroupVoteRow(pick: pick)
-                        }
-                    }
-                }
             }
 
             if !home.favorites.isEmpty {
@@ -212,18 +212,12 @@ struct FriendsView: View {
     }
 
     private func toggleJoin(_ plan: Plan) {
+        if plan.viewerJoined {
+            pendingLeave = plan
+            return
+        }
         joining = plan.id
         Task {
-            if plan.viewerJoined {
-                defer { joining = nil }
-                do {
-                    try await PlanActions.release(plan)
-                    session.noteChange()
-                } catch {
-                    actionError = APIError.from(error).message
-                }
-                return
-            }
             // One commitment per night: ask before leaving another plan.
             if let current = await PlanActions.current(), current.id != plan.id, current.venue.id != plan.venue.id {
                 joining = nil
@@ -234,12 +228,26 @@ struct FriendsView: View {
         }
     }
 
+    private func leave(_ plan: Plan) {
+        joining = plan.id
+        Task {
+            defer { joining = nil }
+            do {
+                try await PlanActions.release(plan)
+                session.noteChange()
+            } catch {
+                actionError = APIError.from(error).message
+            }
+        }
+    }
+
     private func join(_ plan: Plan, replacing old: Plan?) async {
         joining = plan.id
         defer { joining = nil }
         do {
-            if let old { try await PlanActions.release(old) }
+            // The server swaps your commitment in one step (D-026).
             try await APIClient.shared.send("POST", "plans/\(plan.id)/join")
+            PlanActions.replaced(old)
             session.noteChange()
             reminderOffer = await CheckInReminder.scheduleOrOffer(venueId: plan.venue.id, venueName: plan.venue.name)
         } catch {
@@ -264,7 +272,10 @@ struct PlanRow: View {
     }
 
     private var joinedLine: String? {
-        var names = plan.joined.map(\.firstName)
+        // You read as "you", listed first.
+        let myId = session.me?.id
+        var names = plan.joined.filter { $0.id != myId }.map(\.firstName)
+        if plan.joined.contains(where: { $0.id == myId }) { names.insert("you", at: 0) }
         if plan.otherJoinCount > 0 { names.append("\(plan.otherJoinCount) more") }
         return names.isEmpty ? nil : "With \(Format.names(names))"
     }
@@ -283,14 +294,16 @@ struct PlanRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(lead)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.wtmSecondary)
                     Text(plan.venue.name)
                         .font(.venueName(.headline))
                     if let note = plan.note, !note.isEmpty {
                         Text(note).font(.subheadline).italic()
                     }
+                    // So nobody says "I'm in" to a place that's closed.
+                    HoursText(hours: plan.hours)
                     if let joinedLine {
-                        Text(joinedLine).font(.footnote).foregroundStyle(.secondary)
+                        Text(joinedLine).font(.footnote).foregroundStyle(Color.wtmSecondary)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -301,13 +314,15 @@ struct PlanRow: View {
                     if plan.viewerJoined {
                         Button(action: toggleJoin) {
                             Label("You're in", systemImage: "checkmark")
+                                .lineLimit(1)
+                                .fixedSize()
                         }
                         .buttonStyle(.primaryCompact)
                         .disabled(isWorking)
                         .accessibilityHint("Leaves this plan")
                     } else {
                         Button(action: toggleJoin) {
-                            Text("I'm in").frame(minWidth: 44)
+                            Text("I'm in").lineLimit(1).fixedSize().frame(minWidth: 44)
                         }
                         .buttonStyle(.secondary)
                         .disabled(isWorking)
@@ -326,13 +341,15 @@ private struct GroupVoteRow: View {
     let pick: GroupPick
 
     private var detail: String {
-        let day = pick.expiresAt.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let place = pick.lockedOption?.venue.name ?? "the pick"
         switch pick.status {
-        case .locked: return pick.isCurrent ? "Going to \(pick.lockedOption?.venue.name ?? "the pick")" : "Went to \(pick.lockedOption?.venue.name ?? "the pick"), \(day)"
-        case .cancelled: return "Cancelled, \(day)"
-        case .expired: return "Ended \(day)"
+        // "Going" only if you are: the organizer, or you said you're in.
+        case .locked: return pick.viewerGoing ? "Going to \(place)" : "Locked: \(place)"
+        case .cancelled: return "Cancelled"
+        case .expired: return "Ended"
         case .voting:
             if let leading = pick.leadingOption { return "\(leading.venue.name) is ahead" }
+            if pick.leaders.count > 1 { return "Tied: \(Format.names(pick.leaders.map(\.venue.name)))" }
             return pick.myVoteOptionId == nil ? "Waiting for your vote" : "Waiting for votes"
         }
     }
@@ -340,9 +357,9 @@ private struct GroupVoteRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(pick.displayTitle).font(.headline)
-            Text([pick.anchorLabel, detail].compactMap { $0 }.joined(separator: " · "))
+            Text([pick.creator.isMe ? nil : "Started by \(pick.creator.firstName)", pick.anchorLabel, detail].compactMap { $0 }.joined(separator: " · "))
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.wtmSecondary)
         }
         .padding(.vertical, 2)
     }
@@ -356,7 +373,7 @@ private struct FavoriteRow: View {
             Text(pick.venue.name).font(.venueName(.headline))
             Text([pick.venue.kindAndPlace, Format.howFar(walk: pick.walkMinutes, meters: pick.distanceMeters)].compactMap { $0 }.joined(separator: " · "))
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.wtmSecondary)
             if let reason = pick.reasons.first(where: \.isSocial) ?? pick.reasons.first {
                 HStack(spacing: Space.s) {
                     if reason.isSocial, !pick.social.people.isEmpty {

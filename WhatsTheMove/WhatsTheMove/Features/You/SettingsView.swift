@@ -60,6 +60,7 @@ struct SettingsView: View {
             Section {
                 Button("Sign out") { confirmingSignOut = true }
                 Button("Delete account", role: .destructive) { showingDelete = true }
+                    .foregroundStyle(Color.wtmError)
             }
         }
         .navigationTitle("Settings")
@@ -108,7 +109,7 @@ struct BlockedPeopleView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(person.fullName)
-                        Text("@\(person.handle)").font(.subheadline).foregroundStyle(.secondary)
+                        Text("@\(person.handle)").font(.subheadline).foregroundStyle(Color.wtmSecondary)
                     }
                     Spacer()
                     Button("Unblock") { unblock(person) }

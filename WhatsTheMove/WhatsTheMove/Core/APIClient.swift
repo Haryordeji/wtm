@@ -82,8 +82,8 @@ final class APIClient {
         return try decode(data)
     }
 
-    func send<T: Decodable>(_ method: String, _ path: String, body: JSONBody? = nil) async throws -> T {
-        let data = try await perform(method, path, query: [:], body: body, location: nil)
+    func send<T: Decodable>(_ method: String, _ path: String, body: JSONBody? = nil, near location: CLLocationCoordinate2D? = nil) async throws -> T {
+        let data = try await perform(method, path, query: [:], body: body, location: location)
         return try decode(data)
     }
 

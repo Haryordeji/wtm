@@ -71,7 +71,7 @@ struct PersonView: View {
                     Avatar(name: profile.user.firstName, size: 64)
                     VStack(alignment: .leading, spacing: Space.xs) {
                         Text(profile.user.fullName).font(.title2.weight(.semibold))
-                        Text("@\(profile.user.handle)").foregroundStyle(.secondary)
+                        Text("@\(profile.user.handle)").foregroundStyle(Color.wtmSecondary)
                     }
                 }
                 .padding(.vertical, Space.s)
@@ -100,18 +100,18 @@ struct PersonView: View {
                 }
                 if activity.loved.isEmpty && activity.saved.isEmpty {
                     Section {
-                        Text("No places yet.").foregroundStyle(.secondary)
+                        Text("No places yet.").foregroundStyle(Color.wtmSecondary)
                     }
                 }
             } else if profile.relationship == .friends && profile.activityPrivate == true {
                 Section {
                     Label("\(profile.user.firstName) keeps their places private.", systemImage: "lock")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.wtmSecondary)
                 }
             } else if profile.relationship != .friends && profile.relationship != .me {
                 Section {
                     Label("Places are shared with friends only.", systemImage: "lock")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.wtmSecondary)
                 }
             }
         }
@@ -123,7 +123,7 @@ struct PersonView: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(venue.name).font(.venueName(.headline))
-                Text(venue.kindAndPlace).font(.subheadline).foregroundStyle(.secondary)
+                Text(venue.kindAndPlace).font(.subheadline).foregroundStyle(Color.wtmSecondary)
             }
         }
     }
@@ -136,9 +136,9 @@ struct PersonView: View {
         case .requestReceived:
             Button("Accept friend request") { accept(profile) }.disabled(working)
         case .requestSent:
-            Button("Cancel request", role: .destructive) { remove() }.disabled(working)
+            Button("Cancel request", role: .destructive) { remove() }.foregroundStyle(Color.wtmError).disabled(working)
         case .friends:
-            Label("Friends", systemImage: "checkmark").foregroundStyle(.secondary)
+            Label("Friends", systemImage: "checkmark").foregroundStyle(Color.wtmSecondary)
         case .me, .blocked:
             EmptyView()
         }

@@ -22,6 +22,14 @@ enum PlanActions {
         CheckInReminder.cancel(venueId: plan.venue.id)
     }
 
+    /// After making or joining a plan: the server has already released what you
+    /// had (it holds one commitment per night, in one transaction), so only its
+    /// reminder is left to cancel. Releasing first could leave you with nothing
+    /// if the new request failed.
+    static func replaced(_ old: Plan?) {
+        if let old { CheckInReminder.cancel(venueId: old.venue.id) }
+    }
+
     /// "You're going to bOb Bar, and Maya is in. Switching cancels that plan."
     static func switchMessage(from plan: Plan) -> String {
         if plan.isMine {

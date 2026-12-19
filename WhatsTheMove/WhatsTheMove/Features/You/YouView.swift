@@ -30,7 +30,7 @@ struct YouView: View {
                             Avatar(name: me.firstName, size: 56)
                             VStack(alignment: .leading, spacing: Space.xs) {
                                 Text("\(me.firstName) \(me.lastName)").font(.title3.weight(.semibold))
-                                Text("@\(me.handle)").foregroundStyle(.secondary)
+                                Text("@\(me.handle)").foregroundStyle(Color.wtmSecondary)
                             }
                         }
                         .padding(.vertical, Space.xs)
@@ -38,7 +38,7 @@ struct YouView: View {
                             EditVibesView()
                         } label: {
                             VStack(alignment: .leading, spacing: Space.xs) {
-                                Text("Your kind of night").font(.subheadline).foregroundStyle(.secondary)
+                                Text("Your kind of night").font(.subheadline).foregroundStyle(Color.wtmSecondary)
                                 Text(me.vibes.isEmpty ? "Not set" : me.vibes.map { session.meta?.vibeLabel($0) ?? $0 }.joined(separator: ", "))
                             }
                         }
@@ -49,7 +49,7 @@ struct YouView: View {
                     if let lists {
                         listRows(lists)
                     } else if let error {
-                        Label(error.message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                        Label(error.message, systemImage: "exclamationmark.triangle").foregroundStyle(Color.wtmSecondary)
                         Button("Try again") { Task { await load() } }
                     } else {
                         ProgressView().frame(maxWidth: .infinity)
@@ -114,7 +114,7 @@ struct YouView: View {
     private func emptyRow(_ title: String, _ message: String) -> some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             Text(title).font(.headline)
-            Text(message).font(.subheadline).foregroundStyle(.secondary)
+            Text(message).font(.subheadline).foregroundStyle(Color.wtmSecondary)
         }
         .padding(.vertical, Space.s)
     }
@@ -154,7 +154,7 @@ struct VenueListRow: View {
                 Text([venue.kindAndPlace, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
             }
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.wtmSecondary)
         }
         .padding(.vertical, 2)
     }

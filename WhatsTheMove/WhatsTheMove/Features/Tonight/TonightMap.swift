@@ -2,8 +2,8 @@
 //  TonightMap.swift
 //  WhatsTheMove
 //
-//  The top ten picks on a map, numbered in ranking order like the list. Tap a
-//  pin to see the pick, with its reasons and friends; tap the card to open it.
+//  The top ten picks on a map, numbered in the list's order. Tap a pin to see
+//  the pick, with its number, reasons and friends; tap the card to open it.
 //
 
 import SwiftUI
@@ -30,7 +30,7 @@ struct TonightMap: View {
             if showsUser { UserAnnotation() }
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, pick in
                 Marker(pick.venue.name, monogram: Text("\(index + 1)"), coordinate: pick.venue.coordinate)
-                    .tint(Color.wtmFill)
+                    .tint(Color.wtmPin)
                     .tag(pick.id)
             }
         }
@@ -41,7 +41,7 @@ struct TonightMap: View {
         }
         .safeAreaInset(edge: .bottom) {
             if let selected, let index = picks.firstIndex(of: selected) {
-                Button { open(selected) } label: { PickCard(pick: selected, showsWalk: showsWalk) }
+                Button { open(selected) } label: { PickCard(pick: selected, showsWalk: showsWalk, rank: index + 1) }
                     .buttonStyle(.plain)
                     .padding(.horizontal, Space.l)
                     .padding(.bottom, Space.s)

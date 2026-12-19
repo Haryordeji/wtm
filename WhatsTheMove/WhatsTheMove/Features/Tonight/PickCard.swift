@@ -17,6 +17,8 @@ struct PickCard: View {
     var style: Style = .standard
     /// Walk times only mean something from where you are, not from an area's center.
     var showsWalk = true
+    /// On the map: the pin's number, so card and pin read as one.
+    var rank: Int?
 
     private var reasonLimit: Int {
         switch style {
@@ -29,7 +31,7 @@ struct PickCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: style == .compact ? Space.s : Space.m) {
             VStack(alignment: .leading, spacing: Space.xs) {
-                Text(pick.venue.name)
+                Text(rank.map { "\($0) · \(pick.venue.name)" } ?? pick.venue.name)
                     .font(.venueName(style == .top ? .title2 : style == .compact ? .headline : .title3))
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
@@ -67,10 +69,10 @@ struct PickCard: View {
     /// 11pm, is full strength.
     private var metaLine: Text {
         let place = pick.venue.kindAndPlace
-        let base = Text(place).foregroundStyle(.secondary)
+        let base = Text(place).foregroundStyle(Color.wtmSecondary)
         guard showsWalk, let walk = Format.howFar(walk: pick.walkMinutes, meters: pick.distanceMeters) else { return base }
         let walkText = Text(walk).foregroundStyle(.primary)
-        return place.isEmpty ? walkText : base + Text(" · ").foregroundStyle(.secondary) + walkText
+        return place.isEmpty ? walkText : base + Text(" · ").foregroundStyle(Color.wtmSecondary) + walkText
     }
 
     /// Shown while the first picks load, without layout jumps.

@@ -36,6 +36,8 @@ struct VenueDetailView: View {
     @State private var actionError: String?
     /// Your other commitment tonight, while we ask whether to switch.
     @State private var pendingSwitch: Plan?
+    /// Cancelling a plan friends joined asks first: they'll see it's off.
+    @State private var pendingCancel: Plan?
     @State private var reminderOffer: ReminderOffer?
 
     var body: some View {
@@ -86,7 +88,25 @@ struct VenueDetailView: View {
         } message: { old in
             Text(PlanActions.switchMessage(from: old))
         }
+        .confirmationDialog(
+            "Cancel your plan?",
+            isPresented: Binding(get: { pendingCancel != nil }, set: { if !$0 { pendingCancel = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingCancel
+        ) { plan in
+            Button("Cancel plan", role: .destructive) { if let detail { cancelPlan(detail) } }
+            Button("Keep plan", role: .cancel) {}
+        } message: { plan in
+            Text(Self.joinersLine(plan))
+        }
         .reminderOffer($reminderOffer)
+    }
+
+    /// "Maya joined it and will see it's off."
+    private static func joinersLine(_ plan: Plan) -> String {
+        var names = plan.joined.map(\.firstName)
+        if plan.otherJoinCount > 0 { names.append("\(plan.otherJoinCount) more") }
+        return "\(Format.names(names)) joined it and will see it's off."
     }
 
     /// The name and basics from the list, so opening a place never shows a blank screen.
@@ -100,7 +120,7 @@ struct VenueDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text(venue.kindAndPlace)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.wtmSecondary)
                 }
                 ProgressView().frame(maxWidth: .infinity)
             }
@@ -121,7 +141,7 @@ struct VenueDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text([detail.venue.kindAndPlace, Format.howFar(walk: detail.walkMinutes, meters: detail.distanceMeters)].compactMap { $0 }.joined(separator: " · "))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.wtmSecondary)
                     HoursText(hours: detail.hours)
                 }
 
@@ -148,7 +168,7 @@ struct VenueDetailView: View {
                                     Text(tag.label)
                                     Spacer()
                                     Text("\(tag.count) \(tag.count == 1 ? "person" : "people")")
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.wtmSecondary)
                                 }
                                 .font(.subheadline)
                                 .accessibilityElement(children: .combine)
@@ -164,7 +184,7 @@ struct VenueDetailView: View {
                 Link(destination: AppConfig.attributionURL) {
                     Text(detail.attribution)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.wtmSecondary)
                 }
                 .padding(.top, Space.s)
             }
@@ -194,12 +214,29 @@ struct VenueDetailView: View {
                         .foregroundStyle(.tint)
                     Button("Directions") { openDirections(detail.venue) }
                         .buttonStyle(.primary)
-                    Button("Cancel plan", role: .destructive) { cancelPlan(detail) }
+                    Button("Cancel plan", role: .destructive) { askToCancel(detail) }
                         .font(.subheadline)
+                        .foregroundStyle(Color.wtmError)
                         .frame(minHeight: 44)
                         .disabled(planWorking)
                 }
+            } else if detail.openTonight == false {
+                // Don't offer a plan for a place that won't be open tonight.
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Label("Closed tonight", systemImage: "moon.zzz")
+                        .font(.headline)
+                    HoursText(hours: detail.hours)
+                    Text("Save it for another night.")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.wtmSecondary)
+                }
+                .accessibilityElement(children: .combine)
             } else {
+                if closesBeforeArrival(detail) {
+                    Label("Closes before you'd get there", systemImage: "clock.badge.exclamationmark")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.wtmSoon)
+                }
                 ProgressButton(title: "I'm going tonight", isWorking: planWorking) { makePlan(detail) }
             }
 
@@ -223,6 +260,13 @@ struct VenueDetailView: View {
                 Text(actionError).font(.footnote).foregroundStyle(Color.wtmError)
             }
         }
+        .sensoryFeedback(.success, trigger: detail.viewer.planned) { _, planned in planned }
+    }
+
+    /// Closing soon, and sooner than the walk there plus a little time inside.
+    private func closesBeforeArrival(_ detail: VenueDetail) -> Bool {
+        guard detail.hours.state == .closingSoon, let left = detail.hours.minutesUntilChange, let walk = detail.walkMinutes else { return false }
+        return left < walk + 15
     }
 
     @ToolbarContentBuilder
@@ -275,7 +319,7 @@ struct VenueDetailView: View {
             VStack(alignment: .leading, spacing: Space.s) {
                 Text("We don't know this place's hours, so we never say it's open.")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.wtmSecondary)
                 Button("I know the hours") { showingReport = true }
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
@@ -317,7 +361,7 @@ struct VenueDetailView: View {
         Button(action: action) {
             HStack(spacing: Space.m) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.caption).foregroundStyle(.secondary)
+                    Text(title).font(.caption).foregroundStyle(Color.wtmSecondary)
                     Text(value).font(.subheadline).foregroundStyle(.tint).multilineTextAlignment(.leading)
                 }
                 Spacer()
@@ -334,7 +378,8 @@ struct VenueDetailView: View {
     private func load() async {
         do {
             let here = await location.currentLocation(maxAge: 600)?.coordinate
-            detail = try await APIClient.shared.get("venues/\(venueId)", near: here)
+            // surface and requestId tie this open to the list it came from (quality report).
+            detail = try await APIClient.shared.get("venues/\(venueId)", query: ["surface": surface.rawValue, "requestId": requestId], near: here)
             error = nil
         } catch is CancellationError {
         } catch {
@@ -383,11 +428,9 @@ struct VenueDetailView: View {
         planWorking = true
         defer { planWorking = false }
         do {
-            // The server replaces your own plan; a friend's plan you joined is left here.
-            if let old {
-                if old.isMine { CheckInReminder.cancel(venueId: old.venue.id) } else { try await PlanActions.release(old) }
-            }
+            // The server releases whatever you had in the same step (D-026).
             let response: PlanResponse = try await APIClient.shared.send("POST", "plans", body: ["venueId": venueId, "surface": surface.rawValue, "requestId": requestId])
+            PlanActions.replaced(old)
             var viewer = detail.viewer
             viewer.planned = true
             viewer.planId = response.plan.id
@@ -396,6 +439,19 @@ struct VenueDetailView: View {
             reminderOffer = await CheckInReminder.scheduleOrOffer(venueId: venueId, venueName: detail.venue.name)
         } catch {
             actionError = APIError.from(error).message
+        }
+    }
+
+    private func askToCancel(_ detail: VenueDetail) {
+        planWorking = true
+        Task {
+            let plan = await PlanActions.current()
+            planWorking = false
+            if let plan, plan.isMine, !plan.joined.isEmpty || plan.otherJoinCount > 0 {
+                pendingCancel = plan
+            } else {
+                cancelPlan(detail)
+            }
         }
     }
 
@@ -534,8 +590,8 @@ private struct FriendsAtVenue: View {
                         Avatar(name: row.person.firstName, size: 32)
                         Text(row.person.firstName).font(.body).foregroundStyle(.primary)
                         Spacer()
-                        Text(row.status).font(.subheadline).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        Text(row.status).font(.subheadline).foregroundStyle(Color.wtmSecondary)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel))
                     }
                     .padding(.vertical, Space.s)
                     .contentShape(.rect)
@@ -549,7 +605,7 @@ private struct FriendsAtVenue: View {
                     Image(systemName: "person.3.fill")
                         .foregroundStyle(.tint)
                         .frame(width: 32)
-                    Text("\(count) friends of friends like it")
+                    Text("\(count) \(count == 1 ? "friend of a friend likes" : "friends of friends like") it")
                         .font(.subheadline)
                 }
                 .padding(.vertical, Space.s)

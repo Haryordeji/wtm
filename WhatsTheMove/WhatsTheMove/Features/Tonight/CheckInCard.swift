@@ -29,7 +29,7 @@ struct CheckInCard: View {
                 }
                 Button("Didn't go") { skip() }
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.wtmSecondary)
                     .frame(minHeight: 44)
                     .contentShape(.rect)
             } else if let venueTags = session.meta?.venueTags {

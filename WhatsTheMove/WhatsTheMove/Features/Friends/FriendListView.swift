@@ -45,7 +45,7 @@ struct FriendListView: View {
                 Avatar(name: entry.user.firstName, size: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.user.fullName)
-                    Text("@\(entry.user.handle)").font(.subheadline).foregroundStyle(.secondary)
+                    Text("@\(entry.user.handle)").font(.subheadline).foregroundStyle(Color.wtmSecondary)
                 }
             }
         }
@@ -81,7 +81,7 @@ struct FriendRequestsView: View {
                         Text(entry.user.fullName)
                         Text(entry.mutualCount > 0 ? "@\(entry.user.handle) · \(entry.mutualCount) mutual" : "@\(entry.user.handle)")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.wtmSecondary)
                     }
                     .accessibilityElement(children: .combine)
                     Spacer()

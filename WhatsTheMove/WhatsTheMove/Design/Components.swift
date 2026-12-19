@@ -255,7 +255,7 @@ struct HoursText: View {
         case .open: return .wtmOpen
         case .closingSoon: return .wtmSoon
         case .closed: return .wtmClosed
-        case .opensLater, .unknown: return .secondary
+        case .opensLater, .unknown: return .wtmSecondary
         }
     }
 }
@@ -298,10 +298,10 @@ struct NoticeBar: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-            Image(systemName: systemImage).foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(systemName: systemImage).foregroundStyle(Color.wtmSecondary).accessibilityHidden(true)
             Text(text)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.wtmSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
