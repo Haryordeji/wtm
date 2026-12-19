@@ -262,7 +262,10 @@ async function main() {
   const swaps = await Promise.all([o0, o1].map((optionId) => call('POST', `/api/v1/picks/${near.json.pick.id}/reroll`, you.token, { optionId })));
   const swapped = await call('GET', `/api/v1/picks/${near.json.pick.id}`, you.token);
   expect(swaps.every((r) => r.status === 200) && new Set(swapped.json.pick.options.map((o: any) => o.venue.id)).size === 3, `two swaps at once bring two different places -> ${swaps.map((r) => r.status)}`);
-  const locks = await Promise.all([o0, o1].map((optionId) => call('POST', `/api/v1/picks/${near.json.pick.id}/lock`, you.token, { optionId })));
+  // Both votes are around the East Village: lock two options that aren't the
+  // first vote's place, so whichever wins replaces that plan.
+  const [l0, l1] = swapped.json.pick.options.filter((o: any) => o.venue.id !== lockedPlan.venue.id).map((o: any) => o.id);
+  const locks = await Promise.all([l0, l1].map((optionId) => call('POST', `/api/v1/picks/${near.json.pick.id}/lock`, you.token, { optionId })));
   expect(locks.map((r) => r.status).sort().join() === '200,409', `two locks at once: one wins -> ${locks.map((r) => r.status)}`);
   // That lock replaced the plan the first vote became: its result is off, and
   // members and link voters are told, never where the organizer went instead.
