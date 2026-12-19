@@ -1,0 +1,39 @@
+//
+//  DebugLaunch.swift
+//  WhatsTheMove
+//
+//  Debug builds only: launch arguments that sign in and open a screen, so every
+//  state can be screenshotted from the command line. UserDefaults reads
+//  "-key value" launch arguments automatically. Example:
+//    xcrun simctl launch booted com.ayo.WhatsTheMove -apiBaseURL http://localhost:3001 \
+//      -wtmDevToken "$(cat token)" -wtmTab friends -wtmVenue <id> -wtmSheet groupVote
+//  Compiled out of release builds.
+//
+
+import Foundation
+
+#if DEBUG
+enum DebugLaunch {
+    private static var defaults: UserDefaults { .standard }
+
+    /// A token for a local dev account, saved as if the user had signed in.
+    static var token: String? { defaults.string(forKey: "wtmDevToken") }
+    static var tab: AppTab? {
+        switch defaults.string(forKey: "wtmTab") {
+        case "tonight": return .tonight
+        case "friends": return .friends
+        case "you": return .you
+        default: return nil
+        }
+    }
+    static var venueId: String? { defaults.string(forKey: "wtmVenue") }
+    static var pickId: String? { defaults.string(forKey: "wtmPick") }
+    /// groupVote, area, rate, report, settings
+    static var sheet: String? { defaults.string(forKey: "wtmSheet") }
+    static var showsMap: Bool { defaults.bool(forKey: "wtmMap") }
+    /// Signed out: "signUp" or "signIn" opens that screen.
+    static var welcomeRoute: String? { defaults.string(forKey: "wtmWelcome") }
+    /// Onboarding: "location" or "favorites" starts at that step.
+    static var onboardingStep: String? { defaults.string(forKey: "wtmOnboarding") }
+}
+#endif

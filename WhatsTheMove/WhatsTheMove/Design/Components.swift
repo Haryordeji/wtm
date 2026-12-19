@@ -1,0 +1,328 @@
+//
+//  Components.swift
+//  WhatsTheMove
+//
+//  The small pieces every screen shares: buttons, chips, avatars, reasons,
+//  hours, and the loading / empty / error states.
+//
+
+import SwiftUI
+
+// MARK: - Buttons
+
+/// The one primary action on a screen: brand fill, dark text. The compact
+/// form is for a row's own action ("Add", "Accept"): same colors, a capsule.
+struct PrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    var compact = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(compact ? .subheadline.weight(.semibold) : .headline)
+            .frame(maxWidth: compact ? nil : .infinity, minHeight: compact ? 44 : 50)
+            .padding(.horizontal, Space.l)
+            .foregroundStyle(isEnabled ? Color.wtmOnFill : Color.secondary)
+            .background(isEnabled ? Color.wtmFill : Color(.tertiarySystemFill), in: compact ? AnyShape(.capsule) : AnyShape(.rect(cornerRadius: Radius.control, style: .continuous)))
+            .contentShape(.rect)
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.spring(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == PrimaryButtonStyle {
+    static var primary: PrimaryButtonStyle { PrimaryButtonStyle() }
+    static var primaryCompact: PrimaryButtonStyle { PrimaryButtonStyle(compact: true) }
+}
+
+/// Secondary actions ("I'm in", "Vote for this"): gray fill and the normal text
+/// color, which passes contrast everywhere and keeps orange for the one
+/// primary action on a screen.
+struct SecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    var fullWidth = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, Space.l)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44)
+            .background(Color(.secondarySystemFill), in: .capsule)
+            .contentShape(.capsule)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
+            .animation(.spring(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == SecondaryButtonStyle {
+    static var secondary: SecondaryButtonStyle { SecondaryButtonStyle() }
+    static var secondaryWide: SecondaryButtonStyle { SecondaryButtonStyle(fullWidth: true) }
+}
+
+/// A primary button that shows progress while its action runs.
+struct ProgressButton: View {
+    let title: String
+    var isWorking: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Text(title).opacity(isWorking ? 0 : 1)
+                if isWorking { ProgressView().tint(Color.wtmOnFill) }
+            }
+        }
+        .buttonStyle(.primary)
+        .disabled(isWorking)
+        .accessibilityLabel(isWorking ? "\(title), working" : title)
+    }
+}
+
+// MARK: - Chips
+
+struct Chip: View {
+    let title: String
+    var systemImage: String?
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Space.xs) {
+                if let systemImage { Image(systemName: systemImage).imageScale(.small) }
+                Text(title)
+            }
+            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+            .padding(.horizontal, Space.m)
+            .frame(minHeight: 36)
+            .foregroundStyle(isSelected ? Color.wtmOnFill : Color.primary)
+            .background(isSelected ? Color.wtmFill : Color(.tertiarySystemFill), in: .capsule)
+            .padding(.vertical, Space.xs) // 44 pt tap target around the 36 pt capsule
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Lays out chips in rows that wrap.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = Space.s
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews: subviews, width: proposal.width ?? .infinity)
+        let height = rows.last.map { $0.y + $0.height } ?? 0
+        let width = rows.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = arrange(subviews: subviews, width: bounds.width)
+        for row in rows {
+            var x = bounds.minX
+            for index in row.indices {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: bounds.minY + row.y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+        }
+    }
+
+    private struct Row {
+        var indices: [Int] = []
+        var y: CGFloat = 0
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = [Row()]
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            let needed = rows[rows.count - 1].indices.isEmpty ? size.width : rows[rows.count - 1].width + spacing + size.width
+            if needed > width, !rows[rows.count - 1].indices.isEmpty {
+                let y = rows[rows.count - 1].y + rows[rows.count - 1].height + spacing
+                rows.append(Row(y: y))
+            }
+            var row = rows[rows.count - 1]
+            row.width = row.indices.isEmpty ? size.width : row.width + spacing + size.width
+            row.height = max(row.height, size.height)
+            row.indices.append(index)
+            rows[rows.count - 1] = row
+        }
+        return rows
+    }
+}
+
+// MARK: - People
+
+struct Avatar: View {
+    let name: String
+    var size: CGFloat = 32
+
+    var body: some View {
+        Text(String(name.prefix(1)).uppercased())
+            .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Self.color(for: name), in: .circle)
+            .accessibilityHidden(true)
+    }
+
+    /// A stable, muted color per name, dark enough for white text.
+    static func color(for name: String) -> Color {
+        let hash = name.unicodeScalars.reduce(UInt32(5381)) { ($0 &<< 5) &+ $0 &+ $1.value }
+        let hue = Double(hash % 360) / 360
+        return Color(hue: hue, saturation: 0.45, brightness: 0.45) // white initial stays above 4.5:1 for every hue
+    }
+}
+
+struct AvatarStack: View {
+    let names: [String]
+    var size: CGFloat = 24
+    var limit = 3
+
+    var body: some View {
+        HStack(spacing: -size * 0.3) {
+            ForEach(Array(names.prefix(limit).enumerated()), id: \.offset) { _, name in
+                Avatar(name: name, size: size)
+                    .overlay(Circle().stroke(Color.wtmCard, lineWidth: 2))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Venue bits
+
+struct ReasonRow: View {
+    let reason: Reason
+
+    var body: some View {
+        Label {
+            Text(reason.text)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+        } icon: {
+            Image(systemName: reason.symbol)
+                .font(.footnote)
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+        }
+        .labelStyle(ReasonLabelStyle())
+    }
+}
+
+private struct ReasonLabelStyle: LabelStyle {
+    // Grows with Dynamic Type so large icons never overlap the text.
+    @ScaledMetric(relativeTo: .subheadline) private var iconWidth: CGFloat = 18
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            configuration.icon.frame(width: iconWidth)
+            configuration.title
+        }
+    }
+}
+
+struct HoursText: View {
+    let hours: HoursStatus
+
+    var body: some View {
+        if !hours.text.isEmpty {
+            HStack(spacing: Space.xs) {
+                Image(systemName: symbol).imageScale(.small).accessibilityHidden(true)
+                Text(hours.text)
+            }
+            .font(.subheadline)
+            .foregroundStyle(color)
+        }
+    }
+
+    private var symbol: String {
+        switch hours.state {
+        case .open: return "clock"
+        case .closingSoon: return "clock.badge.exclamationmark"
+        case .opensLater: return "clock.arrow.circlepath"
+        case .closed: return "moon.zzz"
+        case .unknown: return "questionmark.circle"
+        }
+    }
+
+    private var color: Color {
+        switch hours.state {
+        case .open: return .wtmOpen
+        case .closingSoon: return .wtmSoon
+        case .closed: return .wtmClosed
+        case .opensLater, .unknown: return .secondary
+        }
+    }
+}
+
+// MARK: - States
+
+struct LoadingView: View {
+    var label = "Loading"
+
+    var body: some View {
+        ProgressView()
+            .controlSize(.large)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityLabel(label)
+    }
+}
+
+struct ErrorStateView: View {
+    let error: APIError
+    let retry: () async -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(error.code == "OFFLINE" ? "You're offline" : "Couldn't load this", systemImage: error.code == "OFFLINE" ? "wifi.slash" : "exclamationmark.triangle")
+        } description: {
+            Text(error.message)
+        } actions: {
+            Button("Try again") { Task { await retry() } }
+                .buttonStyle(.secondary)
+        }
+    }
+}
+
+/// A slim notice above content: degraded states like location off.
+struct NoticeBar: View {
+    let systemImage: String
+    let text: String
+    var actionTitle: String?
+    var action: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            Image(systemName: systemImage).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+        }
+        .padding(.horizontal, Space.l)
+        .padding(.vertical, Space.m)
+        .background(Color.wtmCard, in: .rect(cornerRadius: Radius.control, style: .continuous))
+    }
+}
+
+// MARK: - Helpers
+
+extension View {
+    /// A content block on the grouped page background.
+    func cardBackground(_ color: Color = .wtmCard) -> some View {
+        padding(Space.l)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(color, in: .rect(cornerRadius: Radius.card, style: .continuous))
+    }
+}

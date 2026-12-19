@@ -1,0 +1,511 @@
+//
+//  Models.swift
+//  WhatsTheMove
+//
+//  Types decoded from the API. Field names match the JSON exactly.
+//
+
+import Foundation
+import CoreLocation
+
+// MARK: - People
+
+/// Just enough to name someone in a reason or an avatar.
+struct PersonRef: Codable, Hashable, Identifiable {
+    let id: String
+    let firstName: String
+}
+
+struct Person: Codable, Hashable, Identifiable {
+    let id: String
+    let handle: String
+    let firstName: String
+    let lastName: String
+
+    var fullName: String { "\(firstName) \(lastName)" }
+}
+
+enum ActivityVisibility: String, Codable, CaseIterable {
+    case friends
+    case onlyMe = "private"
+}
+
+struct Me: Codable, Equatable {
+    let id: String
+    let handle: String
+    var firstName: String
+    var lastName: String
+    var vibes: [String]
+    var activityVisibility: ActivityVisibility
+    var onboarded: Bool
+    var savedCount: Int
+    var beenCount: Int
+}
+
+struct MeResponse: Codable { let user: Me }
+
+struct AuthResponse: Codable {
+    let token: String
+    let user: Me
+}
+
+enum Relationship: String, Codable {
+    case me = "self"
+    case friends
+    case requestSent = "request_sent"
+    case requestReceived = "request_received"
+    case none
+    case blocked
+}
+
+// MARK: - Venues
+
+struct Venue: Codable, Hashable, Identifiable {
+    let id: String
+    let name: String
+    let category: String
+    let categoryLabel: String
+    let neighborhood: String?
+    let address: String?
+    let latitude: Double
+    let longitude: Double
+    // Detail only
+    let borough: String?
+    let website: String?
+    let phone: String?
+    let features: [String]?
+
+    var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
+
+    /// "Wine bar · East Village". A plain "Bar" is left out when there's a
+    /// neighborhood to show: most places are bars, so it says nothing.
+    var kindAndPlace: String {
+        let kind = category == "bar" && neighborhood != nil ? nil : categoryLabel
+        return [kind, neighborhood].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+struct HoursStatus: Codable, Hashable {
+    enum State: String, Codable {
+        case open
+        case closingSoon = "closing_soon"
+        case opensLater = "opens_later"
+        case closed
+        case unknown
+    }
+
+    let state: State
+    let label: String?
+    let minutesUntilChange: Int?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        state = (try? container.decode(State.self, forKey: .state)) ?? .unknown
+        label = try container.decodeIfPresent(String.self, forKey: .label)
+        minutesUntilChange = try container.decodeIfPresent(Int.self, forKey: .minutesUntilChange)
+    }
+
+    /// Never claims a place is open when we don't know.
+    var text: String {
+        if let label { return label }
+        return state == .unknown ? "Hours unknown" : ""
+    }
+}
+
+struct Reason: Codable, Hashable {
+    let kind: String
+    let text: String
+    /// The vibe a taste reason is about ("wine"), for its icon.
+    var vibe: String? = nil
+
+    /// SF Symbol for the reason: what it's about, not a generic sparkle.
+    var symbol: String {
+        if kind.hasPrefix("feature_") { return Self.symbol(forVibe: String(kind.dropFirst("feature_".count))) }
+        switch kind {
+        case "friends_going", "own_planned", "distance": return "figure.walk"
+        case "friends_loved", "own_loved": return "heart.fill"
+        case "friends_saved", "own_saved": return "bookmark.fill"
+        case "similar": return "person.2.fill"
+        case "circle", "fits_everyone": return "person.3.fill"
+        case "groups": return "person.3.sequence.fill"
+        case "taste": return vibe.map(Self.symbol(forVibe:)) ?? "checkmark.circle.fill"
+        case "popular": return "flame.fill"
+        case "context": return "moon.stars.fill"
+        case "hours": return "clock.fill"
+        default: return "checkmark.circle.fill"
+        }
+    }
+
+    static func symbol(forVibe key: String) -> String {
+        switch key {
+        case "cocktails", "wine": return "wineglass.fill"
+        case "beer", "pub", "dive": return "mug.fill"
+        case "dancing": return "figure.dance"
+        case "live_music": return "music.note"
+        case "outdoor": return "sun.max.fill"
+        case "sports": return "sportscourt.fill"
+        case "karaoke": return "music.mic"
+        case "games": return "target"
+        case "lgbtq": return "heart.circle.fill"
+        case "late_night": return "moon.stars.fill"
+        default: return "checkmark.circle.fill"
+        }
+    }
+
+    var isSocial: Bool { kind.hasPrefix("friends_") || kind == "circle" }
+    /// About you or your friends, not just facts about the place.
+    var isPersonal: Bool { isSocial || kind.hasPrefix("own_") || kind == "similar" || kind == "taste" }
+}
+
+struct VenueSocial: Codable, Hashable {
+    let going: [PersonRef]
+    let loved: [PersonRef]
+    let liked: [PersonRef]
+    let saved: [PersonRef]
+    let circleCount: Int?
+
+    /// Everyone named, each once, most committed first.
+    var people: [PersonRef] {
+        var seen = Set<String>()
+        return (going + loved + liked + saved).filter { seen.insert($0.id).inserted }
+    }
+}
+
+enum Rating: String, Codable, CaseIterable, Identifiable {
+    case loved, liked, meh
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .loved: return "Loved it"
+        case .liked: return "Liked it"
+        case .meh: return "Meh"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .loved: return "heart.fill"
+        case .liked: return "hand.thumbsup.fill"
+        case .meh: return "hand.thumbsdown.fill"
+        }
+    }
+}
+
+struct ViewerState: Codable, Hashable {
+    var saved: Bool
+    var rating: Rating?
+    var planned: Bool
+    var dismissed: Bool?
+    var planId: String?
+}
+
+/// One recommendation: a place, and why.
+struct Pick: Codable, Hashable, Identifiable {
+    let venue: Venue
+    let distanceMeters: Int?
+    let walkMinutes: Int?
+    let hours: HoursStatus
+    let reasons: [Reason]
+    let social: VenueSocial
+    var viewer: ViewerState
+
+    var id: String { venue.id }
+}
+
+struct Anchor: Codable, Hashable {
+    let kind: String
+    let label: String
+    let latitude: Double?
+    let longitude: Double?
+    let outsideServiceArea: Bool?
+}
+
+struct PicksResponse: Codable {
+    let requestId: String?
+    let anchor: Anchor
+    var items: [Pick]
+    /// Vibe chips with enough matching places here tonight. Only on unfiltered requests.
+    var availableVibes: [String]?
+}
+
+struct ScheduleDay: Codable, Hashable {
+    let day: String
+    let text: String
+}
+
+struct TagCount: Codable, Hashable, Identifiable {
+    let key: String
+    let label: String
+    let count: Int
+    var id: String { key }
+}
+
+struct VenueDetail: Codable {
+    let venue: Venue
+    let hours: HoursStatus
+    let schedule: [ScheduleDay]?
+    let distanceMeters: Int?
+    let walkMinutes: Int?
+    let reasons: [Reason]
+    let social: VenueSocial
+    var viewer: ViewerState
+    let tags: [TagCount]
+    let attribution: String
+}
+
+struct VenueSearchResult: Codable, Hashable, Identifiable {
+    let venue: Venue
+    let distanceMeters: Int?
+    let walkMinutes: Int?
+    let hours: HoursStatus
+    var id: String { venue.id }
+}
+
+struct VenueSearchResponse: Codable { let venues: [VenueSearchResult] }
+
+// MARK: - Your lists
+
+struct SavedEntry: Codable, Hashable, Identifiable {
+    let venue: Venue
+    let hours: HoursStatus
+    let savedAt: Date
+    var id: String { venue.id }
+}
+
+struct BeenEntry: Codable, Hashable, Identifiable {
+    let venue: Venue
+    let hours: HoursStatus
+    let rating: Rating
+    let ratedAt: Date
+    var id: String { venue.id }
+}
+
+struct MyLists: Codable {
+    var saved: [SavedEntry]
+    var been: [BeenEntry]
+}
+
+struct CheckIn: Codable, Hashable, Identifiable {
+    let venue: Venue
+    let night: Date
+    var id: String { venue.id }
+}
+
+struct CheckInsResponse: Codable { let checkIns: [CheckIn] }
+
+// MARK: - Plans
+
+struct Plan: Codable, Hashable, Identifiable {
+    let id: String
+    let owner: Person
+    let isMine: Bool
+    let venue: Venue
+    let hours: HoursStatus
+    let startsAt: Date
+    let expiresAt: Date
+    let note: String?
+    let joined: [PersonRef]
+    let otherJoinCount: Int
+    var viewerJoined: Bool
+}
+
+struct PlansResponse: Codable { let plans: [Plan] }
+struct PlanResponse: Codable { let plan: Plan }
+
+// MARK: - Friends
+
+struct FriendEntry: Codable, Hashable, Identifiable {
+    let friendshipId: String
+    let user: Person
+    let mutualCount: Int
+    let since: Date
+    var id: String { friendshipId }
+}
+
+struct FriendsResponse: Codable {
+    var friends: [FriendEntry]
+    var incoming: [FriendEntry]
+    var outgoing: [FriendEntry]
+}
+
+struct UserSearchResult: Codable, Hashable, Identifiable {
+    let id: String
+    let handle: String
+    let firstName: String
+    let lastName: String
+    var relationship: Relationship
+    var friendshipId: String?
+    let mutualCount: Int
+
+    var person: Person { Person(id: id, handle: handle, firstName: firstName, lastName: lastName) }
+}
+
+struct UserSearchResponse: Codable { let users: [UserSearchResult] }
+
+struct UserActivity: Codable, Hashable {
+    let loved: [Venue]
+    let saved: [Venue]
+}
+
+struct UserProfile: Codable {
+    let user: Person
+    var relationship: Relationship
+    var friendshipId: String?
+    let mutualCount: Int
+    let mutualFriends: [PersonRef]?
+    let activity: UserActivity?
+    let activityPrivate: Bool?
+}
+
+struct BlockedResponse: Codable { let users: [Person] }
+
+/// The Friends tab: tonight's plans, open votes and the places friends love.
+struct FriendsHome: Codable {
+    let friendCount: Int
+    let incomingRequestCount: Int
+    var plans: [Plan]
+    let picks: [GroupPick]
+    var favorites: [Pick]
+}
+
+// MARK: - Group votes
+
+struct GroupPick: Codable, Hashable, Identifiable {
+    struct Creator: Codable, Hashable {
+        let firstName: String
+        let isMe: Bool
+    }
+
+    enum Status: String, Codable {
+        case voting, locked, cancelled, expired
+    }
+
+    let id: String
+    let token: String
+    let title: String?
+    let creator: Creator
+    let anchorLabel: String?
+    let status: Status
+    let expiresAt: Date
+    let lockedVenueId: String?
+    let options: [GroupOption]
+    let memberCount: Int
+    let waitingOn: [String]
+    let myVoteOptionId: String?
+    let myName: String?
+
+    /// Untitled votes are told apart by who started them.
+    var displayTitle: String {
+        if let title, !title.isEmpty { return title }
+        return creator.isMe ? "Your group vote" : "\(creator.firstName)'s group vote"
+    }
+    /// Still deciding, or decided for tonight.
+    var isCurrent: Bool { status == .voting || (status == .locked && expiresAt > .now) }
+    var lockedOption: GroupOption? { options.first { $0.venue.id == lockedVenueId } }
+    var leadingOption: GroupOption? {
+        let top = options.max { $0.voteCount < $1.voteCount }
+        return (top?.voteCount ?? 0) > 0 ? top : nil
+    }
+}
+
+struct GroupOption: Codable, Hashable, Identifiable {
+    let id: String
+    let position: Int
+    let venue: Venue
+    let hours: HoursStatus
+    let reasons: [Reason]
+    let voteCount: Int
+    let voters: [String]
+}
+
+struct GroupPickResponse: Codable { let pick: GroupPick }
+
+// MARK: - Reference data
+
+struct Option: Codable, Hashable, Identifiable {
+    let key: String
+    let label: String
+    var id: String { key }
+}
+
+struct Area: Codable, Hashable, Identifiable {
+    let slug: String
+    let name: String
+    let borough: String
+    let latitude: Double
+    let longitude: Double
+    let venueCount: Int
+    var id: String { slug }
+}
+
+struct Meta: Codable {
+    let vibes: [Option]
+    let categories: [Option]
+    let venueTags: [Option]
+    let areas: [Area]
+
+    func vibeLabel(_ key: String) -> String { vibes.first { $0.key == key }?.label ?? key }
+    func area(_ slug: String) -> Area? { areas.first { $0.slug == slug } }
+}
+
+enum DismissReason: String, CaseIterable, Identifiable {
+    case notMyVibe = "not_my_vibe", tooFar = "too_far", beenThere = "been_there", closed, other
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .notMyVibe: return "Not my vibe"
+        case .tooFar: return "Too far"
+        case .beenThere: return "Been there, not going back"
+        case .closed: return "It's closed for good"
+        case .other: return "Something else"
+        }
+    }
+}
+
+enum ReportKind: String, CaseIterable, Identifiable {
+    case wrongHours = "wrong_hours", closed, wrongLocation = "wrong_location", notABar = "not_a_bar", other
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .wrongHours: return "The hours are wrong"
+        case .closed: return "It's closed for good"
+        case .wrongLocation: return "It's in the wrong place"
+        case .notABar: return "It isn't a bar or club"
+        case .other: return "Something else"
+        }
+    }
+}
+
+// MARK: - Formatting
+
+enum Format {
+    static func walk(_ minutes: Int?) -> String? {
+        guard let minutes else { return nil }
+        if minutes <= 1 { return "1 min walk" }
+        if minutes <= 40 { return "\(minutes) min walk" }
+        return nil
+    }
+
+    static func distance(_ meters: Int?) -> String? {
+        guard let meters else { return nil }
+        let measurement = Measurement(value: Double(meters), unit: UnitLength.meters)
+        return measurement.formatted(.measurement(width: .abbreviated, usage: .road))
+    }
+
+    /// "6 min walk", or the distance when it's too far to walk.
+    static func howFar(walk: Int?, meters: Int?) -> String? {
+        walk.flatMap { self.walk($0) } ?? distance(meters)
+    }
+
+    /// "Maya", "Maya and Sam", "Maya, Sam and 2 others"
+    static func names(_ people: [String]) -> String {
+        switch people.count {
+        case 0: return ""
+        case 1: return people[0]
+        case 2: return "\(people[0]) and \(people[1])"
+        case 3: return "\(people[0]), \(people[1]) and \(people[2])"
+        default: return "\(people[0]), \(people[1]) and \(people.count - 2) others"
+        }
+    }
+}

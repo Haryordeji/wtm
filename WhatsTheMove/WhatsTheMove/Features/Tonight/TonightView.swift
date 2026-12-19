@@ -1,0 +1,496 @@
+//
+//  TonightView.swift
+//  WhatsTheMove
+//
+//  "Where should I go?" Picks open tonight near you (or in any neighborhood),
+//  each with the reasons it fits. Handles every location state: allowed,
+//  approximate, not asked, denied, outside NYC, and browsing another area.
+//
+
+import SwiftUI
+import CoreLocation
+
+struct TonightView: View {
+    @Environment(Session.self) private var session
+    @Environment(LocationService.self) private var location
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// "" means near me. A chosen neighborhood sticks until changed.
+    @AppStorage("tonight.areaSlug") private var areaSlug = ""
+    @State private var vibe: String?
+    /// Chips worth offering where we're looking, from the last unfiltered load.
+    @State private var availableVibes: [String]?
+    @State private var response: PicksResponse?
+    @State private var error: APIError?
+    @State private var loadsInFlight = 0
+    @State private var loadedAt: Date?
+    /// What you're committed to tonight, pinned at the top.
+    @State private var myPlan: Plan?
+    @State private var showingFavorites = false
+    @State private var usedFallbackArea = false
+    @State private var showingMap = false
+    @State private var showingAreaPicker = false
+    @State private var showingGroupVote = false
+    @State private var checkIns: [CheckIn] = []
+    @State private var path = NavigationPath()
+    @State private var debugVenueId: String?
+
+    /// Where to look when location isn't available and no area was chosen.
+    static let fallbackArea = "east-village"
+
+    private var loadKey: String { "\(areaSlug)|\(vibe ?? "")|\(location.access)" }
+    private var isLoading: Bool { loadsInFlight > 0 }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            Group {
+                if showingMap, let response, !response.items.isEmpty {
+                    TonightMap(picks: response.items, requestId: response.requestId, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location") { pick in
+                        path.append(pick.venue)
+                    }
+                } else {
+                    list
+                }
+            }
+            .navigationTitle("Tonight")
+            .navigationBarTitleDisplayMode(showingMap ? .inline : .automatic)
+            .toolbar { toolbar }
+            .navigationDestination(for: Venue.self) { venue in
+                VenueDetailView(
+                    venueId: venue.id,
+                    surface: showingMap ? .map : .tonight,
+                    requestId: response?.requestId,
+                    preview: venue,
+                    onViewerChange: { viewer in update(venueId: venue.id) { $0.viewer = viewer } },
+                    onHide: { removePick(venue.id) }
+                )
+            }
+            .task(id: loadKey) { await load() }
+            // Also when someone taps the "How was it?" reminder.
+            .task(id: CheckInRequests.shared.count) { await loadCheckIns() }
+            .task(id: session.changeCounter) { await loadPlan() }
+            // Coming back to the app later in the night: show tonight as it is now.
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active, let loadedAt, Date().timeIntervalSince(loadedAt) > 15 * 60 else { return }
+                Task {
+                    await load()
+                    await loadCheckIns()
+                    await loadPlan()
+                }
+            }
+            .navigationDestination(item: $debugVenueId) { id in
+                VenueDetailView(venueId: id, surface: .tonight)
+            }
+            #if DEBUG
+            .onAppear {
+                if DebugLaunch.tab == nil || DebugLaunch.tab == .tonight { debugVenueId = DebugLaunch.venueId }
+                showingMap = DebugLaunch.showsMap
+                showingGroupVote = DebugLaunch.sheet == "groupVote"
+                showingAreaPicker = DebugLaunch.sheet == "area"
+            }
+            #endif
+            .sheet(isPresented: $showingAreaPicker) {
+                AreaPicker(selection: $areaSlug, allowsNearMe: true)
+            }
+            .sheet(isPresented: $showingGroupVote) {
+                NewGroupVoteView(initialArea: areaSlug)
+            }
+            .sheet(isPresented: $showingFavorites) {
+                NavigationStack {
+                    FavoritesPicker(purpose: .later) {
+                        showingFavorites = false
+                        Task { await load() }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                withAnimation { showingMap.toggle() }
+            } label: {
+                Label(showingMap ? "Show list" : "Show map", systemImage: showingMap ? "list.bullet" : "map")
+            }
+            .disabled(response?.items.isEmpty ?? true)
+        }
+    }
+
+    // MARK: - List
+
+    private var list: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Space.m) {
+                header
+                notices
+                if let myPlan {
+                    PlanBanner(plan: myPlan) { path.append(myPlan.venue) }
+                }
+                ForEach(checkIns) { checkIn in
+                    CheckInCard(checkIn: checkIn) {
+                        withAnimation { checkIns.removeAll { $0.id == checkIn.id } }
+                    }
+                }
+                // Below your plan: what you're doing tonight comes before a new vote.
+                GroupVoteRow { showingGroupVote = true }
+                content
+            }
+            .padding(.horizontal, Space.l)
+            .padding(.bottom, Space.xl)
+        }
+        .background(Color.wtmPage)
+        .refreshable { await load() }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            Button {
+                showingAreaPicker = true
+            } label: {
+                HStack(spacing: Space.xs) {
+                    Image(systemName: areaSlug.isEmpty && !usedFallbackArea ? "location.fill" : "mappin.and.ellipse")
+                        .imageScale(.small)
+                    Text(anchorLabel)
+                        .font(.headline)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.bold))
+                }
+                .foregroundStyle(.tint)
+                .frame(minHeight: 44)
+            }
+            .accessibilityLabel("Area: \(anchorLabel)")
+            .accessibilityHint("Choose where to look")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .trailing) {
+                if isLoading, response != nil {
+                    ProgressView().accessibilityLabel("Updating picks")
+                }
+            }
+
+            // Only chips with enough places nearby tonight, so none is a dead end.
+            if let vibes = session.meta?.vibes.filter({ $0.key == vibe || availableVibes?.contains($0.key) ?? true }), !vibes.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Space.s) {
+                        Chip(title: "Anything", isSelected: vibe == nil) { vibe = nil }
+                        ForEach(vibes) { option in
+                            Chip(title: option.label, isSelected: vibe == option.key) {
+                                vibe = vibe == option.key ? nil : option.key
+                            }
+                        }
+                    }
+                    .padding(.horizontal, Space.l)
+                }
+                .padding(.horizontal, -Space.l)
+                .sensoryFeedback(.selection, trigger: vibe)
+            }
+        }
+    }
+
+    private var anchorLabel: String {
+        if let slug = usedFallbackArea ? Self.fallbackArea : (areaSlug.isEmpty ? nil : areaSlug),
+           let area = session.meta?.area(slug) {
+            return area.name
+        }
+        if let label = response?.anchor.label, !areaSlug.isEmpty { return label }
+        return location.isApproximate ? "Near me (approximate)" : "Near me"
+    }
+
+    @ViewBuilder
+    private var notices: some View {
+        if areaSlug.isEmpty {
+            switch location.access {
+            case .notDetermined where usedFallbackArea:
+                NoticeBar(systemImage: "location.slash", text: "Showing the East Village. Allow location to see places near you.", actionTitle: "Allow") {
+                    Task { await location.requestAccess() }
+                }
+            case .denied where usedFallbackArea, .restricted where usedFallbackArea:
+                NoticeBar(systemImage: "location.slash", text: "Location is off, so these are in the East Village.", actionTitle: "Change") {
+                    showingAreaPicker = true
+                }
+            case .allowed where location.isApproximate:
+                NoticeBar(systemImage: "location.circle", text: "Your location is approximate, so distances may be off.", actionTitle: "Pick an area") {
+                    showingAreaPicker = true
+                }
+            default:
+                EmptyView()
+            }
+        }
+        if let error, response != nil {
+            NoticeBar(systemImage: "exclamationmark.triangle", text: "Couldn't refresh. \(error.message)", actionTitle: "Retry") {
+                Task { await load() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let response {
+            if response.anchor.outsideServiceArea == true {
+                ContentUnavailableView {
+                    Label("WTM is New York only for now", systemImage: "map")
+                } description: {
+                    Text("You're outside the city. Browse a neighborhood to plan ahead.")
+                } actions: {
+                    Button("Choose a neighborhood") { showingAreaPicker = true }
+                        .buttonStyle(.secondary)
+                }
+                .padding(.top, Space.xl)
+            } else if response.items.isEmpty {
+                emptyState
+            } else {
+                picks(response)
+            }
+        } else if let error {
+            ErrorStateView(error: error) { await load() }
+                .padding(.top, Space.xl)
+        } else {
+            ForEach(0..<3, id: \.self) { _ in
+                PickCard.placeholder
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func picks(_ response: PicksResponse) -> some View {
+        // A list that isn't personal yet says how to make it so, after the
+        // first two picks: places first, then how to make them better.
+        let needsTaste = response.items.prefix(10).filter({ $0.reasons.contains(where: \.isPersonal) }).count < 3
+        let showsWalk = response.anchor.kind == "location"
+        ForEach(Array(response.items.enumerated()), id: \.element.id) { index, pick in
+            if needsTaste, index == min(2, response.items.count - 1), index > 0 || response.items.count == 1 {
+                MakeItYoursCard { showingFavorites = true }
+            }
+            NavigationLink(value: pick.venue) {
+                PickCard(pick: pick, style: index == 0 ? .top : index < 5 ? .standard : .compact, showsWalk: showsWalk)
+            }
+            .buttonStyle(.plain)
+            .overlay(alignment: .topTrailing) {
+                SaveButton(isSaved: pick.viewer.saved) { toggleSave(pick, surface: .tonight, requestId: response.requestId) }
+                    .padding(Space.s)
+            }
+            .onAppear {
+                EventLogger.shared.impression(venueId: pick.venue.id, surface: .tonight, requestId: response.requestId, position: index)
+            }
+            // The old list stays visible but dimmed while a new vibe or area loads.
+            .opacity(isLoading ? 0.5 : 1)
+            .animation(.easeOut(duration: 0.2), value: isLoading)
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if let vibe, let label = session.meta?.vibeLabel(vibe) {
+            ContentUnavailableView {
+                Label("Nothing open for \(label.lowercased()) here right now", systemImage: "moon.zzz")
+            } description: {
+                Text("Try everything around here, or another neighborhood.")
+            } actions: {
+                Button("Show everything") { self.vibe = nil }
+                    .buttonStyle(.secondary)
+            }
+            .padding(.top, Space.xl)
+        } else {
+            ContentUnavailableView {
+                Label("Nothing open around here right now", systemImage: "moon.zzz")
+            } description: {
+                Text("Places we know are open will show up here. Try another neighborhood.")
+            } actions: {
+                Button("Choose a neighborhood") { showingAreaPicker = true }
+                    .buttonStyle(.secondary)
+            }
+            .padding(.top, Space.xl)
+        }
+    }
+
+    // MARK: - Data
+
+    private func load() async {
+        loadsInFlight += 1
+        defer { loadsInFlight -= 1 }
+        var query: [String: String?] = ["mode": "tonight", "limit": "25", "vibe": vibe]
+        var here: CLLocationCoordinate2D?
+        if !areaSlug.isEmpty {
+            query["area"] = areaSlug
+            usedFallbackArea = false
+        } else if let fix = await location.currentLocation() {
+            here = fix.coordinate
+            usedFallbackArea = false
+        } else {
+            query["area"] = Self.fallbackArea
+            usedFallbackArea = true
+        }
+        do {
+            let result: PicksResponse = try await APIClient.shared.get("recommendations", query: query, near: here)
+            response = result
+            if vibe == nil { availableVibes = result.availableVibes }
+            loadedAt = Date()
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            self.error = APIError.from(error)
+        }
+    }
+
+    private func loadPlan() async {
+        myPlan = await PlanActions.current()
+    }
+
+    private func removePick(_ venueId: String) {
+        guard var current = response else { return }
+        current.items.removeAll { $0.venue.id == venueId }
+        response = current
+    }
+
+    private func loadCheckIns() async {
+        if let result: CheckInsResponse = try? await APIClient.shared.get("check-ins") {
+            checkIns = result.checkIns.filter { !SkippedCheckIns.contains($0) }
+        }
+    }
+
+    private func update(venueId: String, _ change: (inout Pick) -> Void) {
+        guard var current = response, let index = current.items.firstIndex(where: { $0.venue.id == venueId }) else { return }
+        change(&current.items[index])
+        response = current
+    }
+
+    private func toggleSave(_ pick: Pick, surface: EventLogger.Surface, requestId: String?) {
+        let saving = !pick.viewer.saved
+        update(venueId: pick.venue.id) { $0.viewer.saved = saving }
+        Task {
+            do {
+                try await APIClient.shared.send(saving ? "PUT" : "DELETE", "venues/\(pick.venue.id)/save", body: ["surface": surface.rawValue, "requestId": requestId])
+                session.noteChange()
+            } catch {
+                update(venueId: pick.venue.id) { $0.viewer.saved = !saving }
+            }
+        }
+    }
+}
+
+/// The way into a group vote, always one tap away under the filters.
+private struct GroupVoteRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Space.m) {
+                // The text needs the width at accessibility sizes.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "person.3.fill")
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Deciding with friends?")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                    Text("Start a group vote. They vote from a link, no app needed.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Space.s)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(Space.m)
+            .background(Color.wtmCard, in: .rect(cornerRadius: Radius.control, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// For a list that isn't personal yet (a new account): one action that fixes it.
+private struct MakeItYoursCard: View {
+    let action: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text("Make these picks yours")
+                    .font(.headline)
+                Text("Heart a few places you love and WTM learns your taste. Friends make it even better.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(action: action) {
+                Label("Add places you love", systemImage: "heart")
+            }
+            .buttonStyle(.secondary)
+        }
+        .cardBackground()
+    }
+}
+
+/// Your plan for tonight, pinned above the picks with directions one tap away.
+private struct PlanBanner: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let plan: Plan
+    let open: () -> Void
+
+    private var caption: String {
+        plan.isMine ? "Your plan tonight" : "You're in with \(plan.owner.firstName)"
+    }
+
+    private var detail: String? {
+        if plan.isMine {
+            let names = plan.joined.map(\.firstName)
+            if !names.isEmpty { return "With \(Format.names(names))" }
+            return plan.otherJoinCount > 0 ? "\(plan.otherJoinCount) going with you" : "Friends can see it and join"
+        }
+        return nil
+    }
+
+    var body: some View {
+        // Side by side; stacked at accessibility sizes so nothing wraps mid-word.
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.m)) : AnyLayout(HStackLayout(spacing: Space.m))
+        layout {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(caption)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tint)
+                    Text(plan.venue.name)
+                        .font(.venueName(.title3))
+                        .foregroundStyle(Color.primary)
+                    if let detail {
+                        Text(detail)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens the place")
+
+            Button {
+                EventLogger.shared.directions(venueId: plan.venue.id, surface: .tonight)
+                plan.venue.openWalkingDirections()
+            } label: {
+                Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+            }
+            .buttonStyle(SecondaryButtonStyle(fullWidth: typeSize.isAccessibilitySize))
+        }
+        .cardBackground()
+    }
+}
+
+#Preview {
+    TonightView()
+        .environment(Session())
+        .environment(LocationService())
+}

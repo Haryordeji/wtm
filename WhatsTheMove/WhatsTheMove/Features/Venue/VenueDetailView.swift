@@ -1,0 +1,562 @@
+//
+//  VenueDetailView.swift
+//  WhatsTheMove
+//
+//  One place: why it's a pick for you, which friends know it, what people say,
+//  hours, and what to do next. "I'm going tonight" is the primary action: it
+//  makes a plan friends can see and join.
+//
+
+import SwiftUI
+import MapKit
+
+struct VenueDetailView: View {
+    let venueId: String
+    var surface: EventLogger.Surface = .venue
+    var requestId: String?
+    /// What the list already knew, shown at once while the rest loads.
+    var preview: Venue?
+    /// Lets the list that opened this keep its card in sync.
+    var onViewerChange: ((ViewerState) -> Void)?
+    /// Called after "Don't show me this", so the list can drop the card.
+    var onHide: (() -> Void)?
+
+    @Environment(Session.self) private var session
+    @Environment(LocationService.self) private var location
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    @State private var detail: VenueDetail?
+    @State private var error: APIError?
+    @State private var showingRate = false
+    @State private var showingReport = false
+    @State private var showingDismiss = false
+    @State private var showingHours = false
+    @State private var planWorking = false
+    @State private var actionError: String?
+    /// Your other commitment tonight, while we ask whether to switch.
+    @State private var pendingSwitch: Plan?
+    @State private var reminderOffer: ReminderOffer?
+
+    var body: some View {
+        Group {
+            if let detail {
+                content(detail)
+            } else if let error {
+                ErrorStateView(error: error) { await load() }
+            } else if let preview {
+                loadingPreview(preview)
+            } else {
+                LoadingView(label: "Loading place")
+            }
+        }
+        .background(Color.wtmPage)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { toolbar }
+        .task {
+            await load()
+            #if DEBUG
+            showingRate = DebugLaunch.sheet == "rate"
+            showingReport = DebugLaunch.sheet == "report"
+            #endif
+        }
+        .sheet(isPresented: $showingRate) {
+            if let detail {
+                RateSheet(venue: detail.venue, current: detail.viewer.rating) { rating in
+                    var viewer = detail.viewer
+                    viewer.rating = rating
+                    if rating != nil { viewer.saved = false }
+                    apply(viewer)
+                }
+            }
+        }
+        .sheet(isPresented: $showingReport) {
+            if let detail { ReportSheet(venue: detail.venue) }
+        }
+        .confirmationDialog(
+            "Switch your plan?",
+            isPresented: Binding(get: { pendingSwitch != nil }, set: { if !$0 { pendingSwitch = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingSwitch
+        ) { old in
+            Button("Switch to \(detail?.venue.name ?? "this place")") {
+                if let detail { Task { await commitPlan(detail, replacing: old) } }
+            }
+            Button("Keep \(old.venue.name)", role: .cancel) {}
+        } message: { old in
+            Text(PlanActions.switchMessage(from: old))
+        }
+        .reminderOffer($reminderOffer)
+    }
+
+    /// The name and basics from the list, so opening a place never shows a blank screen.
+    private func loadingPreview(_ venue: Venue) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.xl) {
+                MapHeader(venue: venue)
+                VStack(alignment: .leading, spacing: Space.s) {
+                    Text(venue.name)
+                        .font(.system(.largeTitle, design: .serif).weight(.bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(venue.kindAndPlace)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                ProgressView().frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, Space.l)
+        }
+    }
+
+    // MARK: - Content
+
+    private func content(_ detail: VenueDetail) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.xl) {
+                MapHeader(venue: detail.venue)
+
+                VStack(alignment: .leading, spacing: Space.s) {
+                    Text(detail.venue.name)
+                        .font(.system(.largeTitle, design: .serif).weight(.bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text([detail.venue.kindAndPlace, Format.howFar(walk: detail.walkMinutes, meters: detail.distanceMeters)].compactMap { $0 }.joined(separator: " · "))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    HoursText(hours: detail.hours)
+                }
+
+                actions(detail)
+
+                if !detail.reasons.isEmpty {
+                    section("Why it's a pick") {
+                        VStack(alignment: .leading, spacing: Space.m) {
+                            ForEach(detail.reasons, id: \.self) { ReasonRow(reason: $0) }
+                        }
+                    }
+                }
+
+                if !detail.social.people.isEmpty || detail.social.circleCount != nil {
+                    section("Friends") { FriendsAtVenue(social: detail.social) }
+                }
+
+                if !detail.tags.isEmpty {
+                    // Plain text, not capsules: capsules in this app are things you tap.
+                    section("What people say") {
+                        VStack(alignment: .leading, spacing: Space.s) {
+                            ForEach(detail.tags) { tag in
+                                HStack {
+                                    Text(tag.label)
+                                    Spacer()
+                                    Text("\(tag.count) \(tag.count == 1 ? "person" : "people")")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .font(.subheadline)
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
+                        .cardBackground()
+                    }
+                }
+
+                section("Hours") { hours(detail) }
+                info(detail)
+
+                Link(destination: AppConfig.attributionURL) {
+                    Text(detail.attribution)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, Space.s)
+            }
+            .padding(.horizontal, Space.l)
+            .padding(.bottom, Space.xxl)
+        }
+        .refreshable { await load() }
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            content()
+        }
+    }
+
+    // MARK: - Actions
+
+    private func actions(_ detail: VenueDetail) -> some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            if detail.viewer.planned {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    Label("You're going tonight. Friends can see it and join.", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.tint)
+                    Button("Directions") { openDirections(detail.venue) }
+                        .buttonStyle(.primary)
+                    Button("Cancel plan", role: .destructive) { cancelPlan(detail) }
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
+                        .disabled(planWorking)
+                }
+            } else {
+                ProgressButton(title: "I'm going tonight", isWorking: planWorking) { makePlan(detail) }
+            }
+
+            // Tiles side by side; full-width rows at accessibility text sizes.
+            let tiles = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Space.s)) : AnyLayout(HStackLayout(spacing: Space.s))
+            tiles {
+                ActionTile(title: detail.viewer.saved ? "Saved" : "Save", systemImage: detail.viewer.saved ? "bookmark.fill" : "bookmark", isOn: detail.viewer.saved) {
+                    toggleSave(detail)
+                }
+                ActionTile(title: detail.viewer.rating?.title ?? "Been", systemImage: detail.viewer.rating?.symbol ?? "checkmark.circle", isOn: detail.viewer.rating != nil) {
+                    showingRate = true
+                }
+                if !detail.viewer.planned {
+                    ActionTile(title: "Directions", systemImage: "arrow.triangle.turn.up.right.diamond", isOn: false) {
+                        openDirections(detail.venue)
+                    }
+                }
+            }
+
+            if let actionError {
+                Text(actionError).font(.footnote).foregroundStyle(Color.wtmError)
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        if let detail {
+            ToolbarItem(placement: .topBarTrailing) {
+                ShareLink(item: Self.mapsURL(for: detail.venue), subject: Text(detail.venue.name), message: Text("\(detail.venue.name), \(detail.venue.kindAndPlace)")) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .simultaneousGesture(TapGesture().onEnded { EventLogger.shared.share(venueId: detail.venue.id, surface: surface) })
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Menu {
+                        ForEach(DismissReason.allCases) { reason in
+                            Button(reason.title) { dismissVenue(detail, reason: reason) }
+                        }
+                    } label: {
+                        Label("Don't show me this", systemImage: "eye.slash")
+                    }
+                    Button { showingReport = true } label: {
+                        Label("Report a problem", systemImage: "exclamationmark.bubble")
+                    }
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
+            }
+        }
+    }
+
+    // MARK: - Hours and info
+
+    @ViewBuilder
+    private func hours(_ detail: VenueDetail) -> some View {
+        if let schedule = detail.schedule, !schedule.isEmpty {
+            let today = Self.todayKey
+            VStack(spacing: Space.s) {
+                ForEach(schedule, id: \.day) { day in
+                    HStack {
+                        Text(day.day).frame(width: 48, alignment: .leading)
+                        Text(day.text).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(.subheadline.weight(day.day == today ? .semibold : .regular))
+                    .foregroundStyle(day.day == today ? .primary : .secondary)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .cardBackground()
+        } else {
+            VStack(alignment: .leading, spacing: Space.s) {
+                Text("We don't know this place's hours, so we never say it's open.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button("I know the hours") { showingReport = true }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .cardBackground()
+        }
+    }
+
+    @ViewBuilder
+    private func info(_ detail: VenueDetail) -> some View {
+        let venue = detail.venue
+        if venue.address != nil || venue.website != nil || venue.phone != nil {
+            VStack(alignment: .leading, spacing: 0) {
+                if let address = venue.address {
+                    infoRow("Address", value: [address, venue.neighborhood].compactMap { $0 }.joined(separator: ", "), systemImage: "mappin") {
+                        openDirections(venue)
+                    }
+                }
+                if let website = venue.website, let url = URL(string: website) {
+                    Divider()
+                    infoRow("Website", value: url.host() ?? website, systemImage: "safari") {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                if let phone = venue.phone, let url = URL(string: "tel:\(phone.filter { $0.isNumber || $0 == "+" })") {
+                    Divider()
+                    infoRow("Phone", value: phone, systemImage: "phone") {
+                        UIApplication.shared.open(url)
+                    }
+                }
+            }
+            .padding(.horizontal, Space.l)
+            .background(Color.wtmCard, in: .rect(cornerRadius: Radius.card, style: .continuous))
+        }
+    }
+
+    private func infoRow(_ title: String, value: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: Space.m) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.caption).foregroundStyle(.secondary)
+                    Text(value).font(.subheadline).foregroundStyle(.tint).multilineTextAlignment(.leading)
+                }
+                Spacer()
+                Image(systemName: systemImage).foregroundStyle(.tint).accessibilityHidden(true)
+            }
+            .padding(.vertical, Space.m)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Data
+
+    private func load() async {
+        do {
+            let here = await location.currentLocation(maxAge: 600)?.coordinate
+            detail = try await APIClient.shared.get("venues/\(venueId)", near: here)
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            self.error = APIError.from(error)
+        }
+    }
+
+    private func apply(_ viewer: ViewerState) {
+        detail?.viewer = viewer
+        onViewerChange?(viewer)
+        session.noteChange()
+    }
+
+    private func toggleSave(_ detail: VenueDetail) {
+        let saving = !detail.viewer.saved
+        var viewer = detail.viewer
+        viewer.saved = saving
+        apply(viewer)
+        Task {
+            do {
+                try await APIClient.shared.send(saving ? "PUT" : "DELETE", "venues/\(venueId)/save", body: ["surface": surface.rawValue, "requestId": requestId])
+            } catch {
+                var reverted = viewer
+                reverted.saved = !saving
+                apply(reverted)
+                actionError = APIError.from(error).message
+            }
+        }
+    }
+
+    /// One commitment per night: if you're already going somewhere else, ask first.
+    private func makePlan(_ detail: VenueDetail) {
+        planWorking = true
+        actionError = nil
+        Task {
+            if let current = await PlanActions.current(), current.venue.id != venueId {
+                planWorking = false
+                pendingSwitch = current
+            } else {
+                await commitPlan(detail, replacing: nil)
+            }
+        }
+    }
+
+    private func commitPlan(_ detail: VenueDetail, replacing old: Plan?) async {
+        planWorking = true
+        defer { planWorking = false }
+        do {
+            // The server replaces your own plan; a friend's plan you joined is left here.
+            if let old {
+                if old.isMine { CheckInReminder.cancel(venueId: old.venue.id) } else { try await PlanActions.release(old) }
+            }
+            let response: PlanResponse = try await APIClient.shared.send("POST", "plans", body: ["venueId": venueId, "surface": surface.rawValue, "requestId": requestId])
+            var viewer = detail.viewer
+            viewer.planned = true
+            viewer.planId = response.plan.id
+            apply(viewer)
+            session.noteChange()
+            reminderOffer = await CheckInReminder.scheduleOrOffer(venueId: venueId, venueName: detail.venue.name)
+        } catch {
+            actionError = APIError.from(error).message
+        }
+    }
+
+    private func cancelPlan(_ detail: VenueDetail) {
+        guard let planId = detail.viewer.planId else { return }
+        planWorking = true
+        Task {
+            defer { planWorking = false }
+            do {
+                try await APIClient.shared.send("DELETE", "plans/\(planId)")
+                var viewer = detail.viewer
+                viewer.planned = false
+                viewer.planId = nil
+                apply(viewer)
+                CheckInReminder.cancel(venueId: venueId)
+                session.noteChange()
+            } catch {
+                actionError = APIError.from(error).message
+            }
+        }
+    }
+
+    private func dismissVenue(_ detail: VenueDetail, reason: DismissReason) {
+        Task {
+            do {
+                try await APIClient.shared.send("PUT", "venues/\(venueId)/dismissal", body: ["reason": reason.rawValue, "surface": surface.rawValue, "requestId": requestId])
+                var viewer = detail.viewer
+                viewer.dismissed = true
+                viewer.saved = false
+                apply(viewer)
+                actionError = nil
+                // Visible result: back to the list, without this place.
+                onHide?()
+                dismiss()
+            } catch {
+                actionError = APIError.from(error).message
+            }
+        }
+    }
+
+    private func openDirections(_ venue: Venue) {
+        EventLogger.shared.directions(venueId: venue.id, surface: surface)
+        venue.openWalkingDirections()
+    }
+
+    static func mapsURL(for venue: Venue) -> URL {
+        var components = URLComponents(string: "https://maps.apple.com/")!
+        components.queryItems = [
+            URLQueryItem(name: "q", value: venue.name),
+            URLQueryItem(name: "ll", value: "\(venue.latitude),\(venue.longitude)"),
+        ]
+        return components.url!
+    }
+
+    /// "Mon".."Sun" for today in New York, matching the API's schedule.
+    private static var todayKey: String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+        let weekday = calendar.component(.weekday, from: .now) // 1 = Sunday
+        return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][weekday - 1]
+    }
+}
+
+// MARK: - Pieces
+
+private struct MapHeader: View {
+    let venue: Venue
+
+    var body: some View {
+        Map(initialPosition: .region(MKCoordinateRegion(center: venue.coordinate, latitudinalMeters: 500, longitudinalMeters: 500)), interactionModes: []) {
+            Marker(venue.name, coordinate: venue.coordinate)
+                .tint(Color.wtmFill)
+        }
+        .mapStyle(.standard(pointsOfInterest: .excludingAll))
+        .frame(height: 180)
+        .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
+        .padding(.top, Space.s)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ActionTile: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title3) private var iconHeight: CGFloat = 28
+    let title: String
+    let systemImage: String
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            // A row at accessibility sizes, so the label never truncates.
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(HStackLayout(spacing: Space.m)) : AnyLayout(VStackLayout(spacing: Space.xs))
+            layout {
+                Image(systemName: systemImage)
+                    .font(.title3)
+                    .frame(height: iconHeight)
+                Text(title)
+                    .font(.caption.weight(.medium))
+            }
+            .padding(.horizontal, Space.m)
+            .foregroundStyle(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .background(Color.wtmCard, in: .rect(cornerRadius: Radius.control, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .sensoryFeedback(.impact(weight: .light), trigger: isOn)
+    }
+}
+
+/// Who among your friends knows this place, and how.
+private struct FriendsAtVenue: View {
+    let social: VenueSocial
+
+    private var rows: [(person: PersonRef, status: String)] {
+        var seen = Set<String>()
+        var result: [(PersonRef, String)] = []
+        for (people, status) in [(social.going, "Going tonight"), (social.loved, "Loved it"), (social.liked, "Liked it"), (social.saved, "Wants to go")] {
+            for person in people where seen.insert(person.id).inserted {
+                result.append((person, status))
+            }
+        }
+        return result
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.person.id) { index, row in
+                if index > 0 { Divider().padding(.leading, 44) }
+                NavigationLink {
+                    PersonView(userId: row.person.id, name: row.person.firstName)
+                } label: {
+                    HStack(spacing: Space.m) {
+                        Avatar(name: row.person.firstName, size: 32)
+                        Text(row.person.firstName).font(.body).foregroundStyle(.primary)
+                        Spacer()
+                        Text(row.status).font(.subheadline).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, Space.s)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(row.person.firstName), \(row.status)")
+            }
+            if let count = social.circleCount {
+                if !rows.isEmpty { Divider().padding(.leading, 44) }
+                HStack(spacing: Space.m) {
+                    Image(systemName: "person.3.fill")
+                        .foregroundStyle(.tint)
+                        .frame(width: 32)
+                    Text("\(count) friends of friends like it")
+                        .font(.subheadline)
+                }
+                .padding(.vertical, Space.s)
+            }
+        }
+        .padding(.horizontal, Space.l)
+        .padding(.vertical, Space.xs)
+        .background(Color.wtmCard, in: .rect(cornerRadius: Radius.card, style: .continuous))
+    }
+}
