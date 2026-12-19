@@ -7,7 +7,7 @@
 // Demo accounts all use the password in DEMO_PASSWORD and 555 phone numbers,
 // which are fictional. Log in as phone +15550000000 to be "you".
 
-import { PrismaClient, RatingValue } from '@prisma/client';
+import { Prisma, PrismaClient, RatingValue } from '@prisma/client';
 import fs from 'fs';
 import path from 'path';
 import 'dotenv/config';
@@ -50,7 +50,9 @@ async function seedVenues() {
       latitude: r.latitude,
       longitude: r.longitude,
       openingHours: r.openingHours,
-      weeklyHours: r.weeklyHours === null ? undefined : (r.weeklyHours as object),
+      // DbNull, not undefined: on update, undefined means "leave as is", so
+      // hours that became unknown in the data would stay stale.
+      weeklyHours: r.weeklyHours === null ? Prisma.DbNull : (r.weeklyHours as object),
       website: r.website,
       phone: r.phone,
       dataQuality: r.dataQuality,

@@ -258,6 +258,18 @@ function parseHours(raw?: string): Array<Array<[number, number]>> | null {
 const openAt2am = (hours: Array<Array<[number, number]>>) =>
   hours.some((day) => day.some(([s, e]) => (s <= 120 && 120 < e) || (s <= 1560 && 1560 < e)));
 
+// NYC bars stop serving by 4am, so a day with more than 20 hours open is a
+// typo in OSM ("18:00-16:00", "07:00-28:00") or a bar listed 24/7. "Hours
+// unknown" is honest; "Open till 4pm" at 4am is not.
+const MAX_OPEN_MINUTES_A_DAY = 20 * 60;
+const isPlausible = (hours: Array<Array<[number, number]>>) =>
+  hours.every((day) => day.every(([s, e]) => e - s <= MAX_OPEN_MINUTES_A_DAY));
+
+// One place mapped twice (a point and a building, or an old and a new point):
+// the same name within the distance the seed uses to relink people's activity.
+const DUPLICATE_MAX_METERS = 50;
+const nameKey = (name: string) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+
 // ---------------------------------------------------------------------------
 
 function address(t: Record<string, string>): string | null {
@@ -348,6 +360,8 @@ function main() {
     unresolved: 0,
     hoursParsed: 0,
     hoursUnparsed: 0,
+    hoursImplausible: 0,
+    duplicates: 0,
   };
   const seen = new Set<string>();
   // Dropped places still vote on their neighbors' borough below: a closure
@@ -383,8 +397,10 @@ function main() {
     const osmCategory = categorize(t);
     const category = osmCategory === 'bar' ? foursquareCategory(fsq) ?? 'bar' : osmCategory;
     if (category !== osmCategory) stats.categoryFromFoursquare++;
-    const weeklyHours = parseHours(t.opening_hours);
-    if (t.opening_hours) weeklyHours ? stats.hoursParsed++ : stats.hoursUnparsed++;
+    const parsedHours = parseHours(t.opening_hours);
+    const weeklyHours = parsedHours && isPlausible(parsedHours) ? parsedHours : null;
+    if (parsedHours && !weeklyHours) stats.hoursImplausible++;
+    if (t.opening_hours) parsedHours ? stats.hoursParsed++ : stats.hoursUnparsed++;
     const features = [...featuresFor(t, category), ...foursquareFeatures(fsq)];
     // Open at 2am on any night: a late-night place.
     if (weeklyHours && openAt2am(weeklyHours)) features.push('late_night');
@@ -457,6 +473,22 @@ function main() {
     const neighborhood = best ? NEIGHBORHOOD_ALIASES[best.name] ?? best.name : null;
     out.push({ ...record, borough, neighborhood });
   }
+
+  // Duplicates: keep the most complete record (then the first by id); the
+  // seed deactivates the other and moves any activity to the one kept.
+  const keep = (a: VenueRecord, b: VenueRecord) => b.dataQuality - a.dataQuality || a.sourceId.localeCompare(b.sourceId);
+  const byName = new Map<string, VenueRecord[]>();
+  for (const v of out) byName.set(nameKey(v.name), [...(byName.get(nameKey(v.name)) ?? []), v]);
+  const duplicate = new Set<string>();
+  for (const group of byName.values()) {
+    group.sort(keep);
+    group.forEach((v, i) => {
+      const better = group.slice(0, i).find((w) => !duplicate.has(w.sourceId) && dist({ lat: v.latitude, lng: v.longitude }, { lat: w.latitude, lng: w.longitude }) <= DUPLICATE_MAX_METERS);
+      if (better) duplicate.add(v.sourceId);
+    });
+  }
+  stats.duplicates = duplicate.size;
+  out.splice(0, out.length, ...out.filter((v) => !duplicate.has(v.sourceId)));
 
   out.sort((a, b) => a.sourceId.localeCompare(b.sourceId));
   const target = path.join(__dirname, 'data', 'nyc-venues.json');
