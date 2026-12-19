@@ -122,7 +122,10 @@ export function hoursStatus(hours: unknown, at: Date): HoursStatus {
   const nightEnds = minute < NIGHT.LAST_CALL_HOUR * 60 ? 5 * 60 : 1440 + 5 * 60;
   if (next && (next[0] - minute <= OPENS_LATER_WINDOW_MIN || next[0] < nightEnds)) {
     const wait = next[0] - minute;
-    const tomorrow = next[0] >= 1440 + 5 * 60; // after 5am tomorrow reads as "tomorrow"
+    // After the night ahead ends reads as "tomorrow": at 1am a café opening
+    // at 11am opens tomorrow to someone still out, which is how the venue page
+    // can say "Closed tonight" beside it without contradicting itself.
+    const tomorrow = next[0] >= nightEnds;
     return {
       state: 'opens_later',
       label: tomorrow ? `Opens tomorrow ${formatClock(next[0])}` : `Opens at ${formatClock(next[0])}`,

@@ -59,6 +59,13 @@ test('a place that opens at midnight opens tonight, even from early morning', ()
   assert.equal(hoursStatus(lateOnly, ny('2026-04-16T05:50:00')).state, 'closed'); // Thursday: not tonight
 });
 
+test('before 5am, an opening after the night reads as tomorrow', () => {
+  const cafe: WeeklyHours = Array.from({ length: 7 }, () => [[660, 1080]]); // 11am-6pm daily
+  assert.equal(hoursStatus(cafe, ny('2026-04-17T01:00:00')).label, 'Opens tomorrow 11am'); // Friday 1am, still Thursday night
+  assert.equal(hoursStatus(cafe, ny('2026-04-17T04:30:00')).label, 'Opens at 11am'); // after last call: the night is over
+  assert.equal(hoursStatus(cafe, ny('2026-04-17T08:00:00')).label, 'Opens at 11am');
+});
+
 test('opens later today', () => {
   const s = hoursStatus(bar, ny('2026-04-17T15:00:00'));
   assert.equal(s.state, 'opens_later');
