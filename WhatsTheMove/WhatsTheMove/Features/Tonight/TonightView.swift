@@ -456,6 +456,8 @@ struct TonightView: View {
             .accessibilityAction(named: pick.viewer.saved ? "Remove from saved" : "Save") {
                 toggleSave(pick, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index)
             }
+            // Voice Control opens a pick by its name, not the whole card.
+            .accessibilityInputLabels([pick.venue.name])
             .accessibilitySortPriority(1)
             .overlay(alignment: .topTrailing) {
                 SaveButton(isSaved: pick.viewer.saved, placeName: pick.venue.name) { toggleSave(pick, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index) }

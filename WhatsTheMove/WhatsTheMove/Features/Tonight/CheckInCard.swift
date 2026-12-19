@@ -74,6 +74,8 @@ struct CheckInCard: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.secondaryWide)
+            // Heard alone, "Loved it" doesn't say which place.
+            .accessibilityHint("Rates \(checkIn.venue.name)")
         }
     }
 

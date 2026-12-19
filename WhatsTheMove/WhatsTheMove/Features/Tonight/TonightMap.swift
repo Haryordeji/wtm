@@ -444,6 +444,7 @@ struct TonightMap<Notice: View>: View {
                         PickCard(pick: pick, style: typeSize.isAccessibilitySize ? .compact : .standard, showsWalk: showsWalk, rank: index + 1)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityInputLabels([pick.venue.name])
                     .containerRelativeFrame(.horizontal)
                 }
             }
