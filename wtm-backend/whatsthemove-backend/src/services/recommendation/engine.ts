@@ -443,8 +443,14 @@ export async function recommend(input: RecommendInput): Promise<{
     });
     if (result.excluded && !input.venueIds) continue;
     if (input.vibe) result.score *= VIBE_FILTER.BASE + (1 - VIBE_FILTER.BASE) * Math.min(1, vibeEvidence);
-    // On a chip list, say why a place with no such tag made it.
-    if (vibeFromCrowd && !result.reasons.some((r) => r.kind === 'taste')) {
+    // On a chip list, say why a place with no such tag made it. One with the
+    // tag and nothing personal to say gets what people into that vibe think
+    // of it, when enough have been: the tag alone tells nothing the chip
+    // doesn't. Only then, so the line doesn't spread past REASONS.COMMON_SHARE
+    // and get pruned from the places it explains.
+    const nothingPersonal = !result.reasons.some((r) => r.kind !== 'context' && !r.kind.startsWith('feature_'));
+    const crowdSays = vibeFromCrowd || (!!input.vibe && nothingPersonal && (a.fanVibes[input.vibe] ?? 0) >= VIBE_FILTER.CROWD_REASON_MIN);
+    if (crowdSays && !result.reasons.some((r) => r.kind === 'taste')) {
       result.reasons.push({ kind: 'taste', text: `Popular with people into ${VIBE_PHRASES[input.vibe as Vibe] ?? input.vibe}`, strength: 0.65, vibe: input.vibe! });
       result.reasons.sort((x, y) => y.strength - x.strength);
     }

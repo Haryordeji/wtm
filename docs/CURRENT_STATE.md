@@ -20,7 +20,7 @@ Last verified: 2026-12-19.
 - The phone's memory of skipped picks (D-035): through a counting proxy, two launches with a planted memory each sent the same 2 places and 3 nights, leaving out the place seen only tonight.
 - iOS: target build succeeds with no warnings in app code. Building by `-scheme` still fails on this Mac (needs the iOS 26.5 runtime).
 - Simulator screenshots checked this stretch (light, dark, largest text): the map's one-line cards; Undo over the map in one row with the pins and Maps logo above it; zoomed in, a near card pans to its pin and a far one zooms out to show it; your location in system blue; the evening-ahead note over the map; the rating sheet opening full height with your rating and tags; the Tonight list. Earlier the same day: every other screen.
-- Offline engine report (`npm run eval`, fresh demo world, end of session): `demo_you` (5 friends) gets a reason on 90 to 100% of picks at every time tested and a friend's reason on 40 to 90%; `demo_new` (two vibes, nothing else) 60 to 90% (lowest at 3am). With a vibe chip that isn't the person's taste, reasons drop as low as 0 to 10% (B-46). Group votes (`demo_you` and two friends, Friday 10pm, 59 areas): the farthest option is a median 11 minutes' walk and at most 16 (D-036). Browsing an area keeps 100% of picks in its borough (D-028).
+- Offline engine report (`npm run eval`, fresh demo world, end of session): `demo_you` (5 friends) gets a reason on 90 to 100% of picks at every time tested and a friend's reason on 40 to 90%; `demo_new` (two vibes, nothing else) 60 to 90% (lowest at 3am). With a vibe chip that isn't the person's taste, reasons are thinner: Wine 20% and Dancing 30 to 50% after this session's crowd reason (B-46). Group votes (`demo_you` and two friends, Friday 10pm, 59 areas): the farthest option is a median 11 minutes' walk and at most 16 (D-036). Browsing an area keeps 100% of picks in its borough (D-028).
 
 ## What works (verified as above)
 
@@ -37,7 +37,7 @@ Last verified: 2026-12-19.
 
 - Venue data: 1,831 places from OpenStreetMap with kinds and closures from Foursquare's free open data (D-029). 925 have hours (late nights kept whole, D-034); the rest have none in either source. A third are still a plain "bar", and Foursquare's data is from February 2025. The next data build also stops trusting implausible hours (one place today, B-43).
 - Reviews: six passes (QA, UX, architecture). The sixth found one must-fix (tags outliving a removed rating), now fixed (`docs/reviews/`). Open: B-45 (the map's first view) and B-29 (pins for VoiceOver).
-- Reasons with a vibe chip that isn't your taste are thin: most picks in that list say nothing about why that one (B-46).
+- Reasons with a vibe chip that isn't your taste are thin where few people have rated those places (most wine bars have no ratings): many picks in that list say nothing about why that one (B-46, needs B-21 or B-27).
 - No app icon: the asset catalog can't compile on this Mac until the iOS 26.5 runtime is installed (B-35), and App Store Connect rejects uploads without one.
 - Sign-in: someone guessing from many addresses can lock an owner out for up to an hour (D-032). No password reset and no phone verification (founder decision on SMS or Sign in with Apple, B-24).
 - The memory of skipped picks is per phone: signing out or a new phone starts it fresh (D-035).
