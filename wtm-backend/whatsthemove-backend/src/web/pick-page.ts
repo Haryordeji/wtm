@@ -76,7 +76,7 @@ const page = (token: string) => `<!doctype html>
 <script>
 (() => {
   const token = ${JSON.stringify(token)};
-  const api = "/api/public/picks/" + encodeURIComponent(token);
+  const api = "/api/v1/public/picks/" + encodeURIComponent(token);
   const store = (k, v) => { try { v === undefined ? null : localStorage.setItem(k, v); return localStorage.getItem(k); } catch { return null; } };
   const keyName = "wtm-guest-" + token;
   const $ = (id) => document.getElementById(id);
@@ -118,7 +118,10 @@ const page = (token: string) => `<!doctype html>
       fill.style.width = total ? Math.round(100 * o.voteCount / total) + "%" : "0";
       v.append(bar, el("span", null, o.voteCount + (o.voteCount === 1 ? " vote" : " votes")));
       btn.append(v);
-      if (o.voters.length) btn.append(el("div", "who", o.voters.join(", ")));
+      // Guests and the organizer by name; other WTM members only as a count.
+      const others = o.otherVoterCount || 0;
+      const who = others ? o.voters.concat(others + (others === 1 ? " other" : " others")) : o.voters;
+      if (who.length) btn.append(el("div", "who", who.join(", ")));
       btn.addEventListener("click", () => vote(o.id));
       list.append(btn);
     }

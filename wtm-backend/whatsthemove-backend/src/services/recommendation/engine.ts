@@ -10,11 +10,11 @@ import { randomUUID } from 'crypto';
 import { Prisma, RatingValue } from '@prisma/client';
 import prisma from '../../utils/prisma.util';
 import { boundingBox, distanceMeters, LatLng, walkMinutes } from '../../utils/geo.util';
-import { hoursStatus, HoursState, nyClock } from '../../utils/hours.util';
-import { categoryLabel, isValidCategory, timeBucketForHour, VenueCategory } from '../../constants/taste';
+import { hoursStatus, HoursStatus, nyClock } from '../../utils/hours.util';
+import { categoryLabel, isValidCategory, timeBucketForHour, Vibe, VIBE_KEYS, VIBE_PHRASES, VenueCategory } from '../../constants/taste';
 import { REASONS, RecommendationMode, SEARCH, SIMILAR, SOCIAL, TASTE, VIBE_FILTER } from '../../constants/recommendation';
 import { getViewerGraph, ViewerGraph } from '../social-graph.service';
-import { tasteAffinity, TasteVector, userTasteVector, venueTasteVector, WeightedVenue } from './taste';
+import { tasteAffinity, TasteVector, userTasteVector, venueFeatureKeys, venueTasteVector, WeightedVenue } from './taste';
 import { CandidateSignals, FriendSignal, Reason, scoreCandidate, ScoringContext, ViewerVenueState } from './scoring';
 import { diversify } from './diversify';
 
@@ -42,7 +42,7 @@ export interface RecommendationItem {
   venue: VenueSummary;
   distanceMeters: number | null;
   walkMinutes: number | null;
-  hours: { state: HoursState; label: string | null };
+  hours: HoursStatus;
   reasons: Array<{ kind: string; text: string }>;
   social: {
     going: PersonRef[];
@@ -52,7 +52,6 @@ export interface RecommendationItem {
     circleCount: number | null;
   };
   viewer: { saved: boolean; rating: RatingValue | null; planned: boolean };
-  score: number;
 }
 
 export interface RecommendInput {
@@ -63,6 +62,10 @@ export interface RecommendInput {
   limit?: number;
   at?: Date;
   venueIds?: string[]; // score exactly these (venue detail), skipping the area search
+  // Browsing an area (not where you are). The list is that neighborhood and
+  // its edges, in its borough: a circle around Williamsburg or Dumbo
+  // otherwise reaches across the East River into Manhattan.
+  area?: { borough: string | null } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -73,7 +76,7 @@ export interface RecommendInput {
 let popularityScale: { value: number; at: number } | null = null;
 const POPULARITY_SCALE_TTL_MS = 10 * 60 * 1000;
 
-async function cityPopularityMax(): Promise<number> {
+export async function cityPopularityMax(): Promise<number> {
   if (popularityScale && Date.now() - popularityScale.at < POPULARITY_SCALE_TTL_MS) return popularityScale.value;
   const rows = await prisma.$queryRaw<Array<{ max: number | null }>>(Prisma.sql`
     SELECT MAX(score)::float AS max FROM (
@@ -115,11 +118,12 @@ const venueSelect = {
 
 type CandidateVenue = Prisma.VenueGetPayload<{ select: typeof venueSelect }>;
 
-async function venuesNear(anchor: LatLng, radiusM: number): Promise<CandidateVenue[]> {
+async function venuesNear(anchor: LatLng, radiusM: number, borough?: string | null): Promise<CandidateVenue[]> {
   const box = boundingBox(anchor, radiusM);
   const rows = await prisma.venue.findMany({
     where: {
       active: true,
+      ...(borough ? { borough } : {}),
       latitude: { gte: box.minLat, lte: box.maxLat },
       longitude: { gte: box.minLng, lte: box.maxLng },
     },
@@ -176,6 +180,9 @@ export async function recommend(input: RecommendInput): Promise<{
   requestId: string;
   items: RecommendationItem[];
   candidateCount: number;
+  // Vibe chips worth offering here tonight (VIBE_FILTER); null when the
+  // request was itself filtered or was for specific venues.
+  availableVibes: string[] | null;
 }> {
   const at = input.at ?? new Date();
   const limit = Math.min(input.limit ?? SEARCH.DEFAULT_LIMIT, SEARCH.MAX_LIMIT);
@@ -187,9 +194,19 @@ export async function recommend(input: RecommendInput): Promise<{
     candidates = await prisma.venue.findMany({ where: { id: { in: input.venueIds } }, select: venueSelect });
   } else {
     if (!input.anchor) throw new Error('anchor required');
-    const radius = input.mode === 'tonight' ? SEARCH.TONIGHT_RADIUS_M : SEARCH.EXPLORE_RADIUS_M;
-    candidates = await venuesNear(input.anchor, radius);
-    if (input.mode === 'tonight' && candidates.length < SEARCH.MIN_CANDIDATES) {
+    const borough = input.area?.borough ?? null;
+    // A vibe chip keeps few places, so it looks further out from the start.
+    const radius = input.vibe
+      ? Math.max(SEARCH.TONIGHT_WIDE_RADIUS_M, SEARCH.EXPLORE_RADIUS_M)
+      : input.area
+        ? SEARCH.AREA_RADIUS_M
+        : input.mode === 'tonight'
+          ? SEARCH.TONIGHT_RADIUS_M
+          : SEARCH.EXPLORE_RADIUS_M;
+    candidates = await venuesNear(input.anchor, radius, borough);
+    if (!input.vibe && input.area && candidates.length < SEARCH.AREA_MIN_CANDIDATES) {
+      candidates = await venuesNear(input.anchor, SEARCH.TONIGHT_RADIUS_M, borough);
+    } else if (!input.vibe && !input.area && input.mode === 'tonight' && candidates.length < SEARCH.MIN_CANDIDATES) {
       candidates = await venuesNear(input.anchor, SEARCH.TONIGHT_WIDE_RADIUS_M);
     }
   }
@@ -355,15 +372,17 @@ export async function recommend(input: RecommendInput): Promise<{
     lng: number;
   }> = [];
 
+  const vibeCounts = !input.vibe && !input.venueIds ? new Map<string, number>() : null;
   for (const v of candidates) {
     if (dismissed.has(v.id) && !input.venueIds) continue;
     const category: VenueCategory = isValidCategory(v.category) ? v.category : 'bar';
     const a = agg.get(v.id)!;
     const venueTaste = venueTasteVector(category, v.features, a.fanVibes, a.fans.size);
-    // A vibe chip ("Cocktails") keeps places with any evidence of that vibe,
-    // from the data or from the people who like them, and favors the strongest.
+    // A vibe chip ("Wine bars") keeps places with real evidence of that vibe,
+    // from the data or from enough of the people who go there (VIBE_FILTER).
     const vibeEvidence = input.vibe ? venueTaste[input.vibe] ?? 0 : 1;
     if (input.vibe && vibeEvidence < VIBE_FILTER.MIN_EVIDENCE) continue;
+    const vibeFromCrowd = !!input.vibe && !venueFeatureKeys(category, v.features).includes(input.vibe);
 
     let similar: CandidateSignals['similar'] = null;
     const fans = new Set(a.fans.keys());
@@ -392,6 +411,7 @@ export async function recommend(input: RecommendInput): Promise<{
 
     const result = scoreCandidate(ctx, {
       category,
+      features: v.features,
       venueTaste,
       distanceM: distanceM ?? 0,
       dataQuality: v.dataQuality,
@@ -408,7 +428,15 @@ export async function recommend(input: RecommendInput): Promise<{
       viewer: viewerState,
     });
     if (result.excluded && !input.venueIds) continue;
+    if (vibeCounts && distanceM !== null && distanceM <= VIBE_FILTER.CHIP_RADIUS_M) {
+      for (const key of VIBE_KEYS) if ((venueTaste[key] ?? 0) >= VIBE_FILTER.MIN_EVIDENCE) vibeCounts.set(key, (vibeCounts.get(key) ?? 0) + 1);
+    }
     if (input.vibe) result.score *= VIBE_FILTER.BASE + (1 - VIBE_FILTER.BASE) * Math.min(1, vibeEvidence);
+    // On a chip list, say why a place with no such tag made it.
+    if (vibeFromCrowd && !result.reasons.some((r) => r.kind === 'taste')) {
+      result.reasons.push({ kind: 'taste', text: `Popular with people into ${VIBE_PHRASES[input.vibe as Vibe] ?? input.vibe}`, strength: 0.65, vibe: input.vibe! });
+      result.reasons.sort((x, y) => y.strength - x.strength);
+    }
 
     scored.push({
       venue: v,
@@ -449,8 +477,8 @@ export async function recommend(input: RecommendInput): Promise<{
     },
     distanceMeters: r.distanceM === null ? null : Math.round(r.distanceM),
     walkMinutes: r.distanceM === null ? null : walkMinutes(r.distanceM),
-    hours: { state: r.hours.state, label: r.hours.label },
-    reasons: r.reasons.map(({ kind, text }) => ({ kind, text })),
+    hours: r.hours,
+    reasons: r.reasons.map(({ kind, text, vibe }) => (vibe ? { kind, text, vibe } : { kind, text })),
     social: {
       going: people(r.agg.friend, 'going'),
       loved: people(r.agg.friend, 'loved'),
@@ -459,10 +487,10 @@ export async function recommend(input: RecommendInput): Promise<{
       circleCount: r.agg.circle.size >= SOCIAL.CIRCLE_MIN_PEOPLE ? r.agg.circle.size : null,
     },
     viewer: r.viewerState,
-    score: Math.round(r.score * 1000) / 1000,
   }));
 
-  return { requestId: randomUUID(), items, candidateCount: candidates.length };
+  const availableVibes = vibeCounts ? VIBE_KEYS.filter((k) => (vibeCounts.get(k) ?? 0) >= VIBE_FILTER.CHIP_MIN_PLACES) : null;
+  return { requestId: randomUUID(), items, candidateCount: candidates.length, availableVibes };
 }
 
 export type { ViewerGraph };

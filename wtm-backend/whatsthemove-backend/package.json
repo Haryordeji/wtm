@@ -14,7 +14,8 @@
     "prisma:studio": "prisma studio",
     "db:seed": "ts-node --transpile-only prisma/seed.ts",
     "data:venues": "ts-node --transpile-only prisma/build-venue-data.ts",
-    "smoke": "ts-node --transpile-only scripts/smoke.ts"
+    "smoke": "ts-node --transpile-only scripts/smoke.ts",
+    "eval": "ts-node --transpile-only scripts/eval-engine.ts"
   },
   "keywords": [
     "social",

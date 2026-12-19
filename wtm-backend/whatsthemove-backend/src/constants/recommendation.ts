@@ -2,6 +2,8 @@
 // measured optimum: docs/ARCHITECTURE.md explains each signal, and the events
 // table exists so these can be tuned against real behavior later.
 
+import { TimeBucket } from './taste';
+
 export type RecommendationMode = 'tonight' | 'explore';
 export const RECOMMENDATION_MODES: readonly RecommendationMode[] = ['tonight', 'explore'];
 
@@ -49,6 +51,11 @@ export const SEARCH = {
   TONIGHT_WIDE_RADIUS_M: 6000,
   EXPLORE_RADIUS_M: 2500,
   MIN_CANDIDATES: 60,
+  // Browsing an area: about a 20 minute walk from its center, so the list is
+  // that neighborhood and its edges. A small area (Dumbo has 9 places) widens
+  // to the tonight radius, still in its borough.
+  AREA_RADIUS_M: 1500,
+  AREA_MIN_CANDIDATES: 25,
   // Distance at which "near" falls to ~37%: about a 20 min walk tonight.
   NEAR_SCALE_M: { tonight: 1200, explore: 2500 } as Record<RecommendationMode, number>,
   DEFAULT_LIMIT: 20,
@@ -110,7 +117,10 @@ export const POPULAR = {
 
 // Multipliers applied after the weighted sum.
 export const ADJUST = {
-  HOURS_UNKNOWN: 0.9,
+  // Unknown hours is a small risk in the evening, when nearly every bar is
+  // open, and a big one after 2am, when most have closed. About half the venue
+  // data has no hours, so this decides a lot of late-night ranking.
+  HOURS_UNKNOWN: { day: 0.9, early: 0.9, prime: 0.9, late: 0.8, very_late: 0.6 } as Record<TimeBucket, number>,
   CLOSING_SOON: 0.75,
   OPENS_LATER: 0.6, // tonight only; within the next 18 hours
   OPENS_LATER_MAX_WAIT_MIN: 180, // tonight hides places opening later than this
@@ -123,12 +133,19 @@ export const ADJUST = {
   FATIGUE_FLOOR: 0.8,
 };
 
-// Vibe chips. Most source data is a plain "bar", so a chip can't demand an
-// explicit tag: any evidence counts (venue features or fans' vibes), and the
-// strength of that evidence scales the score.
+// Vibe chips. A chip is a promise ("Wine bars"), so a place needs real
+// evidence: its own category or features (1.0), or the vibes of enough of the
+// people who go there. Fans' vibes are what they like in general, not what they
+// said about this place, so it takes about five of them (0.6 * 5/10 = 0.3).
+// The strength of the evidence scales the score. Chip searches look further
+// out, since matching places are sparse.
 export const VIBE_FILTER = {
-  MIN_EVIDENCE: 0.12,
+  MIN_EVIDENCE: 0.3,
   BASE: 0.7,
+  // The app only offers a chip with at least this many matching places open
+  // tonight within this distance (~30 min walk), so a chip is never a dead end.
+  CHIP_MIN_PLACES: 3,
+  CHIP_RADIUS_M: 2500,
 };
 
 // Diversity re-rank (maximal marginal relevance): 1 = pure score order.
@@ -153,7 +170,7 @@ export const REASONS = {
 
 export const EVENTS = {
   TYPES: ['impression', 'open', 'save', 'unsave', 'rate', 'dismiss', 'plan', 'join', 'share', 'directions'] as const,
-  SURFACES: ['tonight', 'explore', 'friends', 'venue', 'search', 'profile', 'onboarding', 'lists'] as const,
+  SURFACES: ['tonight', 'map', 'explore', 'friends', 'venue', 'search', 'profile', 'onboarding', 'lists', 'group'] as const,
   MAX_BATCH: 100,
   RETENTION_DAYS: 90,
 };

@@ -13,6 +13,7 @@ import path from 'path';
 import 'dotenv/config';
 import { hashPassword } from '../src/utils/password.util';
 import { endOfNight } from '../src/utils/hours.util';
+import { matchVanishedVenues, RELINK_MAX_METERS } from '../src/utils/venue-match.util';
 
 const prisma = new PrismaClient();
 export const DEMO_PASSWORD = 'wtm-demo-pass';
@@ -62,12 +63,59 @@ async function seedVenues() {
     });
     if (++n % 500 === 0) console.log(`  venues: ${n}/${records.length}`);
   }
-  // Anything from OSM that is no longer in the file has closed or moved.
-  const ids = new Set(records.map((r) => r.sourceId));
-  const stale = await prisma.venue.findMany({ where: { source: 'osm', active: true }, select: { id: true, sourceId: true } });
-  const gone = stale.filter((v) => !ids.has(v.sourceId)).map((v) => v.id);
+
+  // Venues are never deleted: people's saves, ratings and plans point at them
+  // (and the foreign keys refuse it). One that left the file has closed or
+  // been re-mapped. If the same place is in the file under a new OSM id (same
+  // name, within 50 m), people's activity moves to the new record; either
+  // way the old one is deactivated.
+  const sourceIds = records.map((r) => r.sourceId);
+  const point = { id: true, name: true, latitude: true, longitude: true } as const;
+  const [vanished, current] = await Promise.all([
+    prisma.venue.findMany({ where: { source: 'osm', sourceId: { notIn: sourceIds } }, select: { ...point, active: true } }),
+    prisma.venue.findMany({ where: { source: 'osm', sourceId: { in: sourceIds } }, select: point }),
+  ]);
+  const moves = matchVanishedVenues(vanished, current);
+  let moved = 0;
+  for (const [fromId, toId] of moves) moved += await relinkVenue(fromId, toId);
+  const gone = vanished.filter((v) => v.active).map((v) => v.id);
   if (gone.length) await prisma.venue.updateMany({ where: { id: { in: gone } }, data: { active: false } });
-  console.log(`Venues: ${records.length} upserted, ${gone.length} deactivated.`);
+  console.log(
+    `Venues: ${records.length} upserted, ${gone.length} deactivated; ${moves.size} vanished have a same-named ` +
+      `venue within ${RELINK_MAX_METERS} m, ${moved} rows of people's activity moved to it.`
+  );
+}
+
+// Moves everything people did with one venue to another, in one transaction.
+// Where someone already has the same kind of row on the new venue (a save,
+// dismissal or tag), that one stays and the duplicate goes; for two ratings,
+// the newer wins. Plans, reports, group pick options and events just move.
+// Returns the number of rows moved or merged (0 once nothing is left).
+async function relinkVenue(fromId: string, toId: string): Promise<number> {
+  const results = await prisma.$transaction([
+    prisma.$executeRaw`UPDATE "saves" s SET "venue_id" = ${toId} WHERE s."venue_id" = ${fromId}
+      AND NOT EXISTS (SELECT 1 FROM "saves" t WHERE t."user_id" = s."user_id" AND t."venue_id" = ${toId})`,
+    prisma.$executeRaw`DELETE FROM "saves" WHERE "venue_id" = ${fromId}`,
+    prisma.$executeRaw`DELETE FROM "ratings" t USING "ratings" s WHERE s."venue_id" = ${fromId} AND t."venue_id" = ${toId}
+      AND t."user_id" = s."user_id" AND t."updated_at" < s."updated_at"`,
+    prisma.$executeRaw`UPDATE "ratings" s SET "venue_id" = ${toId} WHERE s."venue_id" = ${fromId}
+      AND NOT EXISTS (SELECT 1 FROM "ratings" t WHERE t."user_id" = s."user_id" AND t."venue_id" = ${toId})`,
+    prisma.$executeRaw`DELETE FROM "ratings" WHERE "venue_id" = ${fromId}`,
+    prisma.$executeRaw`UPDATE "dismissals" s SET "venue_id" = ${toId} WHERE s."venue_id" = ${fromId}
+      AND NOT EXISTS (SELECT 1 FROM "dismissals" t WHERE t."user_id" = s."user_id" AND t."venue_id" = ${toId})`,
+    prisma.$executeRaw`DELETE FROM "dismissals" WHERE "venue_id" = ${fromId}`,
+    prisma.$executeRaw`UPDATE "venue_tags" s SET "venue_id" = ${toId} WHERE s."venue_id" = ${fromId}
+      AND NOT EXISTS (SELECT 1 FROM "venue_tags" t WHERE t."user_id" = s."user_id" AND t."venue_id" = ${toId} AND t."tag" = s."tag")`,
+    prisma.$executeRaw`DELETE FROM "venue_tags" WHERE "venue_id" = ${fromId}`,
+    prisma.plan.updateMany({ where: { venueId: fromId }, data: { venueId: toId } }),
+    prisma.venueReport.updateMany({ where: { venueId: fromId }, data: { venueId: toId } }),
+    prisma.groupPickOption.updateMany({ where: { venueId: fromId }, data: { venueId: toId } }),
+    prisma.groupPick.updateMany({ where: { lockedVenueId: fromId }, data: { lockedVenueId: toId } }),
+    prisma.$executeRaw`UPDATE "group_picks" SET "swapped_venue_ids" = array_replace("swapped_venue_ids", ${fromId}, ${toId})
+      WHERE ${fromId} = ANY("swapped_venue_ids")`,
+    prisma.event.updateMany({ where: { venueId: fromId }, data: { venueId: toId } }),
+  ]);
+  return results.reduce<number>((n, r) => n + (typeof r === 'number' ? r : r.count), 0);
 }
 
 // ---------------------------------------------------------------------------

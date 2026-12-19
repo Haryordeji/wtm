@@ -100,6 +100,10 @@ model Block {
 // Places
 // ---------------------------------------------------------------------------
 
+// Venues are never deleted: a place that leaves the source data is marked
+// inactive (prisma/seed.ts). Everything people did with a place points at it
+// with onDelete: Restrict, so a data refresh can't silently erase anyone's
+// saves, ratings, plans, tags, dismissals, reports or group picks.
 model Venue {
   id           String   @id @default(uuid())
   // Where the record came from, e.g. source "osm", sourceId "node/123".
@@ -154,7 +158,7 @@ model Save {
   createdAt DateTime @default(now()) @map("created_at")
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Restrict)
 
   @@id([userId, venueId])
   @@index([venueId])
@@ -170,7 +174,7 @@ model Rating {
   updatedAt DateTime    @updatedAt @map("updated_at")
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Restrict)
 
   @@id([userId, venueId])
   @@index([venueId])
@@ -191,7 +195,7 @@ model Dismissal {
   createdAt DateTime @default(now()) @map("created_at")
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Restrict)
 
   @@id([userId, venueId])
   @@map("dismissals")
@@ -208,7 +212,7 @@ model Plan {
   createdAt DateTime @default(now()) @map("created_at")
 
   user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  venue Venue      @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  venue Venue      @relation(fields: [venueId], references: [id], onDelete: Restrict)
   joins PlanJoin[]
 
   @@index([userId, expiresAt])
@@ -240,7 +244,7 @@ model VenueTag {
   createdAt DateTime @default(now()) @map("created_at")
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Restrict)
 
   @@id([userId, venueId, tag])
   @@index([venueId])
@@ -258,7 +262,7 @@ model VenueReport {
   resolvedAt DateTime? @map("resolved_at")
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Restrict)
 
   @@index([venueId])
   @@map("venue_reports")
@@ -277,8 +281,11 @@ model GroupPick {
   token           String          @unique
   creatorId       String          @map("creator_id")
   title           String?
-  anchorLat       Float           @map("anchor_lat")
-  anchorLng       Float           @map("anchor_lng")
+  // Where to meet, rounded to ~100 m. Only needed while voting is open (to
+  // re-roll an option), so the retention job (src/jobs/retention.job.ts)
+  // clears it once the pick has expired or is 2 days old. The label stays.
+  anchorLat       Float?          @map("anchor_lat")
+  anchorLng       Float?          @map("anchor_lng")
   anchorLabel     String          @map("anchor_label")
   status          GroupPickStatus @default(voting)
   lockedVenueId   String?         @map("locked_venue_id")
@@ -311,7 +318,7 @@ model GroupPickOption {
   reasons     Json
 
   groupPick GroupPick         @relation(fields: [groupPickId], references: [id], onDelete: Cascade)
-  venue     Venue             @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  venue     Venue             @relation(fields: [venueId], references: [id], onDelete: Restrict)
   voters    GroupPickMember[]
 
   @@unique([groupPickId, position])
@@ -326,11 +333,6 @@ model GroupPickMember {
   guestName    String?  @map("guest_name")
   // Secret kept in the guest's browser so they can change their vote.
   guestKey     String?  @unique @map("guest_key")
-  vibes        String[] @default([])
-  // Where they're coming from, as a neighborhood centroid. Never GPS.
-  originLabel  String?  @map("origin_label")
-  originLat    Float?   @map("origin_lat")
-  originLng    Float?   @map("origin_lng")
   voteOptionId String?  @map("vote_option_id")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")

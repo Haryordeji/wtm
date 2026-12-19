@@ -1,0 +1,11 @@
+-- Usernames are case-insensitive: "Maya_1" and "maya_1" can't both exist.
+-- The API stores new handles lowercase; this index makes the rule hold for
+-- every row, including two sign-ups racing each other.
+--
+-- Existing rows aren't rewritten. If two existing handles differ only by case
+-- this fails on purpose: rename one by hand, then re-run. (Checked on the
+-- local database on 2026-12-19: no such pairs, and no mixed-case handles.)
+--
+-- Like the friendship pair index, an expression index Prisma doesn't model or
+-- drop.
+CREATE UNIQUE INDEX "users_handle_lower_key" ON "users" (lower("handle"));

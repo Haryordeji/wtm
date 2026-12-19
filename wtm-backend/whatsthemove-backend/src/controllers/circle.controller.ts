@@ -6,8 +6,7 @@
 
 import { Request, Response } from 'express';
 import prisma from '../utils/prisma.util';
-import { handler, queryNumber, requireUserId } from '../utils/http.util';
-import { isValidLatLng } from '../utils/geo.util';
+import { handler, requestLocation, requireUserId } from '../utils/http.util';
 import { getViewerGraph } from '../services/social-graph.service';
 import { recommend } from '../services/recommendation/engine';
 import { plansTonightFor } from './plan.controller';
@@ -18,23 +17,24 @@ const FAVORITES_POOL = 300;
 
 export const getCircle = handler('Get circle', async (req: Request, res: Response) => {
   const userId = requireUserId(req);
-  const lat = queryNumber(req, 'lat');
-  const lng = queryNumber(req, 'lng');
-  const anchor = lat !== null && lng !== null && isValidLatLng(lat, lng) ? { lat, lng } : null;
+  const anchor = requestLocation(req);
 
   const graph = await getViewerGraph(userId);
   const visible = Array.from(graph.visibleFriendIds);
 
-  // Places your friends loved, liked or saved, most recent first.
+  // Places your friends loved, liked or saved, most recent first. Not ones
+  // you dismissed: the engine only skips dismissals when it picks candidates
+  // itself, and here it's handed explicit venue ids.
+  const notDismissed = { active: true, dismissals: { none: { userId } } };
   const [ratings, saves, incoming, plans, picks] = await Promise.all([
     prisma.rating.findMany({
-      where: { userId: { in: visible }, value: { in: ['loved', 'liked'] }, venue: { active: true } },
+      where: { userId: { in: visible }, value: { in: ['loved', 'liked'] }, venue: notDismissed },
       orderBy: { updatedAt: 'desc' },
       take: FAVORITES_POOL,
       select: { venueId: true },
     }),
     prisma.save.findMany({
-      where: { userId: { in: visible }, venue: { active: true } },
+      where: { userId: { in: visible }, venue: notDismissed },
       orderBy: { createdAt: 'desc' },
       take: FAVORITES_POOL,
       select: { venueId: true },
@@ -50,8 +50,8 @@ export const getCircle = handler('Get circle', async (req: Request, res: Respons
     const { items } = await recommend({ userId, mode: 'explore', anchor, venueIds });
     favorites = items
       // Your own been places aren't news; keep the ones you haven't rated.
+      // (already in ranked order)
       .filter((i) => i.viewer.rating === null)
-      .sort((a, b) => b.score - a.score)
       .slice(0, FAVORITES_LIMIT);
   }
 

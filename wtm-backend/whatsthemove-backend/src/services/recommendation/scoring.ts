@@ -17,7 +17,7 @@ import {
   TASTE,
   WEIGHTS,
 } from '../../constants/recommendation';
-import { CATEGORY_TIME_FIT, TimeBucket, VIBE_PHRASES, Vibe, VenueCategory, weekdayFit } from '../../constants/taste';
+import { CATEGORY_TIME_FIT, FEATURE_FACTS, TimeBucket, VIBE_PHRASES, Vibe, VenueCategory, weekdayFit } from '../../constants/taste';
 import { HoursStatus } from '../../utils/hours.util';
 import { cosine, sharedTasteKeys, TasteVector } from './taste';
 
@@ -55,6 +55,8 @@ export interface ScoringContext {
 
 export interface CandidateInput {
   category: VenueCategory;
+  // The venue's own features from its data (not category-implied, not fans').
+  features: string[];
   venueTaste: TasteVector;
   distanceM: number;
   dataQuality: number;
@@ -67,18 +69,21 @@ export type ReasonKind =
   | 'friends_going'
   | 'friends_loved'
   | 'friends_saved'
+  | 'own_planned'
   | 'own_saved'
   | 'own_loved'
   | 'similar'
   | 'circle'
   | 'taste'
   | 'popular'
-  | 'context';
+  | 'context'
+  | `feature_${Vibe}`;
 
 export interface Reason {
   kind: ReasonKind;
   text: string;
   strength: number;
+  vibe?: string; // the vibe a taste reason is about, for the app's icon
 }
 
 export interface Scored {
@@ -165,12 +170,20 @@ function friendReasons(signals: FriendSignal[], weight: number): Reason[] {
   return reasons;
 }
 
-function tasteReason(userTaste: TasteVector, venueTaste: TasteVector, score: number): Reason | null {
-  if (score < TASTE.EXPLAIN_MIN_SCORE) return null;
-  const keys = sharedTasteKeys(userTaste, venueTaste);
+function tasteReason(keys: string[], score: number): Reason | null {
   if (!keys.length) return null;
   const phrases = keys.map((k) => VIBE_PHRASES[k as Vibe] ?? k);
-  return { kind: 'taste', text: `Matches your taste for ${phrases.join(' and ')}`, strength: 0.6 + score * 0.3 };
+  return { kind: 'taste', text: `Matches your taste for ${phrases.join(' and ')}`, strength: 0.6 + score * 0.3, vibe: keys[0] };
+}
+
+// Plain facts from the venue's data ("Live music"), weakest of all reasons:
+// they fill cards that have nothing personal to say yet, such as a new user's,
+// and drop off once friends and taste have more to say.
+function featureReasons(features: string[], alreadySaid: string[]): Reason[] {
+  return features
+    .filter((k) => FEATURE_FACTS[k as Vibe] && !alreadySaid.includes(k))
+    .slice(0, 2)
+    .map((k, i) => ({ kind: `feature_${k as Vibe}` as const, text: FEATURE_FACTS[k as Vibe]!, strength: 0.25 - i * 0.01 }));
 }
 
 // Only the moments where time of night is the point: early drinks, late nights.
@@ -207,7 +220,7 @@ export function scoreCandidate(ctx: ScoringContext, c: CandidateInput): Scored {
   let excluded = false;
   switch (c.hours.state) {
     case 'unknown':
-      score *= ADJUST.HOURS_UNKNOWN;
+      score *= ADJUST.HOURS_UNKNOWN[ctx.timeBucket];
       break;
     case 'closing_soon':
       score *= ADJUST.CLOSING_SOON;
@@ -237,7 +250,7 @@ export function scoreCandidate(ctx: ScoringContext, c: CandidateInput): Scored {
   // Reasons, strongest first. Strength mixes how persuasive the kind of reason
   // is with how much it moved this score.
   const reasons: Reason[] = [];
-  if (c.viewer.planned) reasons.push({ kind: 'own_saved', text: "You're going tonight", strength: 3 });
+  if (c.viewer.planned) reasons.push({ kind: 'own_planned', text: "You're going tonight", strength: 3 });
   reasons.push(...friendReasons(c.signals.friends, w.friends * components.friends));
   if (c.viewer.saved) reasons.push({ kind: 'own_saved', text: 'On your want-to-go list', strength: 1.2 });
   if (c.viewer.rating === 'loved') reasons.push({ kind: 'own_loved', text: 'One of your favorites', strength: 0.9 });
@@ -255,8 +268,10 @@ export function scoreCandidate(ctx: ScoringContext, c: CandidateInput): Scored {
       strength: 0.7 + components.circle * 0.2,
     });
   }
-  const taste = tasteReason(ctx.userTaste, c.venueTaste, tasteScore);
+  const tasteKeys = tasteScore >= TASTE.EXPLAIN_MIN_SCORE ? sharedTasteKeys(ctx.userTaste, c.venueTaste) : [];
+  const taste = tasteReason(tasteKeys, tasteScore);
   if (taste) reasons.push(taste);
+  reasons.push(...featureReasons(c.features, tasteKeys));
   if (components.popular >= POPULAR.EXPLAIN_MIN_SCORE && c.signals.popularPeople >= POPULAR.EXPLAIN_MIN_PEOPLE) {
     reasons.push({ kind: 'popular', text: 'Popular on WTM', strength: 0.5 });
   }

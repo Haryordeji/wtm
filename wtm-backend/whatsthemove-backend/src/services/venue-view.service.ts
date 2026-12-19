@@ -78,6 +78,53 @@ export const slugify = (s: string) =>
     .trim()
     .replace(/[\s_]+/g, '-');
 
+// Venues per (neighborhood, borough), with the average position.
+export interface NeighborhoodGroup {
+  neighborhood: string;
+  borough: string;
+  venueCount: number;
+  latitude: number;
+  longitude: number;
+}
+
+// Areas are per borough: the same name can be two different places (Murray
+// Hill and Koreatown exist in Manhattan and in Queens, 14 km apart), and
+// merging them put Manhattan's Murray Hill 1.4 km east of its bars. The
+// borough with the most venues keeps the plain name and slug, so slugs the
+// app has saved stay valid; any other borough's gets the borough added
+// ("Murray Hill, Queens", murray-hill-queens). A name split by a borough line
+// (Ridgewood) becomes two areas the same way.
+export function buildAreas(groups: NeighborhoodGroup[], minVenues = MIN_VENUES_PER_AREA): Area[] {
+  const byName = new Map<string, NeighborhoodGroup[]>();
+  for (const g of groups) byName.set(g.neighborhood, [...(byName.get(g.neighborhood) ?? []), g]);
+
+  const candidates: Array<NeighborhoodGroup & { name: string; plain: boolean }> = [];
+  for (const [name, list] of byName) {
+    list.sort((a, b) => b.venueCount - a.venueCount || a.borough.localeCompare(b.borough));
+    list.forEach((g, i) => {
+      const plain = i === 0 || !g.borough;
+      if (g.venueCount >= minVenues) candidates.push({ ...g, name: plain ? name : `${name}, ${g.borough}`, plain });
+    });
+  }
+  // Plain names claim their slugs first; a later clash gets a numeric suffix.
+  candidates.sort((a, b) => Number(b.plain) - Number(a.plain));
+  const taken = new Set<string>();
+  const areas: Area[] = candidates.map((c) => {
+    let slug = slugify(c.name);
+    for (let n = 2; taken.has(slug); n++) slug = `${slugify(c.name)}-${n}`;
+    taken.add(slug);
+    return {
+      slug,
+      name: c.name,
+      borough: c.borough,
+      latitude: Math.round(c.latitude * 1e5) / 1e5,
+      longitude: Math.round(c.longitude * 1e5) / 1e5,
+      venueCount: c.venueCount,
+    };
+  });
+  return areas.sort((x, y) => x.borough.localeCompare(y.borough) || y.venueCount - x.venueCount);
+}
+
 export async function getAreas(): Promise<Area[]> {
   if (areaCache && Date.now() - areaCache.at < AREA_TTL_MS) return areaCache.areas;
   const rows = await prisma.venue.groupBy({
@@ -86,42 +133,21 @@ export async function getAreas(): Promise<Area[]> {
     _avg: { latitude: true, longitude: true },
     _count: { _all: true },
   });
-  // A neighborhood can straddle a borough line (Ridgewood): merge, keep the
-  // borough with the most venues.
-  const merged = new Map<string, { borough: string; best: number; lat: number; lng: number; count: number }>();
-  for (const r of rows) {
-    const name = r.neighborhood!;
-    const n = r._count._all;
-    const prev = merged.get(name);
-    const lat = r._avg.latitude ?? 0;
-    const lng = r._avg.longitude ?? 0;
-    if (!prev) {
-      merged.set(name, { borough: r.borough ?? '', best: n, lat: lat * n, lng: lng * n, count: n });
-    } else {
-      prev.lat += lat * n;
-      prev.lng += lng * n;
-      prev.count += n;
-      if (n > prev.best) {
-        prev.best = n;
-        prev.borough = r.borough ?? prev.borough;
-      }
-    }
-  }
-  const areas: Area[] = Array.from(merged.entries())
-    .filter(([, a]) => a.count >= MIN_VENUES_PER_AREA)
-    .map(([name, a]) => ({
-      slug: slugify(name),
-      name,
-      borough: a.borough,
-      latitude: Math.round((a.lat / a.count) * 1e5) / 1e5,
-      longitude: Math.round((a.lng / a.count) * 1e5) / 1e5,
-      venueCount: a.count,
+  const areas = buildAreas(
+    rows.map((r) => ({
+      neighborhood: r.neighborhood!,
+      borough: r.borough ?? '',
+      venueCount: r._count._all,
+      latitude: r._avg.latitude ?? 0,
+      longitude: r._avg.longitude ?? 0,
     }))
-    .sort((x, y) => x.borough.localeCompare(y.borough) || y.venueCount - x.venueCount);
+  );
   areaCache = { areas, at: Date.now() };
   return areas;
 }
 
+// Every area slug from a request (recommendations ?area=, a group pick's
+// area) resolves here, against the same list /meta returns.
 export async function findArea(slug: string): Promise<Area | null> {
   return (await getAreas()).find((a) => a.slug === slug) ?? null;
 }

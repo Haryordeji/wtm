@@ -4,10 +4,11 @@
 // Nothing here logs request bodies: they hold passwords and phone numbers.
 
 import { Request, Response } from 'express';
-import prisma from '../utils/prisma.util';
-import { hashPassword, comparePassword } from '../utils/password.util';
+import prisma, { uniqueViolationTarget } from '../utils/prisma.util';
+import { hashPassword, comparePassword, comparePasswordWithoutAccount } from '../utils/password.util';
 import { generateToken } from '../utils/jwt.util';
-import { bodyString, fail, handler } from '../utils/http.util';
+import { bodyString, fail, handler, parseDateOnly } from '../utils/http.util';
+import { RateLimiter } from '../utils/rate-limit.util';
 import { serializeMe } from './user.controller';
 
 export const MIN_AGE = 21;
@@ -27,67 +28,82 @@ export function ageOn(birthDate: Date, on: Date): number {
   return age;
 }
 
-// Login attempts per phone number, in memory (single server, D-002).
-const attempts = new Map<string, { count: number; first: number }>();
-const WINDOW_MS = 15 * 60 * 1000;
-const MAX_ATTEMPTS = 10;
+// Throttles, in memory (single server, D-002): per phone number, so one
+// account can't be guessed at, and per IP, so many numbers can't be tried or
+// signed up from one place. Phone keys are always the normalized +1 form, so
+// they're short and "(212) 555-0100" and "2125550100" share one count.
+const loginPerPhone = new RateLimiter(10, 15 * 60 * 1000);
+const loginPerIp = new RateLimiter(50, 15 * 60 * 1000);
+const registerPerIp = new RateLimiter(20, 60 * 60 * 1000);
 
-function checkRateLimit(key: string) {
-  const now = Date.now();
-  const entry = attempts.get(key);
-  if (!entry || now - entry.first > WINDOW_MS) {
-    attempts.set(key, { count: 1, first: now });
-    return;
-  }
-  entry.count++;
-  if (entry.count > MAX_ATTEMPTS) fail(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts. Try again in a few minutes.');
-}
+const tooManyAttempts = (): never => fail(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts. Try again in a few minutes.');
 
 export const register = handler('Register', async (req: Request, res: Response) => {
-  const phoneRaw = bodyString(req.body, 'phoneNumber')!;
+  if (!registerPerIp.take(req.ip ?? 'unknown')) tooManyAttempts();
+  const phoneRaw = bodyString(req.body, 'phoneNumber', { max: 32 })!;
   const password = bodyString(req.body, 'password', { min: 8, max: 128 })!;
-  const handle = bodyString(req.body, 'handle', { min: 3, max: 30 })!;
+  // Usernames are case-insensitive: stored lowercase, so "Maya_1" and
+  // "maya_1" are the same name (and a unique index on lower(handle) agrees).
+  const handle = bodyString(req.body, 'handle', { min: 3, max: 30 })!.toLowerCase();
   const firstName = bodyString(req.body, 'firstName', { min: 1, max: 40 })!;
   const lastName = bodyString(req.body, 'lastName', { min: 1, max: 40 })!;
   const birthRaw = bodyString(req.body, 'birthDate')!;
 
   const phoneNumber = normalizePhone(phoneRaw) ?? fail(400, 'INVALID_PHONE', 'Enter a 10-digit US phone number');
-  if (!/^[a-zA-Z0-9_]{3,30}$/.test(handle)) {
+  if (!/^[a-z0-9_]{3,30}$/.test(handle)) {
     fail(400, 'INVALID_HANDLE', 'Usernames use letters, numbers and underscores (3-30)');
   }
-  if (handle.toLowerCase().startsWith('demo_') && process.env.NODE_ENV === 'production') {
+  if (handle.startsWith('demo_') && process.env.NODE_ENV === 'production') {
     fail(400, 'INVALID_HANDLE', 'That username is reserved');
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthRaw)) fail(400, 'INVALID_BIRTH_DATE', 'Birth date must be YYYY-MM-DD');
-  const birthDate = new Date(`${birthRaw}T00:00:00Z`);
-  if (Number.isNaN(birthDate.getTime())) fail(400, 'INVALID_BIRTH_DATE', 'Birth date is not a real date');
-  const age = ageOn(birthDate, new Date());
+  const birthDate = parseDateOnly(birthRaw) ?? fail(400, 'INVALID_BIRTH_DATE', 'Birth date must be a real date, YYYY-MM-DD');
+  const now = new Date();
+  // A date that hasn't happened is a typo, not someone too young.
+  if (birthDate > now) fail(400, 'INVALID_BIRTH_DATE', 'Check your birth date');
+  const age = ageOn(birthDate, now);
   if (age < MIN_AGE) fail(403, 'UNDERAGE', `WTM is for people ${MIN_AGE} and over`);
   if (age > 120) fail(400, 'INVALID_BIRTH_DATE', 'Check your birth date');
 
   const [phoneTaken, handleTaken] = await Promise.all([
     prisma.user.findUnique({ where: { phoneNumber }, select: { id: true } }),
-    prisma.user.findFirst({ where: { handle: { equals: handle, mode: 'insensitive' } }, select: { id: true } }),
+    // Exact match: handles are stored lowercase, and the lower(handle) index
+    // catches anything older. (An insensitive match is an ILIKE, where "_"
+    // is a wildcard, so "ma__a" would collide with "maya_a".)
+    prisma.user.findUnique({ where: { handle }, select: { id: true } }),
   ]);
   if (phoneTaken) fail(409, 'PHONE_EXISTS', 'That phone number already has an account');
   if (handleTaken) fail(409, 'HANDLE_EXISTS', 'That username is taken');
 
-  const user = await prisma.user.create({
-    data: { phoneNumber, passwordHash: await hashPassword(password), handle, firstName, lastName, birthDate },
-  });
-  res.status(201).json({ token: generateToken(user.id), user: await serializeMe(user.id) });
+  let userId: string;
+  try {
+    const user = await prisma.user.create({
+      data: { phoneNumber, passwordHash: await hashPassword(password), handle, firstName, lastName, birthDate },
+      select: { id: true },
+    });
+    userId = user.id;
+  } catch (error) {
+    // Two sign-ups raced past the checks above: the unique indexes decided.
+    const target = uniqueViolationTarget(error);
+    if (target === null) throw error;
+    return target.includes('phone')
+      ? fail(409, 'PHONE_EXISTS', 'That phone number already has an account')
+      : fail(409, 'HANDLE_EXISTS', 'That username is taken');
+  }
+  res.status(201).json({ token: generateToken(userId), user: await serializeMe(userId) });
 });
 
 export const login = handler('Login', async (req: Request, res: Response) => {
-  const phoneRaw = bodyString(req.body, 'phoneNumber')!;
+  if (!loginPerIp.take(req.ip ?? 'unknown')) tooManyAttempts();
+  const phoneRaw = bodyString(req.body, 'phoneNumber', { max: 32 })!;
   const password = bodyString(req.body, 'password')!;
   const phoneNumber = normalizePhone(phoneRaw);
-  checkRateLimit(phoneNumber ?? phoneRaw);
-  const user = phoneNumber ? await prisma.user.findUnique({ where: { phoneNumber } }) : null;
-  // Same answer for unknown number and wrong password.
-  if (!user || !(await comparePassword(password, user.passwordHash))) {
-    fail(401, 'INVALID_CREDENTIALS', 'Wrong phone number or password');
-  }
-  attempts.delete(phoneNumber!);
+  if (phoneNumber && !loginPerPhone.take(phoneNumber)) tooManyAttempts();
+  const user = phoneNumber
+    ? await prisma.user.findUnique({ where: { phoneNumber }, select: { id: true, passwordHash: true } })
+    : null;
+  // Same answer, in about the same time, for an unknown number and a wrong password.
+  const ok = user ? await comparePassword(password, user.passwordHash) : await comparePasswordWithoutAccount(password);
+  if (!user || !ok) fail(401, 'INVALID_CREDENTIALS', 'Wrong phone number or password');
+  loginPerPhone.reset(phoneNumber!);
   res.json({ token: generateToken(user!.id), user: await serializeMe(user!.id) });
 });

@@ -65,6 +65,20 @@ export const isValidCategory = (key: unknown): key is VenueCategory =>
   typeof key === 'string' && VENUE_CATEGORIES.some((c) => c.key === key);
 export const categoryLabel = (key: string): string =>
   VENUE_CATEGORIES.find((c) => c.key === key)?.label ?? 'Bar';
+// What a place offers, as a plain fact from its data: shown when a card has
+// nothing more personal to say. Category-implied keys (cocktails, wine, dive,
+// pub) are left out because the card already shows the category, and
+// late_night because the card already shows the hours.
+export const FEATURE_FACTS: Partial<Record<Vibe, string>> = {
+  live_music: 'Live music',
+  outdoor: 'Outdoor seating',
+  games: 'Pool or darts',
+  sports: 'Shows the game',
+  karaoke: 'Karaoke',
+  lgbtq: 'LGBTQ+ bar',
+  dancing: 'Dancing',
+  beer: 'Craft beer',
+};
 
 // ---------------------------------------------------------------------------
 // When each kind of place fits. These are hand-set priors (assumptions, not
@@ -123,6 +137,11 @@ export const VENUE_TAGS = [
   { key: 'cover', label: 'Cover charge' },
   { key: 'long_line', label: 'Long line' },
 ] as const;
+
+// A tag counts (shown on a place, or used as a reason) only once this many
+// people said it, not counting anyone blocked either way: a count of one or
+// two can point at a person. Same floor as circle counts (D-015).
+export const TAG_MIN_PEOPLE = 3;
 
 export const isValidVenueTag = (key: unknown): boolean =>
   typeof key === 'string' && VENUE_TAGS.some((t) => t.key === key);

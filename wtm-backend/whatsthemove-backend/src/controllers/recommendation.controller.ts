@@ -4,8 +4,8 @@
 // (docs/DECISIONS.md D-012). Without location, the app passes an area slug.
 
 import { Request, Response } from 'express';
-import { fail, handler, queryNumber, queryString, requireUserId } from '../utils/http.util';
-import { isInServiceArea, isValidLatLng, LatLng } from '../utils/geo.util';
+import { fail, handler, queryNumber, queryString, requestLocation, requireUserId } from '../utils/http.util';
+import { isInServiceArea, LatLng } from '../utils/geo.util';
 import { RECOMMENDATION_MODES, RecommendationMode, SEARCH } from '../constants/recommendation';
 import { isValidVibe, VENUE_CATEGORIES, VENUE_TAGS, VIBES } from '../constants/taste';
 import { recommend } from '../services/recommendation/engine';
@@ -26,33 +26,35 @@ export const getRecommendations = handler('Get recommendations', async (req: Req
   let anchor: LatLng;
   let anchorLabel: string;
   let anchorKind: 'location' | 'area';
+  let area: { borough: string | null } | null = null;
   const areaSlug = queryString(req, 'area');
-  const lat = queryNumber(req, 'lat');
-  const lng = queryNumber(req, 'lng');
+  const location = requestLocation(req);
   if (areaSlug) {
-    const area = (await findArea(areaSlug)) ?? fail(400, 'UNKNOWN_AREA', 'Unknown area');
-    anchor = { lat: area.latitude, lng: area.longitude };
-    anchorLabel = area.name;
+    const found = (await findArea(areaSlug)) ?? fail(400, 'UNKNOWN_AREA', 'Unknown area');
+    anchor = { lat: found.latitude, lng: found.longitude };
+    anchorLabel = found.name;
     anchorKind = 'area';
-  } else if (lat !== null && lng !== null) {
-    if (!isValidLatLng(lat, lng)) fail(400, 'INVALID_LOCATION', 'lat/lng out of range');
-    anchor = { lat, lng };
+    area = { borough: found.borough || null };
+  } else if (location) {
+    anchor = location;
     anchorLabel = 'Near you';
     anchorKind = 'location';
-    // Traveling: say so plainly instead of returning bars 300 miles away.
-    if (!isInServiceArea(anchor)) {
-      return res.json({ requestId: null, anchor: { kind: anchorKind, label: anchorLabel, outsideServiceArea: true }, items: [] });
-    }
   } else {
-    return fail(400, 'ANCHOR_REQUIRED', 'Send lat/lng or an area');
+    return fail(400, 'ANCHOR_REQUIRED', 'Send an area, or your location in X-WTM-Location');
   }
 
-  const result = await recommend({ userId, mode, anchor, vibe, limit, at: new Date() });
+  // Traveling: say so plainly instead of returning bars 300 miles away, in
+  // the same response shape as a normal list.
+  const outsideServiceArea = !isInServiceArea(anchor);
+  const result = outsideServiceArea ? null : await recommend({ userId, mode, anchor, vibe, limit, area, at: new Date() });
   res.json({
-    requestId: result.requestId,
-    anchor: { kind: anchorKind, label: anchorLabel, latitude: anchor.lat, longitude: anchor.lng, outsideServiceArea: false },
+    requestId: result?.requestId ?? null,
+    anchor: { kind: anchorKind, label: anchorLabel, latitude: anchor.lat, longitude: anchor.lng, outsideServiceArea },
     generatedAt: new Date().toISOString(),
-    items: result.items,
+    items: result?.items ?? [],
+    // Vibe chips worth showing here (each has a few places nearby). Null
+    // when a vibe is already applied: the app keeps the chips it had.
+    availableVibes: result?.availableVibes ?? null,
   });
 });
 

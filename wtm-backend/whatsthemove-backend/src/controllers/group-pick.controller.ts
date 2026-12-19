@@ -6,8 +6,10 @@
 // the winner, which becomes their plan for tonight.
 //
 // Privacy: the link is unguessable. The public view shows venues, group-level
-// reasons, first names of voters and the creator's first name. Nothing about
-// anyone's saves, ratings or location.
+// reasons, the organizer's first name and the names guests typed; WTM members
+// other than the organizer are only counted there. Nothing about anyone's
+// saves, ratings or location, and no user ids. Who sees whose name: see
+// `namedFor` below.
 
 import { randomBytes } from 'crypto';
 import { Request, Response } from 'express';
@@ -15,7 +17,8 @@ import prisma from '../utils/prisma.util';
 import { endOfNight, hoursStatus } from '../utils/hours.util';
 import { distanceMeters, isInServiceArea, isValidLatLng, LatLng } from '../utils/geo.util';
 import { bodyString, fail, handler, isUuid, paramId, requireUserId } from '../utils/http.util';
-import { getFriendIds } from '../services/social-graph.service';
+import { RateLimiter } from '../utils/rate-limit.util';
+import { getBlockedIds, getFriendIds } from '../services/social-graph.service';
 import { findArea, getAreas, venueSummary, venueSummarySelect } from '../services/venue-view.service';
 import { groupOptions } from '../services/recommendation/group';
 import { logEvent } from './event.controller';
@@ -48,49 +51,98 @@ type PickRow = NonNullable<Awaited<ReturnType<typeof loadPick>>>;
 
 const loadPick = (where: { id: string } | { token: string }) => prisma.groupPick.findUnique({ where, select: pickSelect });
 
-const memberName = (m: PickRow['members'][number]) => m.user?.firstName ?? m.guestName ?? 'Someone';
+type PickMember = PickRow['members'][number];
 
-function serializePick(p: PickRow, opts: { viewerUserId?: string; guestMemberId?: string; publicView: boolean }) {
+const memberName = (m: PickMember) => m.user?.firstName ?? m.guestName ?? 'Someone';
+
+// Who is looking: a WTM member in the app, or anyone with the link on the
+// public page (a guest, identified only by their guest key once they vote).
+type PickViewer =
+  | { kind: 'member'; userId: string; friendIds: Set<string>; blocked: Set<string> }
+  | { kind: 'public'; guestMemberId?: string };
+
+async function memberViewer(userId: string): Promise<PickViewer & { kind: 'member' }> {
+  const blocked = await getBlockedIds(userId);
+  // getFriendIds already leaves out anyone blocked either way.
+  return { kind: 'member', userId, friendIds: new Set(await getFriendIds(userId, blocked)), blocked };
+}
+
+// Whose name a viewer may see in a pick's voters and waiting lists (D-015).
+// A WTM member is named only to themselves and their own friends, so never to
+// someone they blocked or who blocked them, and never to a friend of a friend;
+// everyone else is a count ("2 others"). Two exceptions, named to everyone:
+// the organizer, whose name already heads the pick and the shared page, and
+// guests, who typed a name on the shared page for the group to see (the page
+// shows it to anyone with the link, so hiding it in the app protects nothing).
+// The public page knows nobody's friends, so it names no other WTM member.
+function namedFor(viewer: PickViewer, p: PickRow, m: PickMember): boolean {
+  if (!m.userId || m.userId === p.creatorId) return true;
+  if (viewer.kind === 'public') return false;
+  return m.userId === viewer.userId || viewer.friendIds.has(m.userId);
+}
+
+function serializePick(p: PickRow, viewer: PickViewer) {
   const now = new Date();
-  const me = p.members.find((m) => (opts.viewerUserId && m.userId === opts.viewerUserId) || (opts.guestMemberId && m.id === opts.guestMemberId));
+  const publicView = viewer.kind === 'public';
+  const me = p.members.find((m) => (viewer.kind === 'member' ? m.userId === viewer.userId : m.id === viewer.guestMemberId));
   const status = p.status === 'voting' && p.expiresAt <= now ? 'expired' : p.status;
+  const names = (members: PickMember[]) => {
+    const named = members.filter((m) => namedFor(viewer, p, m));
+    return { names: named.map(memberName), others: members.length - named.length };
+  };
+  const waiting = names(p.members.filter((m) => !m.voteOptionId));
   return {
-    id: opts.publicView ? undefined : p.id,
+    id: publicView ? undefined : p.id,
     token: p.token,
     title: p.title,
-    creator: { firstName: p.creator.firstName, isMe: opts.viewerUserId === p.creatorId },
+    creator: { firstName: p.creator.firstName, isMe: viewer.kind === 'member' && viewer.userId === p.creatorId },
     anchorLabel: p.anchorLabel,
     status,
     expiresAt: p.expiresAt,
     lockedVenueId: p.lockedVenueId,
     options: p.options.map((o) => {
-      const voters = p.members.filter((m) => m.voteOptionId === o.id);
+      const voters = names(p.members.filter((m) => m.voteOptionId === o.id));
       return {
         id: o.id,
         position: o.position,
         venue: venueSummary(o.venue),
         hours: hoursStatus(o.venue.weeklyHours, now),
         reasons: o.reasons,
-        voteCount: voters.length,
-        voters: voters.map(memberName),
+        voteCount: voters.names.length + voters.others,
+        // Names this viewer may see; the rest of voteCount is otherVoterCount.
+        voters: voters.names,
+        otherVoterCount: voters.others,
       };
     }),
     memberCount: p.members.length,
-    waitingOn: opts.publicView ? undefined : p.members.filter((m) => !m.voteOptionId).map(memberName),
+    waitingOn: publicView ? undefined : waiting.names,
+    otherWaitingCount: publicView ? undefined : waiting.others,
     myVoteOptionId: me?.voteOptionId ?? null,
     myName: me ? memberName(me) : null,
   };
 }
 
-// Active picks you're in, for the Friends tab.
+// Active picks you're in, for the Friends tab. A block between you and the
+// organizer hides their pick from you (D-015).
 export async function activePicksFor(userId: string) {
+  const viewer = await memberViewer(userId);
   const rows = await prisma.groupPick.findMany({
-    where: { status: { in: ['voting', 'locked'] }, expiresAt: { gt: new Date() }, members: { some: { userId } } },
+    where: {
+      status: { in: ['voting', 'locked'] },
+      expiresAt: { gt: new Date() },
+      members: { some: { userId } },
+      creatorId: { notIn: Array.from(viewer.blocked) },
+    },
     orderBy: { createdAt: 'desc' },
     select: pickSelect,
     take: 5,
   });
-  return rows.map((p) => serializePick(p, { viewerUserId: userId, publicView: false }));
+  return rows.map((p) => serializePick(p, viewer));
+}
+
+// A pick named for an area stays in that area's borough (groupOptions).
+async function boroughOf(label: string): Promise<string | null> {
+  return (await getAreas()).find((a) => a.name === label)?.borough || null;
 }
 
 async function resolveAnchor(body: Record<string, unknown>): Promise<{ anchor: LatLng; label: string }> {
@@ -118,12 +170,12 @@ export const createPick = handler('Create pick', async (req: Request, res: Respo
   const title = bodyString(body, 'title', { max: 60, optional: true });
   const invited = Array.isArray(body.memberIds) ? (body.memberIds as unknown[]) : [];
   if (invited.length > MAX_INVITES || !invited.every(isUuid)) fail(400, 'INVALID_MEMBERS', `memberIds: up to ${MAX_INVITES} friends`);
-  const friends = new Set(await getFriendIds(userId));
-  const memberIds = Array.from(new Set(invited as string[])).filter((id) => friends.has(id));
+  const viewer = await memberViewer(userId);
+  const memberIds = Array.from(new Set(invited as string[])).filter((id) => viewer.friendIds.has(id));
 
   const { anchor, label } = await resolveAnchor(body);
   const now = new Date();
-  const options = await groupOptions({ memberIds: [userId, ...memberIds], anchor, anchorLabel: label, at: now });
+  const options = await groupOptions({ memberIds: [userId, ...memberIds], anchor, anchorLabel: label, borough: await boroughOf(label), at: now });
   if (options.length < 2) fail(422, 'NOT_ENOUGH_OPTIONS', 'Not enough open places around there tonight. Try another area.');
 
   const pick = await prisma.groupPick.create({
@@ -141,19 +193,22 @@ export const createPick = handler('Create pick', async (req: Request, res: Respo
     select: { id: true },
   });
   const full = (await loadPick({ id: pick.id }))!;
-  res.status(201).json({ pick: serializePick(full, { viewerUserId: userId, publicView: false }) });
+  res.status(201).json({ pick: serializePick(full, viewer) });
 });
 
 async function requireMemberPick(req: Request) {
   const userId = requireUserId(req);
   const p = await loadPick({ id: paramId(req) });
   if (!p || !p.members.some((m) => m.userId === userId)) fail(404, 'PICK_NOT_FOUND', 'Not found');
-  return { userId, pick: p! };
+  const viewer = await memberViewer(userId);
+  // A block between you and the organizer hides their pick from you (D-015).
+  if (p!.creatorId !== userId && viewer.blocked.has(p!.creatorId)) fail(404, 'PICK_NOT_FOUND', 'Not found');
+  return { userId, pick: p!, viewer };
 }
 
 export const getPick = handler('Get pick', async (req: Request, res: Response) => {
-  const { userId, pick } = await requireMemberPick(req);
-  res.json({ pick: serializePick(pick, { viewerUserId: userId, publicView: false }) });
+  const { pick, viewer } = await requireMemberPick(req);
+  res.json({ pick: serializePick(pick, viewer) });
 });
 
 function assertVoting(p: PickRow) {
@@ -161,18 +216,18 @@ function assertVoting(p: PickRow) {
 }
 
 export const votePick = handler('Vote pick', async (req: Request, res: Response) => {
-  const { userId, pick } = await requireMemberPick(req);
+  const { userId, pick, viewer } = await requireMemberPick(req);
   assertVoting(pick);
   const optionId = req.body?.optionId;
   if (!pick.options.some((o) => o.id === optionId)) fail(400, 'INVALID_OPTION', 'Unknown option');
   await prisma.groupPickMember.updateMany({ where: { groupPickId: pick.id, userId }, data: { voteOptionId: optionId } });
   const full = (await loadPick({ id: pick.id }))!;
-  res.json({ pick: serializePick(full, { viewerUserId: userId, publicView: false }) });
+  res.json({ pick: serializePick(full, viewer) });
 });
 
 // Swap one option for the next best. Creator only, and only before votes land on it.
 export const rerollPick = handler('Reroll pick', async (req: Request, res: Response) => {
-  const { userId, pick } = await requireMemberPick(req);
+  const { userId, pick, viewer } = await requireMemberPick(req);
   assertVoting(pick);
   if (pick.creatorId !== userId) fail(403, 'NOT_CREATOR', 'Only the organizer can change options');
   const optionId = req.body?.optionId;
@@ -183,10 +238,14 @@ export const rerollPick = handler('Reroll pick', async (req: Request, res: Respo
     where: { id: pick.id },
     select: { anchorLat: true, anchorLng: true, swappedVenueIds: true },
   });
+  // The anchor is cleared once a pick is over (retention job), so a pick
+  // without one isn't open for changes.
+  if (row.anchorLat === null || row.anchorLng === null) return fail(409, 'PICK_CLOSED', 'Voting is closed');
   const [next] = await groupOptions({
     memberIds: pick.members.filter((m) => m.userId).map((m) => m.userId!),
     anchor: { lat: row.anchorLat, lng: row.anchorLng },
     anchorLabel: pick.anchorLabel,
+    borough: await boroughOf(pick.anchorLabel),
     at: new Date(),
     exclude: [...pick.options.map((o) => o.venue.id), ...row.swappedVenueIds],
     count: 1,
@@ -197,18 +256,21 @@ export const rerollPick = handler('Reroll pick', async (req: Request, res: Respo
     prisma.groupPickOption.update({ where: { id: option.id }, data: { venueId: next.venueId, reasons: next.reasons } }),
   ]);
   const full = (await loadPick({ id: pick.id }))!;
-  res.json({ pick: serializePick(full, { viewerUserId: userId, publicView: false }) });
+  res.json({ pick: serializePick(full, viewer) });
 });
 
 // Lock the winner: it becomes the organizer's plan, and WTM members who
-// voted are marked as in.
+// voted are marked as in (only those still friends with the organizer: a
+// plan is shared with friends, and a block either way ends that).
 export const lockPick = handler('Lock pick', async (req: Request, res: Response) => {
-  const { userId, pick } = await requireMemberPick(req);
+  const { userId, pick, viewer } = await requireMemberPick(req);
   assertVoting(pick);
   if (pick.creatorId !== userId) fail(403, 'NOT_CREATOR', 'Only the organizer can lock it in');
   const option = pick.options.find((o) => o.id === req.body?.optionId) ?? fail(400, 'INVALID_OPTION', 'Unknown option');
   const now = new Date();
-  const voters = pick.members.filter((m) => m.userId && m.userId !== userId && m.voteOptionId).map((m) => m.userId!);
+  const voters = pick.members
+    .filter((m) => m.userId && m.userId !== userId && m.voteOptionId && viewer.friendIds.has(m.userId))
+    .map((m) => m.userId!);
 
   await prisma.$transaction(async (tx) => {
     await tx.groupPick.update({ where: { id: pick.id }, data: { status: 'locked', lockedVenueId: option.venue.id } });
@@ -221,7 +283,7 @@ export const lockPick = handler('Lock pick', async (req: Request, res: Response)
   });
   logEvent(userId, { type: 'plan', venueId: option.venue.id, surface: 'tonight' });
   const full = (await loadPick({ id: pick.id }))!;
-  res.json({ pick: serializePick(full, { viewerUserId: userId, publicView: false }) });
+  res.json({ pick: serializePick(full, viewer) });
 });
 
 export const cancelPick = handler('Cancel pick', async (req: Request, res: Response) => {
@@ -235,14 +297,10 @@ export const cancelPick = handler('Cancel pick', async (req: Request, res: Respo
 // Public (no account): the vote page and its API.
 // ---------------------------------------------------------------------------
 
-// Simple per-IP limiter for the public endpoints (single server, D-002).
-const hits = new Map<string, { n: number; t: number }>();
+// Per-IP limit for the public endpoints (in memory, single server, D-002).
+const publicPerIp = new RateLimiter(60, 60 * 1000);
 function publicRateLimit(req: Request) {
-  const key = req.ip ?? 'unknown';
-  const now = Date.now();
-  const h = hits.get(key);
-  if (!h || now - h.t > 60_000) return void hits.set(key, { n: 1, t: now });
-  if (++h.n > 60) fail(429, 'RATE_LIMITED', 'Slow down a little');
+  if (!publicPerIp.take(req.ip ?? 'unknown')) fail(429, 'RATE_LIMITED', 'Slow down a little');
 }
 
 const guestKeyFrom = (req: Request) => {
@@ -263,7 +321,7 @@ export const getPublicPick = handler('Get public pick', async (req: Request, res
   const pick = await loadPublic(req);
   const key = guestKeyFrom(req);
   const me = key ? await prisma.groupPickMember.findUnique({ where: { guestKey: key }, select: { id: true, groupPickId: true } }) : null;
-  res.json({ pick: serializePick(pick, { guestMemberId: me?.groupPickId === pick.id ? me.id : undefined, publicView: true }) });
+  res.json({ pick: serializePick(pick, { kind: 'public', guestMemberId: me?.groupPickId === pick.id ? me.id : undefined }) });
 });
 
 export const votePublicPick = handler('Vote public pick', async (req: Request, res: Response) => {
@@ -275,17 +333,32 @@ export const votePublicPick = handler('Vote public pick', async (req: Request, r
   const name = (bodyString(req.body, 'name', { min: 1, max: 30 }) ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
   if (!name) fail(400, 'INVALID_NAME', 'Add your name');
 
-  let key = guestKeyFrom(req);
-  const existing = key ? await prisma.groupPickMember.findUnique({ where: { guestKey: key } }) : null;
-  if (existing && existing.groupPickId === pick.id) {
-    await prisma.groupPickMember.update({ where: { id: existing.id }, data: { voteOptionId: optionId, guestName: name } });
-  } else {
-    const guests = pick.members.filter((m) => !m.userId).length;
-    if (guests >= MAX_GUESTS) fail(409, 'PICK_FULL', 'This vote is full');
-    key = randomBytes(24).toString('base64url');
-    await prisma.groupPickMember.create({ data: { groupPickId: pick.id, guestName: name, guestKey: key, voteOptionId: optionId } });
-  }
-  const me = await prisma.groupPickMember.findUniqueOrThrow({ where: { guestKey: key! }, select: { id: true } });
+  const key = guestKeyFrom(req);
+  const me = await prisma.$transaction(
+    async (tx) => {
+      // Votes on one pick take turns (a row lock on the pick), so the guest
+      // cap and the still-voting check hold when the group chat taps at once.
+      const [row] = await tx.$queryRaw<Array<{ status: string; expires_at: Date }>>`
+        SELECT "status"::text AS "status", "expires_at" FROM "group_picks" WHERE "id" = ${pick.id} FOR UPDATE`;
+      if (!row || row.status !== 'voting' || row.expires_at <= new Date()) fail(409, 'PICK_CLOSED', 'Voting is closed');
+      const existing = key
+        ? await tx.groupPickMember.findUnique({ where: { guestKey: key }, select: { id: true, groupPickId: true } })
+        : null;
+      if (existing && existing.groupPickId === pick.id) {
+        await tx.groupPickMember.update({ where: { id: existing.id }, data: { voteOptionId: optionId, guestName: name }, select: { id: true } });
+        return { id: existing.id, guestKey: key! };
+      }
+      const guests = await tx.groupPickMember.count({ where: { groupPickId: pick.id, userId: null } });
+      if (guests >= MAX_GUESTS) fail(409, 'PICK_FULL', 'This vote is full');
+      const guestKey = randomBytes(24).toString('base64url');
+      const created = await tx.groupPickMember.create({
+        data: { groupPickId: pick.id, guestName: name, guestKey, voteOptionId: optionId },
+        select: { id: true },
+      });
+      return { id: created.id, guestKey };
+    },
+    { maxWait: 5000, timeout: 5000 }
+  );
   const full = (await loadPick({ id: pick.id }))!;
-  res.json({ guestKey: key, pick: serializePick(full, { guestMemberId: me.id, publicView: true }) });
+  res.json({ guestKey: me.guestKey, pick: serializePick(full, { kind: 'public', guestMemberId: me.id }) });
 });

@@ -4,11 +4,12 @@
 import { Request, Response } from 'express';
 import { RatingValue } from '@prisma/client';
 import prisma from '../utils/prisma.util';
-import { fail, handler, paramId, queryNumber, queryString, requireUserId } from '../utils/http.util';
-import { distanceMeters, isValidLatLng, walkMinutes } from '../utils/geo.util';
+import { bodyString, fail, handler, paramId, queryString, requestLocation, requireUserId } from '../utils/http.util';
+import { distanceMeters, walkMinutes } from '../utils/geo.util';
 import { hoursStatus } from '../utils/hours.util';
-import { DISMISS_REASONS, isValidVenueTag, REPORT_KINDS, VENUE_TAGS } from '../constants/taste';
+import { DISMISS_REASONS, isValidVenueTag, REPORT_KINDS, TAG_MIN_PEOPLE, VENUE_TAGS } from '../constants/taste';
 import { recommend } from '../services/recommendation/engine';
+import { getBlockedIds } from '../services/social-graph.service';
 import { venueSummary, venueSummarySelect, weeklySchedule } from '../services/venue-view.service';
 import { logEvent } from './event.controller';
 
@@ -18,10 +19,7 @@ async function requireVenue(id: string) {
 }
 
 function anchorFrom(req: Request) {
-  const lat = queryNumber(req, 'lat');
-  const lng = queryNumber(req, 'lng');
-  if (lat === null || lng === null) return null;
-  return isValidLatLng(lat, lng) ? { lat, lng } : fail(400, 'INVALID_LOCATION', 'lat/lng out of range');
+  return requestLocation(req);
 }
 
 // Name search, nearest first when a location is given.
@@ -64,11 +62,12 @@ export const getVenue = handler('Get venue', async (req: Request, res: Response)
   if (!venue || !venue.active) fail(404, 'VENUE_NOT_FOUND', 'Place not found');
   const anchor = anchorFrom(req);
   const now = new Date();
+  const blocked = Array.from(await getBlockedIds(userId));
 
   // The engine explains this one place exactly as it would in a list.
   const [{ items }, tagRows, dismissal, myPlan] = await Promise.all([
     recommend({ userId, mode: 'explore', anchor, venueIds: [id], at: now }),
-    prisma.venueTag.groupBy({ by: ['tag'], where: { venueId: id }, _count: { _all: true } }),
+    prisma.venueTag.groupBy({ by: ['tag'], where: { venueId: id, userId: { notIn: blocked } }, _count: { _all: true } }),
     prisma.dismissal.findUnique({ where: { userId_venueId: { userId, venueId: id } }, select: { reason: true } }),
     prisma.plan.findFirst({ where: { userId, venueId: id, expiresAt: { gt: now } }, select: { id: true } }),
   ]);
@@ -87,6 +86,7 @@ export const getVenue = handler('Get venue', async (req: Request, res: Response)
     social: item?.social ?? { going: [], loved: [], liked: [], saved: [], circleCount: null },
     viewer: { ...(item?.viewer ?? { saved: false, rating: null, planned: false }), dismissed: dismissal !== null, planId: myPlan?.id ?? null },
     tags: tagRows
+      .filter((t) => t._count._all >= TAG_MIN_PEOPLE)
       .map((t) => ({ key: t.tag, label: VENUE_TAGS.find((x) => x.key === t.tag)?.label ?? t.tag, count: t._count._all }))
       .sort((a, b) => b.count - a.count),
     attribution: 'Place data © OpenStreetMap contributors',
@@ -199,7 +199,10 @@ export const reportVenue = handler('Report venue', async (req: Request, res: Res
   if (!(REPORT_KINDS as readonly string[]).includes(kind)) {
     fail(400, 'INVALID_REPORT', `kind must be one of ${REPORT_KINDS.join(', ')}`);
   }
-  const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) || null : null;
+  // Long notes are cut rather than refused (the app doesn't count), by code
+  // point so an emoji isn't split into half a surrogate pair.
+  const raw = bodyString(req.body, 'note', { optional: true });
+  const note = raw ? Array.from(raw).slice(0, 500).join('') : null;
   await requireVenue(venueId);
   await prisma.venueReport.create({ data: { userId, venueId, kind, note } });
   res.status(204).end();

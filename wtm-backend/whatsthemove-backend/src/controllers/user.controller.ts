@@ -4,7 +4,8 @@ import { Request, Response } from 'express';
 import prisma from '../utils/prisma.util';
 import { comparePassword } from '../utils/password.util';
 import { bodyString, fail, handler, paramId, queryString, requireUserId } from '../utils/http.util';
-import { isValidVibe } from '../constants/taste';
+import { isValidVibe, VIBES } from '../constants/taste';
+import { RateLimiter } from '../utils/rate-limit.util';
 import { getBlockedIds, getRelationship, isBlockedEitherWay, mutualFriends } from '../services/social-graph.service';
 import { venueSummary, venueSummarySelect } from '../services/venue-view.service';
 import { hoursStatus } from '../utils/hours.util';
@@ -52,7 +53,7 @@ export const updateMe = handler('Update me', async (req: Request, res: Response)
   if (body.firstName !== undefined) data.firstName = bodyString(body, 'firstName', { min: 1, max: 40 });
   if (body.lastName !== undefined) data.lastName = bodyString(body, 'lastName', { min: 1, max: 40 });
   if (body.vibes !== undefined) {
-    if (!Array.isArray(body.vibes) || !body.vibes.every(isValidVibe) || body.vibes.length > 12) {
+    if (!Array.isArray(body.vibes) || !body.vibes.every(isValidVibe) || body.vibes.length > VIBES.length) {
       fail(400, 'INVALID_VIBES', 'vibes must be a list of known vibe keys');
     }
     data.vibes = Array.from(new Set(body.vibes as string[]));
@@ -68,10 +69,15 @@ export const updateMe = handler('Update me', async (req: Request, res: Response)
   res.json({ user: await serializeMe(userId) });
 });
 
+// Password checks per account, so a stolen session can't be used to guess
+// the password here (in memory, single server, D-002).
+const deletePerUser = new RateLimiter(5, 15 * 60 * 1000);
+
 // Deletes the account and, through cascades, everything that belongs to it:
 // friendships, saves, ratings, plans, votes, events. Requires the password.
 export const deleteMe = handler('Delete account', async (req: Request, res: Response) => {
   const userId = requireUserId(req);
+  if (!deletePerUser.take(userId)) fail(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts. Try again in a few minutes.');
   const password = bodyString(req.body, 'password')!;
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true } });
   if (!(await comparePassword(password, user.passwordHash))) fail(403, 'WRONG_PASSWORD', 'Wrong password');
@@ -97,7 +103,10 @@ export const searchUsers = handler('Search users', async (req: Request, res: Res
   const userId = requireUserId(req);
   const q = queryString(req, 'q');
   if (!q || q.length < 2) return res.json({ users: [] });
-  const term = q.replace(/^@/, '');
+  // Handles are stored lowercase; names match in any case. The term is
+  // matched literally: in the ILIKE behind "contains", "%" and "_" would
+  // otherwise be wildcards ("%%" listed everyone).
+  const term = q.replace(/^@/, '').toLowerCase().replace(/[\\%_]/g, '\\$&');
   const blocked = await getBlockedIds(userId);
   const users = await prisma.user.findMany({
     where: {

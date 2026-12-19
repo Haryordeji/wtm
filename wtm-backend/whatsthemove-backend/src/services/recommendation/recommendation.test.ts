@@ -18,6 +18,7 @@ const ctx = (over: Partial<ScoringContext> = {}): ScoringContext => ({
 
 const candidate = (over: Partial<CandidateInput> = {}): CandidateInput => ({
   category: 'cocktail_bar',
+  features: ['late_night'],
   venueTaste: venueTasteVector('cocktail_bar', ['late_night'], {}, 0),
   distanceM: 400,
   dataQuality: 0.8,
@@ -185,4 +186,35 @@ test('diversify spreads categories without burying the best match', () => {
   const out = diversify(items, 3);
   assert.equal(out[0].score, 0.9);
   assert.equal(new Set(out.map((o) => o.category)).size, 3);
+});
+
+test('hours: unknown hours costs more after 2am, so a place known to be open wins', () => {
+  const unknown: HoursStatus = { state: 'unknown', label: null, minutesUntilChange: null };
+  const bar = { category: 'bar' as const, features: [], venueTaste: venueTasteVector('bar', [], {}, 0) };
+  const latePrime = scoreCandidate(ctx({ timeBucket: 'prime' }), candidate({ ...bar, hours: unknown, distanceM: 100 }));
+  const lateNight = scoreCandidate(ctx({ timeBucket: 'very_late' }), candidate({ ...bar, hours: unknown, distanceM: 100 }));
+  const openNight = scoreCandidate(ctx({ timeBucket: 'very_late' }), candidate({ ...bar, hours: open, distanceM: 250 }));
+  assert.ok(lateNight.score / latePrime.score < 0.95, 'after 2am unknown is penalized harder than in prime time');
+  assert.ok(openNight.score > lateNight.score, 'open and a bit further beats unknown and closer after 2am');
+});
+
+test('reasons: a card with nothing personal still says what the place offers', () => {
+  const plain = candidate({ category: 'bar', features: ['live_music', 'outdoor', 'late_night'], venueTaste: venueTasteVector('bar', ['live_music', 'outdoor', 'late_night'], {}, 0) });
+  const r = scoreCandidate(ctx({ userTaste: userTasteVector(['wine'], []) }), plain);
+  assert.deepEqual(r.reasons.map((x) => x.text), ['Live music', 'Outdoor seating']);
+  assert.ok(r.reasons.every((x) => x.kind.startsWith('feature_')));
+});
+
+test('reasons: a fact already covered by a taste match is not repeated', () => {
+  const venue = candidate({ category: 'bar', features: ['live_music'], venueTaste: venueTasteVector('bar', ['live_music'], {}, 0) });
+  const r = scoreCandidate(ctx({ userTaste: userTasteVector(['live_music'], []) }), venue);
+  const texts = r.reasons.map((x) => x.text);
+  assert.ok(texts.includes('Matches your taste for live music'));
+  assert.ok(!texts.includes('Live music'));
+});
+
+test('reasons: friends outrank facts', () => {
+  const venue = candidate({ category: 'bar', features: ['games'], venueTaste: venueTasteVector('bar', ['games'], {}, 0), signals: { ...candidate().signals, friends: [friend('loved')] } });
+  const r = scoreCandidate(ctx(), venue);
+  assert.equal(r.reasons[0].kind, 'friends_loved');
 });

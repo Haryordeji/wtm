@@ -11,8 +11,9 @@
 import prisma from '../../utils/prisma.util';
 import { distanceMeters, LatLng, walkMinutes } from '../../utils/geo.util';
 import { hoursStatus, nyClock } from '../../utils/hours.util';
-import { isValidCategory, timeBucketForHour, VenueCategory, VIBE_PHRASES, Vibe } from '../../constants/taste';
-import { ADJUST } from '../../constants/recommendation';
+import { isValidCategory, TAG_MIN_PEOPLE, timeBucketForHour, VenueCategory, VIBE_PHRASES, Vibe } from '../../constants/taste';
+import { ADJUST, TASTE } from '../../constants/recommendation';
+import { cityPopularityMax } from './engine';
 import { contextComponent } from './scoring';
 import { cosine, TasteVector, userTasteVector, venueTasteVector, WeightedVenue } from './taste';
 import { diversify } from './diversify';
@@ -30,21 +31,24 @@ export const GROUP = {
 export interface GroupOptionResult {
   venueId: string;
   score: number;
-  reasons: Array<{ kind: string; text: string }>;
+  reasons: Array<{ kind: string; text: string; vibe?: string }>;
 }
 
-const ratingWeight = { loved: 1, liked: 0.6, meh: -0.4 } as const;
-
+// Same history weights as the main engine (TASTE.INTERACTION_WEIGHTS).
 async function memberTastes(userIds: string[]): Promise<TasteVector[]> {
-  const [users, ratings, saves] = await Promise.all([
+  const W = TASTE.INTERACTION_WEIGHTS;
+  const venue = { select: { category: true, features: true } } as const;
+  const [users, ratings, saves, dismissals] = await Promise.all([
     prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, vibes: true } }),
-    prisma.rating.findMany({ where: { userId: { in: userIds } }, select: { userId: true, value: true, venue: { select: { category: true, features: true } } } }),
-    prisma.save.findMany({ where: { userId: { in: userIds } }, select: { userId: true, venue: { select: { category: true, features: true } } } }),
+    prisma.rating.findMany({ where: { userId: { in: userIds } }, select: { userId: true, value: true, venue } }),
+    prisma.save.findMany({ where: { userId: { in: userIds } }, select: { userId: true, venue } }),
+    prisma.dismissal.findMany({ where: { userId: { in: userIds } }, select: { userId: true, venue } }),
   ]);
   return users.map((u) => {
     const history: WeightedVenue[] = [
-      ...ratings.filter((r) => r.userId === u.id).map((r) => ({ ...r.venue, weight: ratingWeight[r.value] })),
-      ...saves.filter((s) => s.userId === u.id).map((s) => ({ ...s.venue, weight: 0.5 })),
+      ...ratings.filter((r) => r.userId === u.id).map((r) => ({ ...r.venue, weight: W[r.value] })),
+      ...saves.filter((s) => s.userId === u.id).map((s) => ({ ...s.venue, weight: W.saved })),
+      ...dismissals.filter((d) => d.userId === u.id).map((d) => ({ ...d.venue, weight: W.dismissed })),
     ];
     return userTasteVector(u.vibes, history);
   });
@@ -63,6 +67,9 @@ export async function groupOptions(input: {
   memberIds: string[]; // WTM members, creator included
   anchor: LatLng;
   anchorLabel: string;
+  // The borough of the area the pick is named for: "near Dumbo" never offers
+  // Manhattan across the river. Null when anchored on "you".
+  borough?: string | null;
   at: Date;
   exclude?: string[]; // venue ids already shown (re-roll)
   count?: number;
@@ -74,6 +81,7 @@ export async function groupOptions(input: {
     const rows = await prisma.venue.findMany({
       where: {
         active: true,
+        ...(input.borough ? { borough: input.borough } : {}),
         latitude: { gte: input.anchor.lat - dLat, lte: input.anchor.lat + dLat },
         longitude: { gte: input.anchor.lng - dLng, lte: input.anchor.lng + dLng },
       },
@@ -85,19 +93,33 @@ export async function groupOptions(input: {
   if (candidates.length < GROUP.MIN_CANDIDATES) candidates = await near(GROUP.WIDE_RADIUS_M);
   const ids = candidates.map((c) => c.id);
 
-  const [tastes, memberRatings, memberDismissals, fanRatings, fanSaves, tagRows] = await Promise.all([
+  // Anyone blocked by or blocking a member doesn't shape the options, the
+  // same rule as the main engine (D-015).
+  const memberSet = new Set(input.memberIds);
+  const blockRows = await prisma.block.findMany({
+    where: { OR: [{ blockerId: { in: input.memberIds } }, { blockedId: { in: input.memberIds } }] },
+    select: { blockerId: true, blockedId: true },
+  });
+  const blocked = Array.from(new Set(blockRows.map((b) => (memberSet.has(b.blockerId) ? b.blockedId : b.blockerId))));
+
+  const [tastes, popMax, memberRatings, memberDismissals, fanRatings, fanSaves, tagRows] = await Promise.all([
     memberTastes(input.memberIds),
+    cityPopularityMax(),
     prisma.rating.findMany({ where: { userId: { in: input.memberIds }, venueId: { in: ids } }, select: { venueId: true, value: true } }),
     prisma.dismissal.findMany({ where: { userId: { in: input.memberIds }, venueId: { in: ids } }, select: { venueId: true } }),
     prisma.rating.findMany({
-      where: { venueId: { in: ids }, value: { in: ['loved', 'liked'] }, user: { activityVisibility: 'friends' } },
+      where: { venueId: { in: ids }, value: { in: ['loved', 'liked'] }, userId: { notIn: blocked }, user: { activityVisibility: 'friends' } },
       select: { venueId: true, userId: true, value: true, user: { select: { vibes: true } } },
     }),
     prisma.save.findMany({
-      where: { venueId: { in: ids }, user: { activityVisibility: 'friends' } },
+      where: { venueId: { in: ids }, userId: { notIn: blocked }, user: { activityVisibility: 'friends' } },
       select: { venueId: true, userId: true, user: { select: { vibes: true } } },
     }),
-    prisma.venueTag.groupBy({ by: ['venueId'], where: { venueId: { in: ids }, tag: 'good_for_groups' }, _count: { _all: true } }),
+    prisma.venueTag.groupBy({
+      by: ['venueId'],
+      where: { venueId: { in: ids }, tag: 'good_for_groups', userId: { notIn: blocked } },
+      _count: { _all: true },
+    }),
   ]);
 
   // Anyone in the group who shrugged at or dismissed a place vetoes it.
@@ -116,8 +138,7 @@ export async function groupOptions(input: {
     m.set(s.userId, { w: Math.max(m.get(s.userId)?.w ?? 0, 0.4), vibes: s.user.vibes });
     fans.set(s.venueId, m);
   }
-  const popMax = Math.max(1, ...Array.from(fans.values()).map((m) => Array.from(m.values()).reduce((s, f) => s + f.w, 0)));
-  const groupTags = new Map(tagRows.map((t) => [t.venueId, t._count._all]));
+  const saysGroups = new Set(tagRows.filter((t) => t._count._all >= TAG_MIN_PEOPLE).map((t) => t.venueId));
 
   const clock = nyClock(input.at);
   const bucket = timeBucketForHour(clock.hour);
@@ -155,19 +176,22 @@ export async function groupOptions(input: {
       W.popular * (Math.log1p(popRaw) / Math.log1p(popMax)) +
       W.context * contextComponent(category, bucket, night) +
       W.quality * v.dataQuality;
-    if (hours.state === 'unknown') score *= ADJUST.HOURS_UNKNOWN;
+    if (hours.state === 'unknown') score *= ADJUST.HOURS_UNKNOWN[bucket];
     if (hours.state === 'closing_soon') score *= ADJUST.CLOSING_SOON;
     if (hours.state === 'opens_later') score *= ADJUST.OPENS_LATER;
-    if ((groupTags.get(v.id) ?? 0) >= 2) score += 0.03;
+    if (saysGroups.has(v.id)) score += 0.03;
 
     // Reasons, best first, all about the place and the group.
-    const reasons: Array<{ kind: string; text: string }> = [];
+    const reasons: Array<{ kind: string; text: string; vibe?: string }> = [];
     const shared = sharedGroupKeys(tastes, venueTaste);
-    if (tastes.length > 1 && min >= 0.45) reasons.push({ kind: 'fits_everyone', text: 'Fits everyone’s taste' });
-    if (shared.length) reasons.push({ kind: 'taste', text: `Good for ${shared.map((k) => VIBE_PHRASES[k as Vibe] ?? k).join(' and ')}` });
-    if (hours.label && hours.state !== 'unknown') reasons.push({ kind: 'hours', text: hours.label });
+    // Only claim it fits everyone when everyone's taste is known.
+    const allKnown = tastes.every((t) => Object.keys(t).length > 0);
+    if (tastes.length > 1 && allKnown && min >= 0.45) reasons.push({ kind: 'fits_everyone', text: 'Fits everyone’s taste' });
+    if (shared.length) reasons.push({ kind: 'taste', text: `Good for ${shared.map((k) => VIBE_PHRASES[k as Vibe] ?? k).join(' and ')}`, vibe: shared[0] });
+    // No hours reason: reasons are stored with the pick, and hours change by
+    // the minute. The app shows live hours on each option instead.
     reasons.push({ kind: 'distance', text: `${walkMinutes(distance)} min walk from ${input.anchorLabel}` });
-    if ((groupTags.get(v.id) ?? 0) >= 2) reasons.push({ kind: 'groups', text: 'People say it’s good for groups' });
+    if (saysGroups.has(v.id)) reasons.push({ kind: 'groups', text: 'People say it’s good for groups' });
 
     scored.push({ id: v.id, score, reasons, category, neighborhood: v.neighborhood, lat: v.latitude, lng: v.longitude });
   }
