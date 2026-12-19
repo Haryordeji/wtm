@@ -90,7 +90,7 @@ const page = (token: string) => `<!doctype html>
     const total = p.options.reduce((s, o) => s + o.voteCount, 0);
     const status = p.status;
     $("sub").textContent = status === "locked" ? (p.planEnded ? p.creator.firstName + " changed plans, so this one's off." : p.creator.firstName + " locked it in.") :
-      status === "expired" ? "Voting closed." :
+      status === "expired" ? "This vote has ended." :
       p.creator.firstName + " is picking a spot near " + p.anchorLabel + ". " + total + (total === 1 ? " vote" : " votes") + " so far.";
     const locked = $("locked"); locked.textContent = "";
     if (status === "locked") {

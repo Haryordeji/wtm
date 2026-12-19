@@ -95,7 +95,9 @@ function serializePick(p: PickRow, viewer: PickViewer) {
   const now = new Date();
   const publicView = viewer.kind === 'public';
   const me = p.members.find((m) => (viewer.kind === 'member' ? m.userId === viewer.userId : m.id === viewer.guestMemberId));
-  const status = p.status === 'voting' && p.expiresAt <= now ? 'expired' : p.status;
+  // A vote is for one night. Once it's over, a locked result isn't tonight's
+  // spot any more: no directions, no "I'm in" (fourth QA review, S4).
+  const status = (p.status === 'voting' || p.status === 'locked') && p.expiresAt <= now ? 'expired' : p.status;
   const names = (members: PickMember[]) => {
     const named = members.filter((m) => namedFor(viewer, p, m));
     return { names: named.map(memberName), others: members.length - named.length };
@@ -142,13 +144,15 @@ function serializePick(p: PickRow, viewer: PickViewer) {
 //   told, link voters included, so nobody heads to a place the group left. It
 //   says only that this place is off, never where the organizer went instead.
 async function lockedPlanFor(p: PickRow, viewer: PickViewer) {
-  if (p.status !== 'locked' || !p.lockedVenueId) return { plan: null, planEnded: false };
   const now = new Date();
+  // An ended vote (serializePick says "expired") has nothing left to join,
+  // even if a lock just before 5am made a plan for the next night.
+  if (p.status !== 'locked' || !p.lockedVenueId || p.expiresAt <= now) return { plan: null, planEnded: false };
   const live = await prisma.plan.findFirst({
     where: { userId: p.creatorId, venueId: p.lockedVenueId, expiresAt: { gt: now } },
     select: { id: true, joins: { select: { userId: true } } },
   });
-  if (!live) return { plan: null, planEnded: p.expiresAt > now };
+  if (!live) return { plan: null, planEnded: true };
   if (viewer.kind !== 'member') return { plan: null, planEnded: false };
   const isCreator = viewer.userId === p.creatorId;
   if (!isCreator && !viewer.friendIds.has(p.creatorId)) return { plan: null, planEnded: false };
