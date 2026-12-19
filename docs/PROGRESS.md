@@ -2,6 +2,17 @@
 
 Dated log, newest first. Write one entry for every session that changed anything: what changed, how it was verified, what wasn't verified, and what's next. Keep entries short and put the details in commits and docs. For work before 2026-12-18, the per-phase notes are in `docs/archive/WORKLOG.md`.
 
+## 2026-12-19 (night): Fourth and fifth review passes, skipped picks on the phone
+
+- Fourth and fifth review passes (QA, UX and an architecture review) found no must-fix items, and every should-fix is fixed (B-44 closed, `docs/reviews/`). The map got a swipeable card per pin, so overlapping pins are all reachable (B-39 closed; its VoiceOver check moved to B-29).
+- D-035: the memory of picks you keep skipping moved to the phone (sent as `X-WTM-Seen`, used for ranking only), events keep no place (column dropped), and request logs replace ids. A place counts once a night, from the next night, so Tonight holds still within an evening.
+- D-034: bars keep their hours past midnight on Thursday to Saturday nights (venue data rebuilt; 925 places with hours).
+- Bugs found and fixed: the app's impression, share and directions events never reached the server; making a plan could return 500 on a double tap under load; event ranks were off after a hide; an ended locked vote still said "Tonight's spot"; places opening at midnight read "Closed today" before 6am; a lock between 4 and 5am booked the next night.
+- Polish: the venue page's map opens Apple Maps, its name moves to the bar on scroll, and "Opens tomorrow" replaces "Opens at" after midnight; votes show "You", name the winner in words, and read as ended after their night; the faces beside a friend reason are the friends it names.
+- Verified: `npx tsc --noEmit`; `npm test` (75); `npm run smoke` (121, three runs in a row); the QA reviewer's scripts (concurrency, privacy, hours across every venue); a counting proxy in front of the simulator for the seen header; a log check (0 ids in 1,209 lines); a vote moved to end in 30 minutes for the lock fix; `npm run eval` on a fresh demo world; the iOS target build; simulator screenshots in light, dark and the largest text size.
+- Not verified: taps in the simulator (Undo, "Show again", confirmations, the venue map opening Apple Maps, a failing check-in tag save), VoiceOver, a real device, real users.
+- Next: the remaining UX nits (B-42), pins for VoiceOver (B-29), group vote walk distances (B-40), then the founder decisions (B-21 to B-25).
+
 ## 2026-12-19 (evening): Third review pass and its fixes
 
 Half-done: a fourth review pass (QA and UX) on these fixes was running at handoff (B-44).

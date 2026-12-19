@@ -6,9 +6,7 @@ Format: `ID` title (size S/M/L). Why. **Done when:** ... **Status:** open | bloc
 
 ## P0: Finish the polish pass (M3)
 
-- `B-44` Fourth review pass (S). The third pass found no must-fix items (B-20 closed), but its fixes (concurrency, served-list privacy, plans changed, undo, map controls) haven't been reviewed independently. **Done when:** ux-critic and qa-reviewer find no must-fix in them. **Status:** in progress.
-- `B-39` Overlapping map pins stay tappable (S). The map's area and vibe controls and its card at accessibility sizes are done (D-033), but nearby pins still overlap at the default zoom (UX review, third pass). **Done when:** each pin in a tight group can be selected (spread or clustered) and VoiceOver reaches each one. **Status:** open.
-- `B-42` UX nits from the third review (S). Vibe chips go stale after changing area (the server omits `availableVibes` while a vibe is selected); the list dims during pull to refresh; the venue page has plain walk styling, no title, a map you can't tap, and "Opens at 11am" next to "Closed tonight"; rating tags aren't prefilled; check-in tag failures are silent; the list isn't numbered like the map; the map's user-location dot. **Done when:** each is fixed or recorded as won't fix. **Status:** open.
+- `B-42` UX nits from the third and fifth reviews (S). Vibe chips go stale after changing area (the server omits `availableVibes` while a vibe is selected); the list dims during pull to refresh; rating tags aren't prefilled; the list isn't numbered like the map; when zoomed in, swiping to a card doesn't move the map to its pin; the space above a shorter map card may swallow taps on the map; the Undo bar pushes the map's cards up while it shows. **Done when:** each is fixed or recorded as won't fix. **Status:** open.
 
 ## P1: Founder decisions (blocked)
 
@@ -20,9 +18,9 @@ Format: `ID` title (size S/M/L). Why. **Done when:** ... **Status:** open | bloc
 
 ## P2: Product and engineering (unblocked)
 
-- `B-27` House picks for new users (M). A brand-new account now gets reasons on 50 to 90% of picks (D-029), weakest late at night and where most places are plain bars. **Done when:** a small curated list per launch neighborhood feeds a "WTM pick" reason, and `npm run eval` shows above 80% at every time for a new account. Needs the founder's taste, or B-21.
+- `B-27` House picks for new users (M). A brand-new account gets reasons on 60 to 90% of picks (`npm run eval`, end of 2026-12-19), weakest at 3am and where most places are plain bars. **Done when:** a small curated list per launch neighborhood feeds a "WTM pick" reason, and `npm run eval` shows above 80% at every time for a new account. Needs the founder's taste, or B-21.
 - `B-40` Group vote options within a short walk (S). Options came back 26 and 27 minutes' walk from the meeting point (group search reaches 1.8 km, then 3.5 km). **Done when:** a check over the launch areas shows how far options land, and either they stay within about 15 minutes unless the area is sparse, or the reason they don't is recorded.
-- `B-29` Map pins name friends to VoiceOver (S). Only the selected card does today.
+- `B-29` Map pins for VoiceOver (S). Pins say only the place's name: not their number (the cards' "6 ·") or friends. MapKit's markers take no accessibility label, so it needs numbered titles or custom pins. **Done when:** pins say their number, and a VoiceOver run reaches every card and pin in order (B-39's last check).
 - `B-30` Push notifications for votes and plans (M). Needs B-23.
 - `B-31` Invite links, username share links and a link preview for the vote page (M). Needs B-22.
 - `B-32` Privacy policy and terms linked from Settings and the vote page (S). Needs B-22.

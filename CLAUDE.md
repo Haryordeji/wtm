@@ -25,7 +25,7 @@ An iOS app that tells you and your friends where to go out tonight, and why: pic
 
 Backend, from `wtm-backend/whatsthemove-backend/` (needs `.env`; keys in `.env.example`):
 - `npx tsc --noEmit`: type-check.
-- `npm test`: unit tests (node:test, D-019): scoring, reasons, hours, taste.
+- `npm test`: unit tests (node:test, D-019): scoring, reasons, hours, taste, header parsing, and the venue build's hours (`prisma/*.test.ts`).
 - `npm run dev`: API on http://localhost:3000. Needs Postgres with the `DATABASE_URL` database created and migrated.
 - `npx prisma migrate dev --name <name>`: create and apply a migration locally.
 - `npm run db:seed`: load the 1,831 venues from `prisma/data/nyc-venues.json` (OpenStreetMap, with Foursquare categories; never deletes, deactivates what's gone). `npm run db:seed -- --demo` also builds a fake social world (`demo_*` accounts; see `prisma/seed.ts`).
@@ -36,7 +36,7 @@ Backend, from `wtm-backend/whatsthemove-backend/` (needs `.env`; keys in `.env.e
 iOS, from `WhatsTheMove/`:
 - `xcodebuild -project WhatsTheMove.xcodeproj -target WhatsTheMove -sdk iphonesimulator -configuration Debug SYMROOT=/tmp/wtm-build build`
 - Install `/tmp/wtm-build/Debug-iphonesimulator/WhatsTheMove.app` with `xcrun simctl install booted <app>`, then `xcrun simctl launch booted com.ayo.WhatsTheMove -apiBaseURL http://localhost:3000`.
-- Debug builds take launch arguments to reach any state for screenshots (`App/DebugLaunch.swift`): `-wtmDevToken <jwt>` signs in; `-wtmTab tonight|friends|you`; `-wtmVenue <id>`; `-wtmPick <id>`; `-wtmSheet groupVote|area|rate|report|settings`; `-wtmMap YES`; `-wtmHidden YES` (Tonight just after hiding a pick, with Undo); `-wtmWelcome signUp|signIn`; `-wtmOnboarding location|favorites`. Get a token from `POST /api/v1/auth/login`, keep it in a file outside the repo, and pass `"$(cat <file>)"`, never the token itself.
+- Debug builds take launch arguments to reach any state for screenshots (`App/DebugLaunch.swift`): `-wtmDevToken <jwt>` signs in; `-wtmTab tonight|friends|you`; `-wtmVenue <id>` (add `-wtmScrolled YES` to open it scrolled to the end); `-wtmPick <id>` (with `-wtmTab friends`); `-wtmSheet groupVote|area|rate|report|settings`; `-wtmMap YES`; `-wtmMapPick <n>` (the map with its nth pin selected); `-wtmHidden YES` (Tonight hides a pick two seconds in and shows Undo; on the map, the `-wtmMapPick` one); `-wtmWelcome signUp|signIn`; `-wtmOnboarding location|favorites`. Get a token from `POST /api/v1/auth/login`, keep it in a file outside the repo, and pass `"$(cat <file>)"`, never the token itself.
 - Building with `-scheme` fails on this Mac (Xcode 26.6: "iOS 26.5 is not installed") until that platform is installed in Xcode > Settings > Components.
 
 No linter or CI yet.

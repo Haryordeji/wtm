@@ -34,7 +34,8 @@ WhatsTheMove/WhatsTheMove/
     Session.swift          @Observable: user, reference data (vibes, areas, tags), changeCounter
     LocationService.swift  @Observable: When In Use, one fix at a time, about 100 m accuracy
     KeychainStore.swift    the auth token
-    EventLogger.swift      impressions, shares and directions for measurement (D-016)
+    EventLogger.swift      impressions, shares and directions by rank, no places, for measurement (D-016, D-035)
+    SeenPicks.swift        picks shown in the last 7 days with nothing done, kept on the phone and sent as X-WTM-Seen (D-035)
     CheckInReminder.swift  next-day local notification, offered before the system prompt
     PlanActions.swift      your commitment tonight, switch wording, leaving; the server holds one per night (D-026)
     Directions.swift       walking directions in Apple Maps
@@ -42,7 +43,7 @@ WhatsTheMove/WhatsTheMove/
     Theme.swift            colors (light and dark), spacing, radii, venue-name font (D-024)
     Components.swift       button styles, Chip, Avatar, ReasonRow, HoursText, NoticeBar, state views
   Features/
-    Tonight/   TonightView, PickCard, TonightMap, AreaPicker, CheckInCard
+    Tonight/   TonightView, PickCard, TonightMap (numbered pins over a swipeable card row, one card per pin), AreaPicker, CheckInCard
     Venue/     VenueDetailView, RateSheet (rating, tags, reports)
     Friends/   FriendsView, AddFriendsView, FriendListView, PersonView
     Group/     NewGroupVoteView, GroupVoteView
@@ -87,9 +88,8 @@ src/
   constants/taste.ts            vibes, venue features, rating and tag keys
   utils/                        geo, hours, http (requestLocation, input checks, errors), jwt, password,
                                 prisma, rate limits, venue matching (for reseeds)
-  jobs/retention.job.ts         hourly: events forget their place after 7 days; events and served lists go
-                                after 90 days, vote anchors after voting, plans and votes 30 days after
-                                their night (D-016, D-027, D-031)
+  jobs/retention.job.ts         hourly: events and served lists go after 90 days, vote anchors after voting,
+                                plans and votes 30 days after their night (D-016, D-027, D-031, D-035)
   web/pick-page.ts              the group vote page (D-020)
 prisma/
   schema.prisma, migrations/    baseline from 2026-12-19 (D-018) plus later migrations
@@ -131,18 +131,18 @@ Errors are `{ error: { message, code } }`. Codes the app may meet: `INVALID_INPU
 - `Save`, `Rating` (loved, liked, meh), `Dismissal` (with a reason), `VenueTag` (what it was like), `VenueReport` (wrong data).
 - `Plan` (one place tonight, expires at the end of the night) and `PlanJoin`.
 - `GroupPick` (anchored to an area's center, cleared after voting), `GroupPickOption` (three, with stored reasons), `GroupPickMember` (app users and link guests, one vote each, at most 25).
-- `Event`: impressions and actions tied to a request id and the pick's rank, no coordinates; the place is dropped after 7 days and the row deleted after 90 (D-016, D-031).
+- `Event`: impressions and actions tied to a request id and the pick's rank, with no place and no coordinates; rows are deleted after 90 days (D-016, D-031, D-035). Undo right after a hide deletes that hide's event.
 - `ServedList`: each recommendation list as served (keyed by its request id): mode, night phase, anchor kind or area slug, vibe, candidate count, and each rank's reason kinds. No places and no coordinates; deleted after 90 days (D-031).
 - Foreign keys to users cascade; foreign keys to venues restrict, so a reseed can't delete people's activity.
 
 ### Location (D-012, D-023)
 
-The app sends `X-WTM-Location: lat,lng`, rounded to 3 decimals, only on requests that rank by distance. `requestLocation(req)` reads it; nothing stores or logs it. Without it, a request names an `area` (neighborhood slug). A group vote is anchored to a neighborhood: the area chosen, or the nearest one to the location header; only that area's center is stored, and walk times are from it, so the public page can't place the organizer. Plans say where you're going, never where you are.
+The app sends `X-WTM-Location: lat,lng`, rounded to 3 decimals, only on requests that rank by distance. `requestLocation(req)` reads it; nothing stores or logs it. Without it, a request names an `area` (neighborhood slug). A group vote is anchored to a neighborhood: the area chosen, or the nearest one to the location header; only that area's center is stored, and walk times are from it, so the public page can't place the organizer. Plans say where you're going, never where you are. Tonight requests also carry `X-WTM-Seen: venueId:count,...`, the places this phone showed in the last 7 days with nothing done about them; `requestSeen(req)` reads it for that ranking only, and nothing stores or logs it (D-035).
 
 ### Recommendation engine (D-013, D-025)
 
 1. **Candidates**: venues within a radius of the anchor (3 km for tonight, widened to 6 km when thin; 2.5 km for explore; 6 km when filtering by a vibe near you). Browsing an area keeps to its borough, within 1.5 km of its center with or without a vibe, widening to 3 km when the area is sparse (D-028). Tonight has two phases (D-030): from 4pm to 4am it drops closed places and ones opening more than 3 hours out; from 4am to 4pm it means the evening ahead, keeping places open at any time from 4pm to 4am and scoring them as at prime time.
-2. **Signals**: friends' loves, likes, saves and plans (weighted by taste affinity, aged); anonymous friends-of-friends (counted only from 3 people); the viewer's taste vector against the venue's (category, features and fans' vibes); co-engagement ("fans of X love it too"); city popularity; category by time of night; distance; data quality; recent impressions.
+2. **Signals**: friends' loves, likes, saves and plans (weighted by taste affinity, aged); anonymous friends-of-friends (counted only from 3 people); the viewer's taste vector against the venue's (category, features and fans' vibes); co-engagement ("fans of X love it too"); city popularity; category by time of night; distance; data quality; how often the phone says it showed the pick lately with nothing done (Tonight only, D-035).
 3. **Score**: a weighted sum of eight components with weights per mode, then multipliers for hours (unknown hours cost more as the night gets later), the viewer's own history and fatigue.
 4. **Diversity**: an MMR re-rank so the list isn't ten of the same kind on one block (plain "bar" counts as a kind, D-029).
 5. **Reasons**: from the components that moved the score, strongest first. A reason shared by 40% or more of the list is dropped, except one fallback. Venue facts fill in when nothing personal applies. When the first pick has no reason but one of the next two does, that one moves up. No scores leave the server.
@@ -156,4 +156,4 @@ Group picks score each member separately and blend half the average with half th
 
 ### Venue data (D-017)
 
-OpenStreetMap through Overpass, plus Foursquare OS Places matches (`prisma/data/fsq-places.json`) for kinds of bar and closures (D-029), transformed by `prisma/build-venue-data.ts` into `prisma/data/nyc-venues.json` (1,831 places, 927 with hours), seeded by `npm run db:seed`. The build also drops impossible schedules (over 20 hours a day) and duplicates. Attribution for both sources is shown in Settings, on venue detail and on the vote page; `prisma/data/README.md` has the licenses and rebuild steps.
+OpenStreetMap through Overpass, plus Foursquare OS Places matches (`prisma/data/fsq-places.json`) for kinds of bar and closures (D-029), transformed by `prisma/build-venue-data.ts` into `prisma/data/nyc-venues.json` (1,831 places, 925 with hours), seeded by `npm run db:seed`. The build also drops impossible schedules (over 20 hours a day) and duplicates, and keeps each night's hours past midnight whole, as its own rule gives them (D-034; tests in `prisma/build-venue-data.test.ts`). Attribution for both sources is shown in Settings, on venue detail and on the vote page; `prisma/data/README.md` has the licenses and rebuild steps.
