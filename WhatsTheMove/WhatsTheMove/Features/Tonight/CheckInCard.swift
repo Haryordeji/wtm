@@ -27,9 +27,11 @@ struct CheckInCard: View {
                 Text("How was \(checkIn.venue.name)?")
                     .font(.venueName(.headline))
                     .accessibilityAddTraits(.isHeader)
+                // Three across, the icon over the words: side by side, equal
+                // widths cut "Loved it" short. Stacked when even that won't fit.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: Space.s) { ratingButtons }
-                    VStack(spacing: Space.s) { ratingButtons }
+                    HStack(spacing: Space.s) { ratingButtons(across: true) }
+                    VStack(spacing: Space.s) { ratingButtons(across: false) }
                 }
                 Button("Didn't go") { skip() }
                     .font(.footnote)
@@ -63,15 +65,25 @@ struct CheckInCard: View {
     }
 
     @ViewBuilder
-    private var ratingButtons: some View {
+    private func ratingButtons(across: Bool) -> some View {
         ForEach(Rating.allCases) { option in
             Button {
                 rate(option)
             } label: {
-                Label(option.title, systemImage: option.symbol)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                Group {
+                    if across {
+                        VStack(spacing: Space.xs) {
+                            Image(systemName: option.symbol).imageScale(.large)
+                            Text(option.title)
+                        }
+                        .padding(.vertical, Space.s)
+                    } else {
+                        Label(option.title, systemImage: option.symbol)
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.secondaryWide)
             // Heard alone, "Loved it" doesn't say which place.
