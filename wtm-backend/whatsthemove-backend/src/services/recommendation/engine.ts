@@ -171,6 +171,13 @@ async function tasteVectorsFor(userIds: string[]): Promise<Map<string, TasteVect
 // A reason that appears on most of a list ("Matches your taste for late
 // nights" at 2am) stops informing. Keep it only where it's all a card has.
 // Time-of-night reasons only stand in when nothing else does.
+const crowdReason = (vibe: string): Reason => ({
+  kind: 'taste',
+  text: `Popular with people into ${VIBE_PHRASES[vibe as Vibe] ?? vibe}`,
+  strength: 0.65,
+  vibe,
+});
+
 export function pruneCommonReasons(items: Array<{ reasons: Reason[] }>) {
   const counts = new Map<string, number>();
   for (const it of items) for (const r of it.reasons) counts.set(r.text, (counts.get(r.text) ?? 0) + 1);
@@ -282,8 +289,15 @@ export async function recommend(input: RecommendInput): Promise<{
     fanVibes: TasteVector;
     friend: FriendSignal[];
     circle: Map<string, number>; // userId -> 1 (loved) or 0.5
+    // With a vibe chip: people into that vibe who loved, liked or saved the
+    // place, and those who rated it meh.
+    vibeFans: Set<string>;
+    vibeMehs: Set<string>;
   }
-  const agg = new Map<string, Agg>(candidateIds.map((id) => [id, { fans: new Map(), fanVibes: {}, friend: [], circle: new Map() }]));
+  const agg = new Map<string, Agg>(
+    candidateIds.map((id) => [id, { fans: new Map(), fanVibes: {}, friend: [], circle: new Map(), vibeFans: new Set(), vibeMehs: new Set() }])
+  );
+  const intoVibe = (vibes: string[]) => !!input.vibe && vibes.includes(input.vibe);
   const blocked = graph.blocked;
 
   const addPositive = (a: Agg, uid: string, weight: number, vibes: string[]) => {
@@ -299,6 +313,7 @@ export async function recommend(input: RecommendInput): Promise<{
     const a = agg.get(r.venueId)!;
     const w = r.value === 'loved' ? 1 : r.value === 'liked' ? 0.5 : 0;
     if (w > 0) addPositive(a, r.userId, w, r.user.vibes);
+    if (intoVibe(r.user.vibes)) (w > 0 ? a.vibeFans : a.vibeMehs).add(r.userId);
     if (graph.visibleFriendIds.has(r.userId)) {
       a.friend.push({ userId: r.userId, firstName: r.user.firstName, kind: r.value, ageDays: ageDays(r.updatedAt, at), affinity: 0.5 });
     } else if (graph.circleIds.has(r.userId) && w > 0) {
@@ -309,6 +324,7 @@ export async function recommend(input: RecommendInput): Promise<{
     if (blocked.has(s.userId)) continue;
     const a = agg.get(s.venueId)!;
     addPositive(a, s.userId, 0.4, s.user.vibes);
+    if (intoVibe(s.user.vibes)) a.vibeFans.add(s.userId);
     if (graph.visibleFriendIds.has(s.userId)) {
       a.friend.push({ userId: s.userId, firstName: s.user.firstName, kind: 'saved', ageDays: ageDays(s.createdAt, at), affinity: 0.5 });
     } else if (graph.circleIds.has(s.userId)) {
@@ -443,15 +459,9 @@ export async function recommend(input: RecommendInput): Promise<{
     });
     if (result.excluded && !input.venueIds) continue;
     if (input.vibe) result.score *= VIBE_FILTER.BASE + (1 - VIBE_FILTER.BASE) * Math.min(1, vibeEvidence);
-    // On a chip list, say why a place with no such tag made it. One with the
-    // tag and nothing personal to say gets what people into that vibe think
-    // of it, when enough have been: the tag alone tells nothing the chip
-    // doesn't. Only then, so the line doesn't spread past REASONS.COMMON_SHARE
-    // and get pruned from the places it explains.
-    const nothingPersonal = !result.reasons.some((r) => r.kind !== 'context' && !r.kind.startsWith('feature_'));
-    const crowdSays = vibeFromCrowd || (!!input.vibe && nothingPersonal && (a.fanVibes[input.vibe] ?? 0) >= VIBE_FILTER.CROWD_REASON_MIN);
-    if (crowdSays && !result.reasons.some((r) => r.kind === 'taste')) {
-      result.reasons.push({ kind: 'taste', text: `Popular with people into ${VIBE_PHRASES[input.vibe as Vibe] ?? input.vibe}`, strength: 0.65, vibe: input.vibe! });
+    // On a chip list, say why a place with no such tag made it.
+    if (vibeFromCrowd && !result.reasons.some((r) => r.kind === 'taste')) {
+      result.reasons.push(crowdReason(input.vibe!));
       result.reasons.sort((x, y) => y.strength - x.strength);
     }
 
@@ -473,6 +483,17 @@ export async function recommend(input: RecommendInput): Promise<{
   const ranked = input.venueIds ? scored : diversify(scored, limit);
   if (!input.venueIds) {
     pruneCommonReasons(ranked);
+    // On a chip list the tag alone tells nothing the chip doesn't: a card
+    // left with nothing to say gets what people into that vibe think of it,
+    // when enough of them do. Added after pruning, so it can't push the same
+    // line off the places that are there on their crowd's word.
+    if (input.vibe) {
+      for (const r of ranked) {
+        if (r.reasons.length > 0) continue;
+        const net = Array.from(r.agg.vibeFans).filter((id) => !r.agg.vibeMehs.has(id)).length - r.agg.vibeMehs.size;
+        if (net >= VIBE_FILTER.CROWD_REASON_MIN_PEOPLE) r.reasons.push(crowdReason(input.vibe));
+      }
+    }
     // The top pick always says why: if it has no reason, the better of the
     // next two that has one moves up.
     const withReason = ranked.findIndex((r) => r.reasons.length > 0);

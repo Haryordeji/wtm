@@ -158,10 +158,11 @@ export const VIBE_FILTER = {
   // tonight within this distance (~30 min walk), so a chip is never a dead end.
   CHIP_MIN_PLACES: 3,
   CHIP_RADIUS_M: 2500,
-  // On a chip list, "Popular with people into wine" for a place tagged wine
-  // with nothing personal to say takes at least this much love from people
-  // with that vibe (loved 1, liked 0.5, saved 0.4: a love and a like, say).
-  CROWD_REASON_MIN: 1.5,
+  // On a chip list, a place tagged wine that would otherwise say nothing gets
+  // "Popular with people into wine" when at least this many people into wine
+  // loved, liked or saved it, net of those into wine who rated it meh: the
+  // floor every crowd claim has (D-027, POPULAR.EXPLAIN_MIN_PEOPLE).
+  CROWD_REASON_MIN_PEOPLE: 3,
 };
 
 // Diversity re-rank (maximal marginal relevance): 1 = pure score order.
