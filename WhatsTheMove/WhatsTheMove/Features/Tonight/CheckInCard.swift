@@ -130,6 +130,28 @@ struct CheckInCard: View {
     }
 }
 
+/// The card in a sheet, from the map: as tall as the card, which grows once
+/// rated, to show what it was like.
+struct CheckInSheet: View {
+    let checkIn: CheckIn
+    let done: () -> Void
+    @State private var height: CGFloat = 240
+
+    var body: some View {
+        ScrollView {
+            CheckInCard(checkIn: checkIn, done: done)
+                .padding(.horizontal, Space.l)
+                .padding(.top, Space.xl)
+                .padding(.bottom, Space.l)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(Color.wtmPage)
+        .presentationDetents([.height(height)])
+        .presentationDragIndicator(.visible)
+    }
+}
+
 /// Check-ins the user said they didn't go to. Kept on the phone only.
 enum SkippedCheckIns {
     private static let key = "checkins.skipped"

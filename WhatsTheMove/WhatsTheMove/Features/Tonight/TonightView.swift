@@ -31,12 +31,16 @@ struct TonightView: View {
     @State private var myPlan: Plan?
     @State private var showingFavorites = false
     @State private var usedFallbackArea = false
-    /// The list each launch: the map doesn't show your plan, the next day's
-    /// "How was it?" or the location notices yet (B-48).
-    @State private var showingMap = false
+    /// List or map: the last one chosen. The map shows what the list has
+    /// above its picks as one-row bars, and offers a group vote (B-48).
+    @AppStorage("tonight.showsMap") private var showingMap = false
     @State private var showingAreaPicker = false
     @State private var showingGroupVote = false
     @State private var checkIns: [CheckIn] = []
+    /// "How was it?" from the map: the card, in a sheet.
+    @State private var ratingCheckIn: CheckIn?
+    /// A check-in reminder was tapped; the map opens it once it's loaded.
+    @State private var checkInRequested = false
     @State private var path = NavigationPath()
     @State private var debugVenueId: String?
     /// The place just hidden from the list, for Undo.
@@ -139,14 +143,25 @@ struct TonightView: View {
                 if loadedKey == loadKey, error == nil, let loadedAt, Date().timeIntervalSince(loadedAt) < 15 * 60, hoursHold { return }
                 await load()
             }
-            // A check-in reminder tapped: the card is in the list.
-            .onChange(of: CheckInRequests.shared.count) { showingMap = false }
-            // Also when someone taps the "How was it?" reminder.
-            .task(id: CheckInRequests.shared.count) { await loadCheckIns() }
+            // A check-in reminder tapped: the list has the card at the top,
+            // and the map opens it in a sheet.
+            .onChange(of: CheckInRequests.shared.count) {
+                checkInRequested = true
+                // A place's page would cover the card.
+                path = NavigationPath()
+            }
+            .task(id: CheckInRequests.shared.count) {
+                await loadCheckIns()
+                if checkInRequested, showingMap { ratingCheckIn = checkIns.first }
+                checkInRequested = false
+                #if DEBUG
+                if DebugLaunch.sheet == "checkIn" { ratingCheckIn = checkIns.first }
+                #endif
+            }
             .task(id: session.changeCounter) { await loadPlan() }
             // Coming back to the app later in the night: show tonight as it is now.
             .onChange(of: scenePhase) { _, phase in
-                guard phase == .active, let loadedAt, Date().timeIntervalSince(loadedAt) > 15 * 60 else { return }
+                guard phase == .active, let loadedAt, Date().timeIntervalSince(loadedAt) > 15 * 60 || !hoursHold else { return }
                 Task {
                     await load()
                     await loadCheckIns()
@@ -162,7 +177,8 @@ struct TonightView: View {
                 guard !debugApplied else { return }
                 debugApplied = true
                 if DebugLaunch.tab == nil || DebugLaunch.tab == .tonight { debugVenueId = DebugLaunch.venueId }
-                showingMap = DebugLaunch.showsMap
+                // A scripted launch says list or map; a plain one keeps the last.
+                if DebugLaunch.showsMap || DebugLaunch.tab != nil { showingMap = DebugLaunch.showsMap }
                 showingGroupVote = DebugLaunch.sheet == "groupVote"
                 showingAreaPicker = DebugLaunch.sheet == "area"
                 if DebugLaunch.roundTrip {
@@ -183,11 +199,17 @@ struct TonightView: View {
             .sheet(isPresented: $showingGroupVote) {
                 NewGroupVoteView(initialArea: areaSlug)
             }
+            .sheet(item: $ratingCheckIn) { checkIn in
+                CheckInSheet(checkIn: checkIn) {
+                    checkIns.removeAll { $0.id == checkIn.id }
+                    ratingCheckIn = nil
+                }
+            }
             .sheet(isPresented: $showingFavorites) {
                 NavigationStack {
+                    // Saving them reloads the list (noteListChange).
                     FavoritesPicker(purpose: .later) {
                         showingFavorites = false
-                        Task { await load() }
                     }
                 }
             }
@@ -198,6 +220,14 @@ struct TonightView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        // The list offers it after the first pick.
+        if mapShown {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showingGroupVote = true } label: {
+                    Label("Start a group vote", systemImage: "person.3")
+                }
+            }
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
                 withAnimation { showingMap.toggle() }
@@ -292,24 +322,7 @@ struct TonightView: View {
 
     @ViewBuilder
     private var notices: some View {
-        if areaSlug.isEmpty {
-            switch location.access {
-            case .notDetermined where usedFallbackArea:
-                NoticeBar(systemImage: "location.slash", text: "Showing the East Village. Allow location to see places near you.", actionTitle: "Allow") {
-                    Task { await location.requestAccess() }
-                }
-            case .denied where usedFallbackArea, .restricted where usedFallbackArea:
-                NoticeBar(systemImage: "location.slash", text: "Location is off, so these are in the East Village.", actionTitle: "Change") {
-                    showingAreaPicker = true
-                }
-            case .allowed where location.isApproximate:
-                NoticeBar(systemImage: "location.circle", text: "Your location is approximate, so distances may be off.", actionTitle: "Pick an area") {
-                    showingAreaPicker = true
-                }
-            default:
-                EmptyView()
-            }
-        }
+        if let locationNote { locationBar(locationNote, overMap: false) }
         // Before the evening, the list is for later tonight: say so, so
         // "Opens at 5pm" doesn't read as a mistake.
         if let notice = response?.notice {
@@ -322,19 +335,87 @@ struct TonightView: View {
         }
     }
 
-    /// Over the map, a line each: a refresh that failed (the pins are the old
-    /// ones), else the evening-ahead note that explains "Opens at 5pm".
+    /// Why the picks aren't from where you are, when they aren't.
+    private enum LocationNote { case ask, off, approximate }
+
+    private var locationNote: LocationNote? {
+        guard areaSlug.isEmpty else { return nil }
+        switch location.access {
+        case .notDetermined where usedFallbackArea: return .ask
+        case .denied where usedFallbackArea, .restricted where usedFallbackArea: return .off
+        case .allowed where location.isApproximate: return .approximate
+        default: return nil
+        }
+    }
+
+    /// Over the map, one row and the words that fit it.
     @ViewBuilder
-    private var mapNotices: some View {
-        if let error, response != nil {
-            NoticeBar(systemImage: "exclamationmark.triangle", text: "Couldn't refresh. \(error.message)", actionTitle: "Retry", oneRow: true) {
-                Task { await load() }
+    private func locationBar(_ note: LocationNote, overMap: Bool) -> some View {
+        switch note {
+        case .ask:
+            NoticeBar(systemImage: "location.slash", text: overMap ? "Showing the East Village" : "Showing the East Village. Allow location to see places near you.", actionTitle: "Allow", oneRow: overMap) {
+                Task { await location.requestAccess() }
             }
-        } else if let notice = response?.notice {
-            Label(notice, systemImage: "clock")
-                .font(.footnote)
-                .foregroundStyle(Color.wtmSecondary)
-                .lineLimit(2)
+        case .off:
+            NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", actionTitle: "Change", oneRow: overMap) {
+                showingAreaPicker = true
+            }
+        case .approximate:
+            NoticeBar(systemImage: "location.circle", text: overMap ? "Your location is approximate" : "Your location is approximate, so distances may be off.", actionTitle: "Pick an area", oneRow: overMap) {
+                showingAreaPicker = true
+            }
+        }
+    }
+
+    /// What the list shows above its picks, most urgent first.
+    private enum MapBar: Hashable { case refresh, checkIn, plan, location, ahead }
+
+    private var mapBars: [MapBar] {
+        var bars: [MapBar] = []
+        if error != nil, response != nil { bars.append(.refresh) }
+        if !checkIns.isEmpty { bars.append(.checkIn) }
+        if myPlan != nil { bars.append(.plan) }
+        if locationNote != nil { bars.append(.location) }
+        if response?.notice != nil { bars.append(.ahead) }
+        return bars
+    }
+
+    /// Over the map, the most urgent one, in a row, so the map keeps its
+    /// room on a small phone: a refresh that failed (the pins are the old
+    /// ones), "How was it?" (a tap to clear), your plan, why the picks aren't
+    /// from where you are, and the evening-ahead note that explains "Opens at
+    /// 5pm". The list shows them all.
+    private var mapNotices: some View {
+        ForEach(mapBars.prefix(1), id: \.self) { bar in
+            switch bar {
+            case .refresh:
+                NoticeBar(systemImage: "exclamationmark.triangle", text: "Couldn't refresh. \(error?.message ?? "")", actionTitle: "Retry", oneRow: true) {
+                    Task { await load() }
+                }
+            case .checkIn:
+                if let checkIn = checkIns.first {
+                    NoticeBar(systemImage: "bubble.left", text: "How was \(checkIn.venue.name)?", actionTitle: "Rate", oneRow: true) {
+                        ratingCheckIn = checkIn
+                    }
+                }
+            case .plan:
+                if let myPlan {
+                    NoticeBar(systemImage: "arrow.triangle.turn.up.right.diamond", text: myPlan.isMine ? "Your plan: \(myPlan.venue.name)" : "In with \(myPlan.owner.firstName): \(myPlan.venue.name)", actionTitle: "Directions", oneRow: true) {
+                        EventLogger.shared.directions(venueId: myPlan.venue.id, surface: .map)
+                        myPlan.venue.openWalkingDirections()
+                    }
+                }
+            case .location:
+                if let locationNote { locationBar(locationNote, overMap: true) }
+            case .ahead:
+                if let notice = response?.notice {
+                    Label(notice, systemImage: "clock")
+                        .font(.footnote)
+                        .foregroundStyle(Color.wtmSecondary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
         }
     }
 

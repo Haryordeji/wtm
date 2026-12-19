@@ -326,7 +326,9 @@ struct NoticeBar: View {
             }
         }
         .padding(.horizontal, Space.l)
-        .padding(.vertical, Space.m)
+        // In one row the action's 44 points are the bar's height, so a bar
+        // over the map takes no more of it than it must.
+        .padding(.vertical, oneRow && actionTitle != nil ? 0 : Space.m)
         .background(Color.wtmCard, in: .rect(cornerRadius: Radius.control, style: .continuous))
     }
 }
