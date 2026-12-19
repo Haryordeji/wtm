@@ -233,6 +233,11 @@ async function seedDemo() {
   });
   for (const p of background) users.set(p.key, (await makeUser(p)).id);
 
+  // A brand-new account: two vibes, no friends, no history. `npm run eval`
+  // measures cold start with it (D-025). Made last, so the other demo phone
+  // numbers stay the same.
+  users.set('new', (await makeUser({ key: 'new', firstName: 'Nova', lastName: 'Demo', vibes: ['cocktails', 'wine'], hoods: DOWNTOWN, likes: () => false })).id);
+
   // Activity: each persona rates and saves places in their neighborhoods that
   // fit their archetype, mostly loved/liked, sometimes meh.
   const now = Date.now();

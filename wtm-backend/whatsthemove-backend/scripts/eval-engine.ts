@@ -85,7 +85,8 @@ async function areaRows(userId: string, at: Date) {
 }
 
 async function main() {
-  const handles = process.argv.slice(2).length ? process.argv.slice(2) : ['qa_solo', 'demo_you', 'demo_bg0'];
+  // A new account, one with friends, and one from the anonymous background.
+  const handles = process.argv.slice(2).length ? process.argv.slice(2) : ['demo_new', 'demo_you', 'demo_bg0'];
   const header = ['list'.padEnd(18), '  n', '  reason', ' personal', ' friends', ' hours', ' walk', ' kinds'].join(' ');
   for (const handle of handles) {
     const user = await prisma.user.findUnique({ where: { handle }, select: { id: true, vibes: true } });
