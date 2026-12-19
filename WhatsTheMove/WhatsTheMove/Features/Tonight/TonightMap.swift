@@ -197,18 +197,33 @@ struct TonightMap<Notice: View>: View {
         let walks = shown.compactMap(\.walkMinutes).sorted()
         let reach = walks.count >= 3 ? max(20, walks[2] * 3 / 2) : 20
         let near = shown.filter { $0.id == id || ($0.walkMinutes ?? .max) <= reach }
-        guard showsWalk, near.count >= 3, near.count < shown.count, let first = near.first else {
-            position = .automatic
-            leftOut = 0
+        guard showsWalk, near.count >= 3, near.count < shown.count else {
+            frameAll(selected: id)
             return
         }
         var points = near.map { (point: MKMapPoint($0.venue.coordinate), rise: $0.id == id ? PinRoom.selectedBalloon : PinRoom.balloon) }
         if let anchor { points.append((MKMapPoint(anchor), PinRoom.dot)) }
-        // Never closer than about a kilometer across, so a tight cluster
-        // doesn't open at street level.
-        let rect = framing(points, least: 1000 * MKMapPointsPerMeterAtLatitude(first.venue.coordinate.latitude))
+        place(framing(points, least: leastWidth), leftOut: shown.count - near.count, selected: id)
+    }
+
+    /// Every pick, each with room for the selected balloon, so swiping from
+    /// card to card never moves the map. Not MapKit's own framing: that fits
+    /// the pins on the map, and crowded ones are left off.
+    private func frameAll(selected id: String?) {
+        var points = shown.map { (point: MKMapPoint($0.venue.coordinate), rise: PinRoom.selectedBalloon) }
+        if let anchor { points.append((MKMapPoint(anchor), PinRoom.dot)) }
+        place(framing(points, least: leastWidth), leftOut: 0, selected: id)
+    }
+
+    /// Never closer than about a kilometer across, so a tight cluster
+    /// doesn't open at street level.
+    private var leastWidth: Double {
+        1000 * MKMapPointsPerMeterAtLatitude(shown.first?.venue.coordinate.latitude ?? 40.7)
+    }
+
+    private func place(_ rect: MKMapRect, leftOut: Int, selected id: String?) {
         position = .rect(rect)
-        leftOut = shown.count - near.count
+        self.leftOut = leftOut
         // Where the pins will land, so none shows only to vanish once the map settles.
         if mapSize.width > 0 {
             let scale = rect.width / mapSize.width
@@ -292,14 +307,13 @@ struct TonightMap<Notice: View>: View {
         return MKMapRect(x: box.midX - width * scale / 2, y: (lowestTop + highestTop) / 2, width: width * scale, height: height * scale)
     }
 
-    /// Shown while the first view leaves picks out, so a gap in the numbers
-    /// doesn't read as missing picks.
+    /// Shown while pins are out of view, so a gap in the numbers doesn't
+    /// read as missing picks.
     @ViewBuilder
     private var showAll: some View {
         if leftOut > 0 {
             Button {
-                leftOut = 0
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) { position = .automatic }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) { frameAll(selected: selection) }
             } label: {
                 Label("Show all \(shown.count)", systemImage: "arrow.up.left.and.arrow.down.right")
                     .font(.subheadline.weight(.semibold))
@@ -321,11 +335,11 @@ struct TonightMap<Notice: View>: View {
     /// A swiped-to card's pin can be off screen or under the cards or
     /// controls: move the map, at the same zoom, so the pin sits in the
     /// middle of the open part, or zoom out when that would be a long way.
-    /// When every pin is framed (`.automatic`), it's in view already. Works
+    /// When every pin is framed, it's in view already. Works
     /// from the camera as it is mid-move, so quick swipes in a row each land
     /// on their pin.
     private func follow(_ pick: Pick, proxy: MapProxy) {
-        guard position != .automatic, let camera = live.camera, mapSize != .zero else { return }
+        guard let camera = live.camera, mapSize != .zero else { return }
         let open = CGRect(origin: .zero, size: mapSize)
         // Room for the pin's balloon above its point, clear of the top's
         // controls, its name below, and off the sides.
@@ -359,8 +373,7 @@ struct TonightMap<Notice: View>: View {
         if DebugLaunch.showAll {
             Task {
                 try? await Task.sleep(for: .seconds(3))
-                leftOut = 0
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) { position = .automatic }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) { frameAll(selected: selection) }
             }
         }
         guard DebugLaunch.mapZoom || DebugLaunch.mapSwipe, let first = shown.first else { return }
