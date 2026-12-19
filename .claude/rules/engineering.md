@@ -20,6 +20,7 @@ Derived from the code as of 2026-12-19 (the revival rebuild). When code and thes
 - **Debug launch arguments** (`App/DebugLaunch.swift`, DEBUG only) reach any screen or state for screenshots. Add one when you add a screen that's hard to reach.
 - **Concurrency**: mutate UI state on the main actor. Don't add Sendable warnings.
 - **Secrets**: the auth token lives only in the Keychain (`KeychainStore`). Never in UserDefaults or logs.
+- **Privacy manifest**: `PrivacyInfo.xcprivacy` declares what the server stores about people and the required-reason APIs the app uses (UserDefaults, CA92.1). Update it with the change whenever either list grows; App Store Connect rejects uploads that use such an API undeclared.
 
 ## Backend (`wtm-backend/whatsthemove-backend/`)
 
