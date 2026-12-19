@@ -38,6 +38,9 @@ struct TonightView: View {
     @State private var hidden: HiddenPick?
     /// Undo didn't go through: the bar says so and offers it again.
     @State private var undoFailed = false
+    /// Each pick's rank as served (0 is first), for the events that report
+    /// it: hiding a pick mustn't shift the ranks of those below it.
+    @State private var servedRanks: [String: Int] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Where to look when location isn't available and no area was chosen.
@@ -50,7 +53,7 @@ struct TonightView: View {
         NavigationStack(path: $path) {
             Group {
                 if showingMap, let response, !response.items.isEmpty {
-                    TonightMap(picks: response.items, requestId: response.requestId, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location") { pick in
+                    TonightMap(picks: response.items, requestId: response.requestId, ranks: servedRanks, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location") { pick in
                         path.append(pick.venue)
                     }
                     // The same area and vibe controls as the list, over the map.
@@ -83,7 +86,7 @@ struct TonightView: View {
                     venueId: venue.id,
                     surface: showingMap ? .map : .tonight,
                     requestId: response?.requestId,
-                    position: response?.items.firstIndex { $0.venue.id == venue.id },
+                    position: servedRanks[venue.id],
                     preview: venue,
                     onViewerChange: { viewer in update(venueId: venue.id) { $0.viewer = viewer } },
                     onHide: { hiddenVenue, wasSaved in
@@ -351,11 +354,11 @@ struct TonightView: View {
             }
             .buttonStyle(.plain)
             .overlay(alignment: .topTrailing) {
-                SaveButton(isSaved: pick.viewer.saved) { toggleSave(pick, surface: .tonight, requestId: response.requestId, position: index) }
+                SaveButton(isSaved: pick.viewer.saved) { toggleSave(pick, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index) }
                     .padding(Space.s)
             }
             .onAppear {
-                EventLogger.shared.impression(venueId: pick.venue.id, surface: .tonight, requestId: response.requestId, position: index)
+                EventLogger.shared.impression(venueId: pick.venue.id, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index)
             }
             // The old list stays visible but dimmed while a new vibe or area loads.
             .opacity(isLoading ? 0.5 : 1)
@@ -415,6 +418,7 @@ struct TonightView: View {
         do {
             let result: PicksResponse = try await APIClient.shared.get("recommendations", query: query, near: here)
             response = result
+            servedRanks = Dictionary(result.items.enumerated().map { ($1.venue.id, $0) }, uniquingKeysWith: { first, _ in first })
             #if DEBUG
             if DebugLaunch.showsHidden, hidden == nil, let first = result.items.first {
                 removePick(first.venue.id)

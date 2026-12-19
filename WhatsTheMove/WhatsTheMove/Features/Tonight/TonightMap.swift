@@ -14,6 +14,9 @@ import MapKit
 struct TonightMap: View {
     let picks: [Pick]
     let requestId: String?
+    /// Each pick's rank as served, for logging. After a hide the pins are
+    /// renumbered; the ranks aren't.
+    let ranks: [String: Int]
     var showsUser: Bool
     var showsWalk = true
     let open: (Pick) -> Void
@@ -51,7 +54,7 @@ struct TonightMap: View {
             if new == nil, let old {
                 selection = old
             } else if let new, let index = shown.firstIndex(where: { $0.id == new }) {
-                EventLogger.shared.impression(venueId: shown[index].venue.id, surface: .map, requestId: requestId, position: index)
+                EventLogger.shared.impression(venueId: shown[index].venue.id, surface: .map, requestId: requestId, position: ranks[shown[index].venue.id] ?? index)
             }
         }
         // A new area or vibe: frame the new picks and select the first.
