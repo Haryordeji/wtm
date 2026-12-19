@@ -39,9 +39,14 @@ final class EventLogger {
         enqueue(["type": "directions", "venueId": venueId, "surface": surface.rawValue])
     }
 
+    /// Sends what's queued now (going to the background, or a full queue).
     func flush() async {
         flushTask?.cancel()
         flushTask = nil
+        await send()
+    }
+
+    private func send() async {
         guard !queue.isEmpty, APIClient.shared.token != nil else { return }
         let batch = Array(queue.prefix(100))
         queue.removeFirst(batch.count)
@@ -56,8 +61,11 @@ final class EventLogger {
         } else if flushTask == nil {
             flushTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(10))
-                guard !Task.isCancelled else { return }
-                await self?.flush()
+                guard !Task.isCancelled, let self else { return }
+                // Not flush(): it cancels the timer, which is this task, and a
+                // cancelled task's request fails before it's sent.
+                self.flushTask = nil
+                await self.send()
             }
         }
     }
