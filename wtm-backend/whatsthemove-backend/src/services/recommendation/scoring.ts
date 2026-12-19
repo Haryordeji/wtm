@@ -136,6 +136,11 @@ export function circleComponent(people: number, weighted: number): number {
 
 export const nearComponent = (distanceM: number, scaleM: number) => Math.exp(-distanceM / scaleM);
 
+// Nearness is one term among several, so a friend's love could outweigh any
+// walk. Tonight, past a walk, the whole score shrinks instead (D-040).
+export const reachFactor = (distanceM: number) =>
+  distanceM <= ADJUST.REACH_FREE_M ? 1 : Math.exp(-(distanceM - ADJUST.REACH_FREE_M) / ADJUST.REACH_SCALE_M);
+
 // The night a request is about. Explore isn't tied to tonight, so it's always
 // 'live' and ranked for the hour it is.
 export function nightContext(at: Date, mode: RecommendationMode): { phase: NightPhase; timeBucket: TimeBucket; nightOfWeek: number } {
@@ -302,6 +307,11 @@ export function scoreCandidate(ctx: ScoringContext, c: CandidateInput): Scored {
 
   const { excluded, factor } = hoursFit(ctx, c.hours, c.openThisEvening);
   score *= factor;
+
+  // Tonight is a place you can get to, unless the night is already decided:
+  // a friend going there, or your own plan.
+  const decided = c.viewer.planned || c.signals.friends.some((f) => f.kind === 'going');
+  if (ctx.mode === 'tonight' && !decided) score *= reachFactor(c.distanceM);
 
   // The viewer's own history.
   if (c.viewer.saved) score += ADJUST.OWN_SAVED_BONUS;

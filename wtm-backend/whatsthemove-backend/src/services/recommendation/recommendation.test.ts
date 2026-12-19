@@ -10,6 +10,7 @@ import {
   nightContext,
   openTonight,
   promoteTopReason,
+  reachFactor,
   scoreCandidate,
   ScoringContext,
 } from './scoring';
@@ -191,6 +192,29 @@ test('score: unknown hours cost a little, never exclude', () => {
 
 test('score: nearer wins, all else equal', () => {
   assert.ok(scoreCandidate(ctx(), candidate({ distanceM: 200 })).score > scoreCandidate(ctx(), candidate({ distanceM: 2500 })).score);
+});
+
+test('reach: free within a 20-minute walk, half by 50 minutes, only tonight', () => {
+  assert.equal(reachFactor(400), 1);
+  assert.equal(reachFactor(1230), 1);
+  // A 50-minute walk is about 3,080 m in a straight line (walkMinutes).
+  assert.ok(Math.abs(reachFactor(3080) - 0.5) < 0.01);
+  assert.ok(reachFactor(5600) < reachFactor(3080));
+  const far = candidate({ distanceM: 3080 });
+  const ratio = (mode: 'tonight' | 'explore') => scoreCandidate(ctx({ mode }), far).score / scoreCandidate(ctx({ mode }), candidate({ distanceM: 1230 })).score;
+  assert.ok(ratio('tonight') < ratio('explore'));
+});
+
+test("reach: a friend's love across town doesn't beat a match around the corner", () => {
+  const near = scoreCandidate(ctx(), candidate({ distanceM: 150 }));
+  const loved = { ...candidate().signals, friends: [friend('loved', 'Maya', 0.9, 2)] };
+  const across = scoreCandidate(ctx(), candidate({ distanceM: 3000, signals: loved }));
+  assert.ok(near.score > across.score);
+  // Unless the night is decided: a friend going there, or your own plan.
+  const going = { ...loved, friends: [...loved.friends, friend('going', 'Sam', 0.5, 0)] };
+  assert.ok(scoreCandidate(ctx(), candidate({ distanceM: 3000, signals: going })).score > near.score);
+  const planned = scoreCandidate(ctx(), candidate({ distanceM: 3000, signals: loved, viewer: { saved: false, rating: null, planned: true } }));
+  assert.ok(planned.score > across.score);
 });
 
 test('score: your own meh buries a place', () => {

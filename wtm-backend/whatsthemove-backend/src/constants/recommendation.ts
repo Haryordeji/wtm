@@ -143,6 +143,10 @@ export const ADJUST = {
   // Shown in the last 7 days without any action: gently rotate it out.
   FATIGUE_PER_IMPRESSION: 0.96,
   FATIGUE_FLOOR: 0.8,
+  // Tonight, past a 20-minute walk (walkMinutes: 1,230 m in a straight line)
+  // a place loses ground: half its score by a 50-minute walk (D-040).
+  REACH_FREE_M: 1230,
+  REACH_SCALE_M: 2670,
 };
 
 // Vibe chips. A chip is a promise ("Wine bars"), so a place needs real

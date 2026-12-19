@@ -20,6 +20,9 @@
 // friends: the walk from the meeting point to each of the three options
 // (B-40), the farthest per area, the areas where it passes 15 minutes, and
 // the share of options with a taste reason (fits everyone, or shared vibes).
+// Then the top pick in every neighborhood for that person (B-49), near you at
+// its center and browsing it: how far a walk #1 is from there, and the areas
+// where it's past 20 minutes with no plan there, yours or a friend's (D-040).
 // These are proxies to watch while tuning weights, not targets. Real quality
 // comes from what people do next: open, save, plan, go (the events table).
 
@@ -115,6 +118,29 @@ async function groupRows(memberIds: string[], at: Date) {
   return lines;
 }
 
+async function topRows(userId: string, at: Date) {
+  const areas = await getAreas();
+  const near: Top[] = [];
+  const browsing: Top[] = [];
+  for (const area of areas) {
+    const anchor = { lat: area.latitude, lng: area.longitude };
+    const mine = await recommend({ userId, mode: 'tonight', anchor, limit: 10, at });
+    const browsed = await recommend({ userId, mode: 'tonight', anchor, area: { borough: area.borough }, limit: 10, at });
+    for (const [list, out] of [[mine.items, near], [browsed.items, browsing]] as const) {
+      const top = list[0];
+      if (top) out.push({ name: area.name, walk: top.walkMinutes ?? 0, plan: top.reasons.some((r) => r.kind === 'friends_going' || r.kind === 'own_planned') });
+    }
+  }
+  const lines: string[] = [];
+  for (const [label, rows] of [['near you at its center', near], ['browsing it', browsing]] as const) {
+    const far = rows.filter((r) => r.walk > 20 && !r.plan).sort((a, b) => b.walk - a.walk);
+    lines.push(`${label}: #1 a median ${median(rows.map((r) => r.walk))} min walk, max ${Math.max(...rows.map((r) => r.walk))}; past 20 min with no plan there in ${far.length} of ${rows.length}`);
+    for (const r of far) lines.push(`  ${r.name.padEnd(26)} ${r.walk} min`);
+  }
+  return lines;
+}
+type Top = { name: string; walk: number; plan: boolean };
+
 async function main() {
   // A new account, one with friends, and one from the anonymous background.
   const handles = process.argv.slice(2).length ? process.argv.slice(2) : ['demo_new', 'demo_you', 'demo_bg0'];
@@ -150,6 +176,8 @@ async function main() {
     const members = [organizer.id, ...friendRows.map((f) => (f.requesterId === organizer.id ? f.addresseeId : f.requesterId))];
     console.log(`\nGroup votes by area (${handle} and 2 friends, Fri 10pm): areas past 15 min`);
     for (const line of await groupRows(members, new Date(TIMES[1][1]))) console.log(line);
+    console.log(`\nTop pick by area (${handle}, Fri 10pm)`);
+    for (const line of await topRows(organizer.id, new Date(TIMES[1][1]))) console.log(line);
     break;
   }
 }
