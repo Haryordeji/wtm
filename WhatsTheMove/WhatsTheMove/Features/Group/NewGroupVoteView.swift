@@ -58,7 +58,7 @@ struct NewGroupVoteView: View {
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel))
                         }
                     }
-                    .accessibilityLabel("Meet around, \(whereLabel)")
+                    // The section's header already says "Meet around".
                     .accessibilityHint("Choose where to meet")
                 } header: {
                     Text("Meet around")

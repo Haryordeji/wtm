@@ -15,6 +15,9 @@ struct CheckInCard: View {
     let done: () -> Void
 
     @State private var rating: Rating?
+    /// After rating, VoiceOver moves to the thanks, which says it's saved:
+    /// an announcement would be cut off as the buttons go.
+    @AccessibilityFocusState private var thanksFocused: Bool
     @State private var tags: Set<String> = []
     @State private var errorMessage: String?
 
@@ -23,6 +26,7 @@ struct CheckInCard: View {
             if rating == nil {
                 Text("How was \(checkIn.venue.name)?")
                     .font(.venueName(.headline))
+                    .accessibilityAddTraits(.isHeader)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: Space.s) { ratingButtons }
                     VStack(spacing: Space.s) { ratingButtons }
@@ -36,6 +40,7 @@ struct CheckInCard: View {
                 Text("Thanks. What was it like? (up to 5)")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($thanksFocused)
                 FlowLayout {
                     ForEach(venueTags) { tag in
                         Chip(title: tag.label, isSelected: tags.contains(tag.key)) {
@@ -77,8 +82,11 @@ struct CheckInCard: View {
             do {
                 try await APIClient.shared.send("PUT", "venues/\(checkIn.venue.id)/rating", body: ["value": value.rawValue, "surface": "lists"])
                 rating = value
-                // The buttons give way to the tags: say what happened.
-                AccessibilityNotification.Announcement("Saved: \(value.title)").post()
+                // Once the thanks is on screen: VoiceOver can't move to it before.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    thanksFocused = true
+                }
                 CheckInReminder.cancel(venueId: checkIn.venue.id)
                 session.noteChange()
             } catch {

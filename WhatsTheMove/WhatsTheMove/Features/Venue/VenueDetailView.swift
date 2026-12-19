@@ -312,8 +312,11 @@ struct VenueDetailView: View {
                 ActionTile(title: detail.viewer.rating?.title ?? "Been", systemImage: detail.viewer.rating?.symbol ?? "checkmark.circle", isOn: detail.viewer.rating != nil) {
                     showingRate = true
                 }
-                // It opens the rating, so it isn't read as a switch.
-                .accessibilityLabel(detail.viewer.rating.map { "Your rating, \($0.title)" } ?? "Been here? Rate it")
+                // It opens the rating, so it isn't read as a switch. The
+                // label starts with what the tile says, for Voice Control.
+                .accessibilityLabel(detail.viewer.rating.map { "\($0.title), your rating" } ?? "Been here? Rate it")
+                .accessibilityHint(detail.viewer.rating == nil ? "" : "Changes or removes your rating")
+                .accessibilityInputLabels([detail.viewer.rating?.title ?? "Been", "Rate it"])
                 .accessibilityRemoveTraits(.isSelected)
                 if !detail.viewer.planned {
                     ActionTile(title: "Directions", systemImage: "arrow.triangle.turn.up.right.diamond", isOn: false) {
@@ -655,6 +658,8 @@ private struct MapHeader: View {
         .padding(.top, Space.s)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Open \(venue.name) in Maps")
+        // What it says on it, for Voice Control.
+        .accessibilityInputLabels(["Maps", "Open in Maps"])
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { venue.openInMaps() }
     }

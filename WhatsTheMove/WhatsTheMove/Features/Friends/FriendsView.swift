@@ -324,6 +324,7 @@ struct PlanRow: View {
                         .buttonStyle(.primaryCompact)
                         .disabled(isWorking)
                         .accessibilityLabel("You're in with \(plan.owner.firstName)")
+                        .accessibilityInputLabels(["You're in", "Leave"])
                         .accessibilityAddTraits(.isSelected)
                         .accessibilityHint("Leaves this plan")
                     } else {
@@ -333,6 +334,7 @@ struct PlanRow: View {
                         .buttonStyle(.secondary)
                         .disabled(isWorking)
                         .accessibilityLabel("I'm in with \(plan.owner.firstName)")
+                        .accessibilityInputLabels(["I'm in"])
                         .accessibilityHint("Lets \(plan.owner.firstName) know you're coming")
                     }
                 }

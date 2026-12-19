@@ -14,6 +14,7 @@ struct TonightView: View {
     @Environment(Session.self) private var session
     @Environment(LocationService.self) private var location
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     /// "" means near me. A chosen neighborhood sticks until changed.
     @AppStorage("tonight.areaSlug") private var areaSlug = ""
@@ -54,6 +55,12 @@ struct TonightView: View {
     static let fallbackArea = "east-village"
 
     private var loadKey: String { "\(areaSlug)|\(vibe ?? "")|\(location.access)" }
+    private var voiceOverOn: Bool {
+        #if DEBUG
+        if DebugLaunch.voiceOver { return true }
+        #endif
+        return voiceOverEnabled
+    }
     private var isLoading: Bool { loadsInFlight > 0 }
     private var mapShown: Bool { showingMap && !(response?.items.isEmpty ?? true) }
     /// Pull to refresh shows the system's spinner over the same list, so the
@@ -259,20 +266,7 @@ struct TonightView: View {
                 }
                 .padding(.horizontal, -Space.l)
                 .sensoryFeedback(.selection, trigger: vibe)
-                // One stop for VoiceOver instead of one per chip, before the
-                // picks: swipe up or down to change the vibe.
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Vibe")
-                .accessibilityValue(vibes.first(where: { $0.key == vibe })?.label ?? "Anything")
-                .accessibilityAdjustableAction { direction in
-                    let keys: [String?] = [nil] + vibes.map(\.key)
-                    guard let index = keys.firstIndex(of: vibe) else { return }
-                    switch direction {
-                    case .increment: if index + 1 < keys.count { vibe = keys[index + 1] }
-                    case .decrement: if index > 0 { vibe = keys[index - 1] }
-                    @unknown default: break
-                    }
-                }
+                .modifier(VibeAdjustable(isOn: voiceOverOn, vibe: $vibe, keys: [nil] + vibes.map(\.key), value: vibes.first(where: { $0.key == vibe })?.label ?? "Anything"))
             }
         }
     }
@@ -445,9 +439,9 @@ struct TonightView: View {
                 PickCard(pick: pick, style: index == 0 ? .top : index < 5 ? .standard : .compact, showsWalk: showsWalk)
             }
             .buttonStyle(.plain)
-            // VoiceOver can save from the card's actions, and hears the card
-            // before its bookmark, which names the place (Voice Control
-            // users tap it by that name).
+            // VoiceOver saves from the card's actions, one stop per pick, so
+            // it doesn't hear the bookmark; Voice Control taps the bookmark
+            // by its place's name, and Switch Control reaches it after the card.
             .accessibilityValue(pick.viewer.saved ? "Saved" : "")
             .accessibilityAction(named: pick.viewer.saved ? "Remove from saved" : "Save") {
                 toggleSave(pick, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index)
@@ -456,6 +450,7 @@ struct TonightView: View {
             .overlay(alignment: .topTrailing) {
                 SaveButton(isSaved: pick.viewer.saved, placeName: pick.venue.name) { toggleSave(pick, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index) }
                     .padding(Space.s)
+                    .accessibilityHidden(voiceOverOn)
             }
             .accessibilityElement(children: .contain)
             .onAppear {
@@ -709,8 +704,45 @@ private struct PlanBanner: View {
             }
             .buttonStyle(SecondaryButtonStyle(fullWidth: typeSize.isAccessibilitySize))
             .accessibilityLabel("Directions to \(plan.venue.name)")
+            .accessibilityInputLabels(["Directions"])
         }
         .cardBackground()
+    }
+}
+
+// MARK: - Vibe for VoiceOver
+
+/// For VoiceOver, the vibe chips are one adjustable "Vibe" stop, so the picks
+/// aren't fourteen swipes away. Voice Control and Switch Control keep the
+/// chips, which they reach by name or by scanning.
+private struct VibeAdjustable: ViewModifier {
+    let isOn: Bool
+    @Binding var vibe: String?
+    let keys: [String?]
+    let value: String
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Vibe")
+                .accessibilityValue(value)
+                .accessibilityAdjustableAction { direction in
+                    guard let index = keys.firstIndex(of: vibe) else { return }
+                    switch direction {
+                    case .increment: if index + 1 < keys.count { vibe = keys[index + 1] }
+                    case .decrement: if index > 0 { vibe = keys[index - 1] }
+                    @unknown default: break
+                    }
+                }
+                // Without its own, a double-tap would land on whichever chip
+                // is under the row's middle. It does nothing, so it isn't
+                // read as a button.
+                .accessibilityAction {}
+                .accessibilityRemoveTraits(.isButton)
+        } else {
+            content
+        }
     }
 }
 

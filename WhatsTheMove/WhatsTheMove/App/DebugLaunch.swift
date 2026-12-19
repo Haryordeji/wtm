@@ -43,6 +43,9 @@ enum DebugLaunch {
     static var mapSwipe: Bool { defaults.bool(forKey: "wtmMapSwipe") }
     /// The map taps its own "Show all" three seconds in.
     static var showAll: Bool { defaults.bool(forKey: "wtmShowAll") }
+    /// Screens lay out for VoiceOver as if it were running (the simulator
+    /// can't run it), so -wtmAXDump reads what VoiceOver would.
+    static var voiceOver: Bool { defaults.bool(forKey: "wtmVoiceOver") }
     /// Tonight opens its first pick's page four seconds in and comes back
     /// three seconds later, as a person would (checks the map keeps its place).
     static var roundTrip: Bool { defaults.bool(forKey: "wtmRoundTrip") }

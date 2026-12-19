@@ -79,6 +79,10 @@ enum AccessibilityDump {
         var parts = ["[AX]", traitNames(element.accessibilityTraits), "\"\(element.accessibilityLabel ?? "")\""]
         if let value = element.accessibilityValue, !value.isEmpty { parts.append("value \"\(value)\"") }
         if let hint = element.accessibilityHint, !hint.isEmpty { parts.append("hint \"\(hint)\"") }
+        // What Voice Control answers to, when set apart from the label.
+        if let names = element.accessibilityUserInputLabels, !names.isEmpty, names != [element.accessibilityLabel ?? ""] {
+            parts.append("say [\(names.joined(separator: ", "))]")
+        }
         if let actions = element.accessibilityCustomActions, !actions.isEmpty {
             parts.append("actions [\(actions.map(\.name).joined(separator: ", "))]")
         }
