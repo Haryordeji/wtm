@@ -136,14 +136,15 @@ struct GroupVoteView: View {
         var parts: [String] = []
         if let area = pick.anchorLabel { parts.append("Around \(area)") }
         parts.append("\(pick.memberCount) \(pick.memberCount == 1 ? "person" : "people")")
-        if pick.status == .voting, !pick.waitingOn.isEmpty {
+        let otherWaiting = pick.otherWaitingCount ?? 0
+        if pick.status == .voting, !pick.waitingOn.isEmpty || otherWaiting > 0 {
             // Your own name reads as "you", listed first.
             var names = pick.waitingOn
             if let mine = pick.myName, let index = names.firstIndex(of: mine) {
                 names.remove(at: index)
                 names.insert("you", at: 0)
             }
-            parts.append("Waiting on \(Format.names(names))")
+            parts.append("Waiting on \(Format.names(names, others: otherWaiting))")
         }
         if !pick.creator.isMe { parts.append("Started by \(pick.creator.firstName)") }
         return parts.joined(separator: " · ")
@@ -274,17 +275,22 @@ private struct OptionCard: View {
                 ForEach(option.reasons.filter { $0.kind != "hours" }, id: \.self) { ReasonRow(reason: $0) }
             }
 
+            // Voters you can't see by name (not your friends) are a count:
+            // "Maya and 2 others", or "2 votes" when there are no names.
+            let voterText = option.voters.isEmpty
+                ? "\(option.voteCount) \(option.voteCount == 1 ? "vote" : "votes")"
+                : Format.names(option.voters, others: option.otherVoterCount ?? 0)
             HStack(spacing: Space.s) {
-                if option.voters.isEmpty {
+                if option.voteCount == 0 {
                     Text("No votes yet").font(.subheadline).foregroundStyle(.secondary)
                 } else {
-                    AvatarStack(names: option.voters, size: 22)
-                    Text(Format.names(option.voters)).font(.subheadline.weight(.medium))
+                    if !option.voters.isEmpty { AvatarStack(names: option.voters, size: 22) }
+                    Text(voterText).font(.subheadline.weight(.medium))
                 }
                 Spacer()
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(option.voters.isEmpty ? "No votes yet" : "\(option.voteCount) votes: \(Format.names(option.voters))")
+            .accessibilityLabel(option.voteCount == 0 ? "No votes yet" : "\(option.voteCount) \(option.voteCount == 1 ? "vote" : "votes"): \(voterText)")
 
             if isOpen {
                 HStack(spacing: Space.s) {

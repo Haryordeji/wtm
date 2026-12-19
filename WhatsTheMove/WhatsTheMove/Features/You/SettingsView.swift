@@ -51,6 +51,7 @@ struct SettingsView: View {
 
             Section {
                 Link("Place data © OpenStreetMap contributors", destination: AppConfig.attributionURL)
+                Link("Place categories in part © Foursquare Labs, Inc. (Apache 2.0)", destination: AppConfig.foursquareLicenseURL)
                 LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
             } header: {
                 Text("About")

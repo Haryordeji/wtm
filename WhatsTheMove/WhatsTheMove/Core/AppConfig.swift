@@ -27,6 +27,7 @@ enum AppConfig {
         apiBaseURL.appending(path: "p").appending(path: token)
     }
 
-    static let attribution = "Place data © OpenStreetMap contributors"
     static let attributionURL = URL(string: "https://www.openstreetmap.org/copyright")!
+    /// Venue categories come in part from Foursquare OS Places (D-029).
+    static let foursquareLicenseURL = URL(string: "https://www.apache.org/licenses/LICENSE-2.0")!
 }

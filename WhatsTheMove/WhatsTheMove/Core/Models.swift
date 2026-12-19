@@ -392,6 +392,8 @@ struct GroupPick: Codable, Hashable, Identifiable {
     let options: [GroupOption]
     let memberCount: Int
     let waitingOn: [String]
+    /// Members still to vote whom this viewer can't see by name (D-027).
+    let otherWaitingCount: Int?
     let myVoteOptionId: String?
     let myName: String?
 
@@ -416,7 +418,9 @@ struct GroupOption: Codable, Hashable, Identifiable {
     let hours: HoursStatus
     let reasons: [Reason]
     let voteCount: Int
+    /// Names this viewer may see; the rest of voteCount is otherVoterCount.
     let voters: [String]
+    let otherVoterCount: Int?
 }
 
 struct GroupPickResponse: Codable { let pick: GroupPick }
@@ -506,6 +510,19 @@ enum Format {
         case 2: return "\(people[0]) and \(people[1])"
         case 3: return "\(people[0]), \(people[1]) and \(people[2])"
         default: return "\(people[0]), \(people[1]) and \(people.count - 2) others"
+        }
+    }
+
+    /// Names plus people the viewer can't see by name: "Maya and 2 others",
+    /// or "3 people" when there are no names.
+    static func names(_ people: [String], others: Int) -> String {
+        guard others > 0 else { return names(people) }
+        switch people.count {
+        case 0: return others == 1 ? "1 person" : "\(others) people"
+        case 1: return "\(people[0]) and \(others) \(others == 1 ? "other" : "others")"
+        default:
+            let rest = people.count - 2 + others
+            return "\(people[0]), \(people[1]) and \(rest) \(rest == 1 ? "other" : "others")"
         }
     }
 }
