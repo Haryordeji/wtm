@@ -1,2 +1,4 @@
 .DS_Store
 repomix-output.txt
+# Xcode per-user state
+xcuserdata/
