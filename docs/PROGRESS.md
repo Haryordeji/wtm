@@ -10,7 +10,8 @@ Dated log, newest first. Write one entry for every session that changed anything
 - Verified: `npx tsc --noEmit`; `npm test` (78); `npm run smoke` (129); the QA reviewer's engine comparison (3,038 lists), API and race scripts; `npm run eval` before and after the group change on the same data, plus a sweep of thresholds; the iOS target build; simulator screenshots of each changed state in light, dark and the largest text size.
 - Not verified: anything needing a tap or drag (quick swipes through the map's cards, Undo on the map, pull to refresh), the map's "Couldn't refresh" state, VoiceOver reading the shortened card text, a real device, real users.
 - B-46 (partly): with a vibe chip, a place with nothing personal to say gets "Popular with people into wine" when enough people into that vibe love it. Same data, before and after: `demo_you` Wine 10 to 20% and Dancing 20 to 50%, `demo_new` Dancing 0 to 30%; every other row of `npm run eval` unchanged. A first version that gave the line to every place pushed it past the 40% rule and cost the pubs in a beer list the reason they were there for. The rest of B-46 needs more about each place (B-21, B-27).
-- Next: the map's first view (B-45), pins for VoiceOver (B-29), then the founder decisions (B-21 to B-25), which also unblock B-27 and the rest of B-46.
+- B-45 closed: the map opens on the picks within 20 minutes' walk plus the selected one (all ten when fewer than three are that close), so the nearby pins spread out; seen near you in the East Village and browsing Red Hook and Sunset Park. After a new area or vibe, the first selection isn't followed from the old list's view.
+- Next: pins for VoiceOver (B-29), then the founder decisions (B-21 to B-25), which also unblock B-27 and the rest of B-46.
 
 ## 2026-12-19 (night): Fourth and fifth review passes, skipped picks on the phone
 

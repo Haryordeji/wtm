@@ -46,6 +46,9 @@ struct TonightMap<Notice: View>: View {
     @State private var live = LiveCamera()
     @State private var frame = MapFrame()
     @State private var noticeHeight: CGFloat = 0
+    /// A new list was just framed: its first selection mustn't be followed
+    /// from the old list's view.
+    @State private var reframed = false
 
     private struct MapFrame: Equatable {
         var size = CGSize.zero
@@ -99,7 +102,9 @@ struct TonightMap<Notice: View>: View {
         }
         .animation(reduceMotion ? nil : .spring(duration: 0.3), value: selection)
         .onAppear {
-            selection = firstSelection
+            let first = firstSelection
+            position = startPosition(showing: first)
+            selection = first
             #if DEBUG
             debugZoomAndSwipe()
             #endif
@@ -111,7 +116,7 @@ struct TonightMap<Notice: View>: View {
                 selection = old
             } else if let new, let index = shown.firstIndex(where: { $0.id == new }) {
                 EventLogger.shared.impression(venueId: shown[index].venue.id, surface: .map, requestId: requestId, position: ranks[shown[index].venue.id] ?? index)
-                follow(shown[index], proxy: proxy)
+                if reframed { reframed = false } else { follow(shown[index], proxy: proxy) }
             }
         }
         .onChange(of: picks.map(\.id)) { old, new in
@@ -131,15 +136,32 @@ struct TonightMap<Notice: View>: View {
                 return
             }
             // A new area or vibe: frame the new picks and select the first.
+            if selection != new.first { reframed = true }
+            position = startPosition(showing: new.first)
             selection = new.first
-            position = .automatic
         }
+    }
+
+    /// The first view: the picks within a walk (and the selected one), so
+    /// the nearby pins spread out instead of piling up to fit one across the
+    /// river. The far ones are a swipe away, and swiping to one zooms out to
+    /// show it (`follow`). All of them when fewer than three are that close.
+    private func startPosition(showing id: String?) -> MapCameraPosition {
+        let near = shown.filter { $0.id == id || ($0.walkMinutes ?? .max) <= 20 }
+        guard near.count >= 3, near.count < shown.count, let first = near.first else { return .automatic }
+        var box = MKMapRect.null
+        for pick in near { box = box.union(MKMapRect(origin: MKMapPoint(pick.venue.coordinate), size: MKMapSize(width: 0, height: 0))) }
+        // Room for the pins' balloons and names, and never closer than about
+        // a kilometer across, so a tight cluster doesn't open at street level.
+        let least = 1000 * MKMapPointsPerMeterAtLatitude(first.venue.coordinate.latitude)
+        let dx = max(box.width * 0.15, (least - box.width) / 2), dy = max(box.height * 0.15, (least - box.height) / 2)
+        return .rect(box.insetBy(dx: -dx, dy: -dy))
     }
 
     /// Zoomed in, a swiped-to card's pin can be off screen or under the cards
     /// or controls: move the map, at the same zoom, so the pin sits in the
-    /// middle of the open part. Framing all the pins (the start, a new area)
-    /// shows them all already. Works from the camera as it is mid-move, so
+    /// middle of the open part. When every pin is framed (`.automatic`), it's
+    /// in view already. Works from the camera as it is mid-move, so
     /// quick swipes in a row each land on their pin.
     private func follow(_ pick: Pick, proxy: MapProxy) {
         guard position != .automatic, let camera = live.camera, frame.size != .zero else { return }

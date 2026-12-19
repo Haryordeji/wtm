@@ -22,7 +22,7 @@ Goal: every journey is first-party quality and honest about what it knows.
 - Six review passes (UX, QA, and an architecture review). The fourth and fifth had no must-fix findings, which met the exit; the sixth found one (tags outliving a removed rating) and it's fixed (`reviews/`).
 - Cold start: every pick says why (D-025), helped by Foursquare's open categories (D-029).
 - Area browsing stays in the area (D-028); group votes name only people you may see (D-027) and stay a short walk (D-036).
-- Carried into the backlog: the map's first view (B-45), pins for VoiceOver (B-29), reasons in a vibe-filtered list (B-46).
+- Carried into the backlog: pins for VoiceOver (B-29), reasons in a vibe-filtered list (B-46, partly done). The map's first view (B-45) is done.
 
 Exit (met): a ux-critic and qa-reviewer pass with no must-fix findings.
 
