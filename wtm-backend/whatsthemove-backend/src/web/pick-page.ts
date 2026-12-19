@@ -71,7 +71,7 @@ const page = (token: string) => `<!doctype html>
   <div id="options"></div>
   <p class="err" id="err" role="alert"></p>
   <p class="note" id="note">Tap a place to vote. You can change it until it's locked in.</p>
-  <footer>Place data © OpenStreetMap contributors</footer>
+  <footer>Place data © OpenStreetMap contributors. Categories in part © Foursquare Labs, Inc.</footer>
 </main>
 <script>
 (() => {

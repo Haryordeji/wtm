@@ -1,4 +1,5 @@
-// Builds prisma/data/nyc-venues.json from a raw OpenStreetMap (Overpass) export.
+// Builds prisma/data/nyc-venues.json from a raw OpenStreetMap (Overpass) export,
+// with categories and closures from Foursquare OS Places where they match.
 //
 // Usage (dev tool, not part of the server):
 //   npx ts-node --transpile-only prisma/build-venue-data.ts <venues.json> <areas.json>
@@ -120,6 +121,89 @@ function featuresFor(t: Record<string, string>, category: string): string[] {
   if (['screen', 'sports'].some((k) => t[k] === 'yes') || category === 'sports_bar') f.add('sports');
   return Array.from(f).sort();
 }
+
+// ---------------------------------------------------------------------------
+// Foursquare OS Places (© Foursquare Labs, Inc., Apache 2.0: see
+// data/FOURSQUARE-NOTICE.txt). data/fsq-places.json holds the high-confidence
+// matches to OSM venues (by name and distance) from the 2025-02-06 release:
+// Foursquare's labels and closure date, keyed by OSM id. Used for two things:
+// - a kind of bar where OSM only says "bar" (two thirds of venues), and
+// - dropping places Foursquare marks closed.
+// ---------------------------------------------------------------------------
+
+interface FoursquarePlace {
+  fsqId: string;
+  labels: string[];
+  closed: string | null;
+}
+
+// Foursquare label -> WTM category and features. Labels that say where or for
+// whom (Rooftop Bar, Gay Bar, Piano Bar) only add features. Lounge, Hotel Bar,
+// Whisky Bar, Sake Bar and Hookah Bar are applied too loosely in NYC to mean a
+// kind of bar, so they're left out, like every restaurant label.
+const FSQ_LABELS: Record<string, { category?: string; features?: string[] }> = {
+  'Dining and Drinking > Bar > Cocktail Bar': { category: 'cocktail_bar' },
+  'Dining and Drinking > Bar > Speakeasy': { category: 'cocktail_bar' },
+  'Dining and Drinking > Bar > Tiki Bar': { category: 'cocktail_bar' },
+  'Dining and Drinking > Bar > Wine Bar': { category: 'wine_bar' },
+  'Dining and Drinking > Bar > Champagne Bar': { category: 'wine_bar' },
+  'Dining and Drinking > Bar > Beer Bar': { category: 'beer_bar' },
+  'Dining and Drinking > Bar > Beer Garden': { category: 'beer_garden' },
+  'Dining and Drinking > Brewery': { category: 'brewery' },
+  'Dining and Drinking > Bar > Pub': { category: 'pub' },
+  'Dining and Drinking > Bar > Irish Pub': { category: 'pub' },
+  'Dining and Drinking > Restaurant > Gastropub': { category: 'pub' },
+  'Dining and Drinking > Bar > Dive Bar': { category: 'dive_bar' },
+  'Dining and Drinking > Bar > Sports Bar': { category: 'sports_bar' },
+  'Dining and Drinking > Bar > Karaoke Bar': { category: 'karaoke' },
+  'Arts and Entertainment > Karaoke Box': { category: 'karaoke' },
+  'Arts and Entertainment > Night Club': { category: 'nightclub' },
+  'Arts and Entertainment > Performing Arts Venue > Music Venue': { category: 'music_venue' },
+  'Arts and Entertainment > Performing Arts Venue > Music Venue > Jazz and Blues Venue': { category: 'music_venue' },
+  'Arts and Entertainment > Performing Arts Venue > Music Venue > Rock Club': { category: 'music_venue' },
+  'Dining and Drinking > Bar > Piano Bar': { features: ['live_music'] },
+  'Dining and Drinking > Bar > Gay Bar': { features: ['lgbtq'] },
+  'Dining and Drinking > Bar > Lesbian Bar': { features: ['lgbtq'] },
+  'Dining and Drinking > Bar > Rooftop Bar': { features: ['outdoor'] },
+  'Dining and Drinking > Bar > Beach Bar': { features: ['outdoor'] },
+  'Landmarks and Outdoors > Roof Deck': { features: ['outdoor'] },
+  'Arts and Entertainment > Salsa Club': { features: ['dancing'] },
+  'Arts and Entertainment > Country Dance Club': { features: ['dancing'] },
+  'Arts and Entertainment > Pool Hall': { features: ['games'] },
+  'Retail > Food and Beverage Retail > Beer Store': { features: ['beer'] },
+  'Retail > Food and Beverage Retail > Wine Store': { features: ['wine'] },
+};
+
+function loadFoursquare(): Map<string, FoursquarePlace> {
+  const file = path.join(__dirname, 'data', 'fsq-places.json');
+  if (!fs.existsSync(file)) return new Map();
+  return new Map(Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, FoursquarePlace>));
+}
+
+// The first label with a category, in Foursquare's order (its main label
+// comes first). Night Club counts only as the main label: as a second label
+// it's on ordinary bars too (Von, Whiskey Town).
+function foursquareCategory(place: FoursquarePlace | undefined): string | null {
+  for (const [i, label] of (place?.labels ?? []).entries()) {
+    const category = FSQ_LABELS[label]?.category;
+    if (!category || (category === 'nightclub' && i > 0)) continue;
+    return category;
+  }
+  return null;
+}
+
+const foursquareFeatures = (place: FoursquarePlace | undefined): string[] =>
+  (place?.labels ?? []).flatMap((label) => FSQ_LABELS[label]?.features ?? []);
+
+// The latest date a mapper confirmed the place in OSM, or ''.
+const osmCheckDate = (t: Record<string, string>): string =>
+  [t.check_date, t['check_date:opening_hours'], t['survey:date']].filter(Boolean).sort().pop() ?? '';
+
+// A coffee shop tagged as a bar (amenity=bar, cuisine=coffee_shop and a coffee
+// name, like Partners Coffee Roasters "24/7"). Bars that also serve coffee
+// (Cobra Club, Public Records) don't have coffee in the name.
+const isCoffeeShop = (t: Record<string, string>): boolean =>
+  /coffee_shop/.test(t.cuisine ?? '') && /\b(coffee|espresso|roasters?)\b/i.test(t.name ?? '');
 
 // ---------------------------------------------------------------------------
 // Opening hours -> weekly [open, close] minutes, Mon..Sun.
@@ -252,9 +336,23 @@ function main() {
     .filter((p): p is { name: string; lat: number; lng: number } =>
       Boolean(p.name) && p.lat !== undefined && p.lng !== undefined && !skip.has(p.name.toLowerCase()));
 
-  const stats = { input: elements.length, unnamed: 0, closed: 0, outside: 0, unresolved: 0, hoursParsed: 0, hoursUnparsed: 0 };
+  const foursquare = loadFoursquare();
+  const stats = {
+    input: elements.length,
+    unnamed: 0,
+    closed: 0,
+    coffeeShops: 0,
+    closedPerFoursquare: 0,
+    categoryFromFoursquare: 0,
+    outside: 0,
+    unresolved: 0,
+    hoursParsed: 0,
+    hoursUnparsed: 0,
+  };
   const seen = new Set<string>();
-  type Draft = VenueRecord & { boroughGuess: Borough | null };
+  // Dropped places still vote on their neighbors' borough below: a closure
+  // says nothing about where a postcode is.
+  type Draft = VenueRecord & { boroughGuess: Borough | null; drop: 'coffee_shop' | 'closed_per_foursquare' | null };
   const drafts: Draft[] = [];
 
   for (const el of elements) {
@@ -273,10 +371,21 @@ function main() {
     if (seen.has(sourceId)) continue;
     seen.add(sourceId);
 
-    const category = categorize(t);
+    const fsq = foursquare.get(sourceId);
+    // Closed per Foursquare, unless a mapper has confirmed it in OSM since.
+    const drop = isCoffeeShop(t)
+      ? 'coffee_shop'
+      : fsq?.closed && !(osmCheckDate(t) > fsq.closed)
+        ? 'closed_per_foursquare'
+        : null;
+    // OSM's specific categories are deliberate tags and stay. Foursquare only
+    // refines its catch-all "bar".
+    const osmCategory = categorize(t);
+    const category = osmCategory === 'bar' ? foursquareCategory(fsq) ?? 'bar' : osmCategory;
+    if (category !== osmCategory) stats.categoryFromFoursquare++;
     const weeklyHours = parseHours(t.opening_hours);
     if (t.opening_hours) weeklyHours ? stats.hoursParsed++ : stats.hoursUnparsed++;
-    const features = featuresFor(t, category);
+    const features = [...featuresFor(t, category), ...foursquareFeatures(fsq)];
     // Open at 2am on any night: a late-night place.
     if (weeklyHours && openAt2am(weeklyHours)) features.push('late_night');
 
@@ -303,6 +412,7 @@ function main() {
       phone,
       dataQuality: Math.round(dataQuality * 100) / 100,
       boroughGuess: boroughFromPostcode(t['addr:postcode']) ?? boroughFromCity(t['addr:city']),
+      drop,
     });
   }
 
@@ -335,7 +445,15 @@ function main() {
       const m = dist({ lat: d.latitude, lng: d.longitude }, h);
       if (m <= 1500 && (!best || m < best.m)) best = { name: h.name, m };
     }
-    const { boroughGuess, ...record } = d;
+    if (d.drop === 'coffee_shop') {
+      stats.coffeeShops++;
+      continue;
+    }
+    if (d.drop === 'closed_per_foursquare') {
+      stats.closedPerFoursquare++;
+      continue;
+    }
+    const { boroughGuess, drop, ...record } = d;
     const neighborhood = best ? NEIGHBORHOOD_ALIASES[best.name] ?? best.name : null;
     out.push({ ...record, borough, neighborhood });
   }

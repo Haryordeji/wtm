@@ -17,7 +17,7 @@ export interface Diversifiable {
 
 export function similarity(a: Diversifiable, b: Diversifiable): number {
   let sim = 0;
-  if (a.category === b.category && a.category !== DIVERSITY.GENERIC_CATEGORY) sim += DIVERSITY.SAME_CATEGORY;
+  if (a.category === b.category) sim += DIVERSITY.SAME_CATEGORY;
   if (a.neighborhood && a.neighborhood === b.neighborhood) sim += DIVERSITY.SAME_NEIGHBORHOOD;
   if (distanceMeters({ lat: a.lat, lng: a.lng }, { lat: b.lat, lng: b.lng }) < DIVERSITY.VERY_CLOSE_M) {
     sim += DIVERSITY.VERY_CLOSE;

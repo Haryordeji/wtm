@@ -89,7 +89,7 @@ export const getVenue = handler('Get venue', async (req: Request, res: Response)
       .filter((t) => t._count._all >= TAG_MIN_PEOPLE)
       .map((t) => ({ key: t.tag, label: VENUE_TAGS.find((x) => x.key === t.tag)?.label ?? t.tag, count: t._count._all }))
       .sort((a, b) => b.count - a.count),
-    attribution: 'Place data © OpenStreetMap contributors',
+    attribution: 'Place data © OpenStreetMap contributors. Categories in part © Foursquare Labs, Inc.',
   });
 });
 

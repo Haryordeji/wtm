@@ -149,15 +149,15 @@ export const VIBE_FILTER = {
 };
 
 // Diversity re-rank (maximal marginal relevance): 1 = pure score order.
-// "bar" is the generic category (most of the data), so two plain bars don't
-// count as the same kind of night.
+// Plain "bar" counts as a kind like any other. It used to be exempt, when it
+// was two thirds of the data; with Foursquare's categories (D-027) the
+// exemption pushed every labeled place below unlabeled bars.
 export const DIVERSITY = {
   LAMBDA: 0.85,
   SAME_CATEGORY: 0.5,
   SAME_NEIGHBORHOOD: 0.2,
   VERY_CLOSE_M: 150,
   VERY_CLOSE: 0.15,
-  GENERIC_CATEGORY: 'bar',
 };
 
 // A reason on most of a list says nothing about any one place: drop it from
