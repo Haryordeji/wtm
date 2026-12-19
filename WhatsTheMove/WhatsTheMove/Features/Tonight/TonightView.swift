@@ -24,11 +24,14 @@ struct TonightView: View {
     @State private var error: APIError?
     @State private var loadsInFlight = 0
     @State private var loadedAt: Date?
+    /// The area, vibe and location access the list was loaded for.
+    @State private var loadedKey: String?
     /// What you're committed to tonight, pinned at the top.
     @State private var myPlan: Plan?
     @State private var showingFavorites = false
     @State private var usedFallbackArea = false
-    @State private var showingMap = false
+    /// List or map: the last one chosen.
+    @AppStorage("tonight.showsMap") private var showingMap = false
     @State private var showingAreaPicker = false
     @State private var showingGroupVote = false
     @State private var checkIns: [CheckIn] = []
@@ -38,6 +41,7 @@ struct TonightView: View {
     @State private var hidden: HiddenPick?
     #if DEBUG
     @State private var debugHid = false
+    @State private var debugApplied = false
     #endif
     /// Undo didn't go through: the bar says so and offers it again.
     @State private var undoFailed = false
@@ -62,7 +66,7 @@ struct TonightView: View {
         NavigationStack(path: $path) {
             Group {
                 if showingMap, let response, !response.items.isEmpty {
-                    TonightMap(picks: response.items, requestId: response.requestId, ranks: servedRanks, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location", anchor: response.anchor.coordinate) { pick in
+                    TonightMap(picks: response.items, listKey: loadedKey ?? "", requestId: response.requestId, ranks: servedRanks, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location", anchor: response.anchor.coordinate) { pick in
                         path.append(pick.venue)
                     } notice: {
                         // Over a map, text stops growing where the map's other text does (D-033).
@@ -111,7 +115,14 @@ struct TonightView: View {
                     }
                 )
             }
-            .task(id: loadKey) { await load() }
+            // This also runs on coming back from a place: the list stays as
+            // it was, unless it's for another area or vibe, failed, or is
+            // over 15 minutes old. A new list there would move the map and
+            // lose a hidden pick's place.
+            .task(id: loadKey) {
+                if loadedKey == loadKey, error == nil, let loadedAt, Date().timeIntervalSince(loadedAt) < 15 * 60 { return }
+                await load()
+            }
             // Also when someone taps the "How was it?" reminder.
             .task(id: CheckInRequests.shared.count) { await loadCheckIns() }
             .task(id: session.changeCounter) { await loadPlan() }
@@ -129,14 +140,20 @@ struct TonightView: View {
             }
             #if DEBUG
             .onAppear {
+                // Once: this runs again each time a place's page closes.
+                guard !debugApplied else { return }
+                debugApplied = true
                 if DebugLaunch.tab == nil || DebugLaunch.tab == .tonight { debugVenueId = DebugLaunch.venueId }
-                showingMap = DebugLaunch.showsMap
+                // A scripted launch says list or map; a plain one keeps the last.
+                if DebugLaunch.showsMap || DebugLaunch.tab != nil { showingMap = DebugLaunch.showsMap }
                 showingGroupVote = DebugLaunch.sheet == "groupVote"
                 showingAreaPicker = DebugLaunch.sheet == "area"
                 if DebugLaunch.roundTrip {
                     Task {
                         try? await Task.sleep(for: .seconds(4))
-                        if let venue = response?.items.first?.venue { path.append(venue) }
+                        // The map's selected pick, as a person would tap its card.
+                        let rank = (DebugLaunch.mapPick ?? 1) - 1
+                        if let items = response?.items, items.indices.contains(rank) { path.append(items[rank].venue) }
                         try? await Task.sleep(for: .seconds(3))
                         if !path.isEmpty { path.removeLast() }
                     }
@@ -507,6 +524,7 @@ struct TonightView: View {
             let result: PicksResponse = try await APIClient.shared.get("recommendations", query: query, near: here, headers: SeenPicks.header())
             guard key == loadKey else { return }
             response = result
+            loadedKey = key
             servedRanks = Dictionary(result.items.enumerated().map { ($1.venue.id, $0) }, uniquingKeysWith: { first, _ in first })
             #if DEBUG
             // Hides a pick a moment after the list shows, as a real hide
