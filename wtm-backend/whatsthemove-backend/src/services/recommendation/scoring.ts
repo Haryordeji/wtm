@@ -236,6 +236,14 @@ function friendReasons(signals: FriendSignal[], weight: number): Reason[] {
   return reasons;
 }
 
+// The top pick always says why: if it has no reason, the better of the next
+// two that does moves up. On a vibe chip, a place with that vibe's tag says
+// why already: it's the chip you tapped.
+export function promoteTopReason<T extends { reasons: Reason[]; onChip?: boolean }>(ranked: T[]): void {
+  const i = ranked.findIndex((r) => r.reasons.length > 0 || !!r.onChip);
+  if (i > 0 && i < 3) ranked.unshift(...ranked.splice(i, 1));
+}
+
 // How many people vouch for a place: those who loved, liked or saved it,
 // net of those who rated it meh. Someone who saved it and then rated it meh
 // counts as a meh: the rating came from going.

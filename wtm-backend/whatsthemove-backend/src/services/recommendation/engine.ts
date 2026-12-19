@@ -15,7 +15,7 @@ import { categoryLabel, isValidCategory, Vibe, VIBE_KEYS, VIBE_PHRASES, VenueCat
 import { REASONS, RecommendationMode, SEARCH, SIMILAR, SOCIAL, TASTE, VIBE_FILTER } from '../../constants/recommendation';
 import { getViewerGraph, ViewerGraph } from '../social-graph.service';
 import { tasteAffinity, TasteVector, userTasteVector, venueFeatureKeys, venueTasteVector, WeightedVenue } from './taste';
-import { CandidateSignals, FriendSignal, hoursFit, netPeople, nightContext, NightPhase, openThisEvening, Reason, scoreCandidate, ScoringContext, ViewerVenueState } from './scoring';
+import { CandidateSignals, FriendSignal, hoursFit, netPeople, nightContext, NightPhase, openThisEvening, promoteTopReason, Reason, scoreCandidate, ScoringContext, ViewerVenueState } from './scoring';
 import { diversify } from './diversify';
 
 // ---------------------------------------------------------------------------
@@ -383,6 +383,8 @@ export async function recommend(input: RecommendInput): Promise<{
     neighborhood: string | null;
     lat: number;
     lng: number;
+    // On a vibe chip, tagged with that vibe (not there on its crowd's word).
+    onChip: boolean;
   }> = [];
 
   // Chips count every place open nearby, with or without a chip selected, so
@@ -450,9 +452,9 @@ export async function recommend(input: RecommendInput): Promise<{
     if (result.excluded && !input.venueIds) continue;
     if (input.vibe) result.score *= VIBE_FILTER.BASE + (1 - VIBE_FILTER.BASE) * Math.min(1, vibeEvidence);
     // On a chip list, say why a place with no such tag made it, when enough
-    // people into that vibe say so.
+    // people into that vibe say so: it's why the place is in this list.
     const crowdVouches = netPeople(a.vibeFans, a.vibeMehs) >= VIBE_FILTER.CROWD_REASON_MIN_PEOPLE;
-    if (vibeFromCrowd && crowdVouches && !result.reasons.some((r) => r.kind === 'taste')) {
+    if (vibeFromCrowd && crowdVouches) {
       result.reasons.push(crowdReason(input.vibe!));
       result.reasons.sort((x, y) => y.strength - x.strength);
     }
@@ -469,6 +471,7 @@ export async function recommend(input: RecommendInput): Promise<{
       neighborhood: v.neighborhood,
       lat: v.latitude,
       lng: v.longitude,
+      onChip: !!input.vibe && !vibeFromCrowd,
     });
   }
 
@@ -486,10 +489,7 @@ export async function recommend(input: RecommendInput): Promise<{
         }
       }
     }
-    // The top pick always says why: if it has no reason, the better of the
-    // next two that has one moves up.
-    const withReason = ranked.findIndex((r) => r.reasons.length > 0);
-    if (withReason > 0 && withReason < 3) ranked.unshift(...ranked.splice(withReason, 1));
+    promoteTopReason(ranked);
   }
 
   const people = (signals: FriendSignal[], kind: FriendSignal['kind']): PersonRef[] => {

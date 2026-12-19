@@ -9,6 +9,7 @@ import {
   netPeople,
   nightContext,
   openTonight,
+  promoteTopReason,
   scoreCandidate,
   ScoringContext,
 } from './scoring';
@@ -281,6 +282,23 @@ test('crowd: people vouching for a place, net of mehs', () => {
   // A save and then a meh from the same person counts as a meh.
   assert.equal(netPeople(['a', 'b', 'c', 'd'], new Set(['d'])), 2);
   assert.equal(netPeople([], new Set(['d', 'e'])), -2);
+});
+
+test('top pick: the best of the next two that says why moves up', () => {
+  const said = { text: 'Maya loved it' } as any;
+  const order = (items: Array<{ id: string; reasons: any[]; onChip?: boolean }>) => {
+    promoteTopReason(items);
+    return items.map((i) => i.id).join('');
+  };
+  assert.equal(order([{ id: 'a', reasons: [] }, { id: 'b', reasons: [said] }, { id: 'c', reasons: [said] }]), 'bac');
+  assert.equal(order([{ id: 'a', reasons: [] }, { id: 'b', reasons: [] }, { id: 'c', reasons: [said] }]), 'cab');
+  assert.equal(order([{ id: 'a', reasons: [said] }, { id: 'b', reasons: [said] }]), 'ab');
+  assert.equal(order([{ id: 'a', reasons: [] }, { id: 'b', reasons: [] }, { id: 'c', reasons: [] }, { id: 'd', reasons: [said] }]), 'abcd');
+  // On a chip, a place with that vibe's tag is why you tapped it: a place
+  // there on the crowd's word doesn't jump it, but one that's tagged can
+  // jump an untagged one.
+  assert.equal(order([{ id: 'a', reasons: [], onChip: true }, { id: 'b', reasons: [said] }]), 'ab');
+  assert.equal(order([{ id: 'a', reasons: [] }, { id: 'b', reasons: [], onChip: true }]), 'ba');
 });
 
 test('reasons: friends outrank facts', () => {
