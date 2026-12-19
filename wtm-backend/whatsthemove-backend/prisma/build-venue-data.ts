@@ -317,17 +317,49 @@ function minutesPast(rule: ParsedHours | null, midnight: number): number {
 const openAt2am = (hours: Array<Array<[number, number]>>) =>
   hours.some((day) => day.some(([s, e]) => (s <= 120 && 120 < e) || (s <= 1560 && 1560 < e)));
 
-// NYC bars stop serving by 4am, so a day with more than 20 hours open is a
-// typo in OSM ("18:00-16:00", "07:00-28:00") or a bar listed 24/7. "Hours
-// unknown" is honest; "Open till 4pm" at 4am is not.
+// NYC bars stop serving by 4am, so a day with more than 20 hours open, in one
+// stretch or in several, is a typo in OSM ("18:00-16:00", "07:00-28:00") or a
+// bar listed 24/7. So is a night that runs past 8am: after-hours clubs close
+// by 7 in today's data, and "18:00-11:00" was a bar meant to close at 11pm.
+// "Hours unknown" is honest; "Open till 11am" at 4am is not.
 const MAX_OPEN_MINUTES_A_DAY = 20 * 60;
-const isPlausible = (hours: Array<Array<[number, number]>>) =>
-  hours.every((day) => day.every(([s, e]) => e - s <= MAX_OPEN_MINUTES_A_DAY));
+const LATEST_CLOSE_MINUTE = 1440 + 8 * 60;
+export const isPlausible = (hours: Array<Array<[number, number]>>) =>
+  hours.every(
+    (day) =>
+      day.every(([s, e]) => s < e && e - s <= MAX_OPEN_MINUTES_A_DAY && e <= LATEST_CLOSE_MINUTE) &&
+      day.reduce((open, [s, e]) => open + (e - s), 0) <= MAX_OPEN_MINUTES_A_DAY
+  );
 
 // One place mapped twice (a point and a building, or an old and a new point):
 // the same name within the distance the seed uses to relink people's activity.
+// Names compare by their letters and digits in any script, without accents:
+// "Café Mogador" is "Cafe Mogador", "Tørst" isn't "Trst", and two places named
+// in Chinese don't both become "". A name with no letters or digits never matches.
 const DUPLICATE_MAX_METERS = 50;
-const nameKey = (name: string) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+export const nameKey = (name: string) => name.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+type DuplicateCandidate = Pick<VenueRecord, 'sourceId' | 'name' | 'latitude' | 'longitude' | 'dataQuality'>;
+
+// The records to drop: for each set of same-named places within 50 m, all but
+// the most complete (then the first by id).
+export function duplicates(records: DuplicateCandidate[]): Set<string> {
+  const keep = (a: DuplicateCandidate, b: DuplicateCandidate) => b.dataQuality - a.dataQuality || a.sourceId.localeCompare(b.sourceId);
+  const byName = new Map<string, DuplicateCandidate[]>();
+  for (const v of records) {
+    const key = nameKey(v.name);
+    if (key) byName.set(key, [...(byName.get(key) ?? []), v]);
+  }
+  const dropped = new Set<string>();
+  for (const group of byName.values()) {
+    group.sort(keep);
+    group.forEach((v, i) => {
+      const better = group.slice(0, i).find((w) => !dropped.has(w.sourceId) && dist({ lat: v.latitude, lng: v.longitude }, { lat: w.latitude, lng: w.longitude }) <= DUPLICATE_MAX_METERS);
+      if (better) dropped.add(v.sourceId);
+    });
+  }
+  return dropped;
+}
 
 // ---------------------------------------------------------------------------
 
@@ -533,19 +565,9 @@ function main() {
     out.push({ ...record, borough, neighborhood });
   }
 
-  // Duplicates: keep the most complete record (then the first by id); the
-  // seed deactivates the other and moves any activity to the one kept.
-  const keep = (a: VenueRecord, b: VenueRecord) => b.dataQuality - a.dataQuality || a.sourceId.localeCompare(b.sourceId);
-  const byName = new Map<string, VenueRecord[]>();
-  for (const v of out) byName.set(nameKey(v.name), [...(byName.get(nameKey(v.name)) ?? []), v]);
-  const duplicate = new Set<string>();
-  for (const group of byName.values()) {
-    group.sort(keep);
-    group.forEach((v, i) => {
-      const better = group.slice(0, i).find((w) => !duplicate.has(w.sourceId) && dist({ lat: v.latitude, lng: v.longitude }, { lat: w.latitude, lng: w.longitude }) <= DUPLICATE_MAX_METERS);
-      if (better) duplicate.add(v.sourceId);
-    });
-  }
+  // Duplicates: the seed deactivates the dropped record and moves any
+  // activity to the one kept.
+  const duplicate = duplicates(out);
   stats.duplicates = duplicate.size;
   out.splice(0, out.length, ...out.filter((v) => !duplicate.has(v.sourceId)));
 

@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseHours } from './build-venue-data';
+import { duplicates, isPlausible, nameKey, parseHours } from './build-venue-data';
 
 const MON = 0, THU = 3, FRI = 4, SAT = 5, SUN = 6;
 
@@ -63,4 +63,42 @@ test("a day's own early hours that run on from the night before stay", () => {
   // Open Sunday 8pm through Monday 5am, however the pieces are split.
   assert.equal(sundayNight[0], 1200);
   assert.equal(Math.max(...sundayNight, ...monday.map((m) => m + 1440)), 1740);
+});
+
+// The build's sanity checks (B-43).
+test('hours past 8am, or over 20 hours a day in any number of stretches, are not trusted', () => {
+  const week = (day: Array<[number, number]>) => Array.from({ length: 7 }, () => day);
+  assert.equal(isPlausible(week([[1080, 1500]])), true); // 6pm to 1am
+  assert.equal(isPlausible(week([[1320, 1860]])), true); // 10pm to 7am, an after-hours club
+  assert.equal(isPlausible(week([[1080, 2100]])), false); // "18:00-11:00": open till 11am
+  assert.equal(isPlausible(week([[0, 600], [660, 1440]])), false); // 23 hours in two stretches
+  assert.equal(isPlausible(week([[900, 900]])), false); // ends as it starts
+});
+
+test('names match across accents and case, not across scripts or symbols', () => {
+  assert.equal(nameKey('Café Mogador'), nameKey('CAFE MOGADOR'));
+  assert.notEqual(nameKey('Tørst'), nameKey('Trst'));
+  assert.notEqual(nameKey('酒吧'), nameKey('居酒屋'));
+  assert.equal(nameKey('🍺 🍺'), '');
+});
+
+test('only same-named places within 50 m merge, keeping the most complete', () => {
+  const at = (sourceId: string, name: string, metersNorth: number, dataQuality = 0.5) => ({
+    sourceId,
+    name,
+    latitude: 40.72 + metersNorth / 111_000,
+    longitude: -73.99,
+    dataQuality,
+  });
+  const dropped = duplicates([
+    at('a', 'Café Mogador', 0, 0.4),
+    at('b', 'Cafe Mogador', 20, 0.9), // the same place: b is more complete
+    at('c', '酒吧', 0),
+    at('d', '居酒屋', 10), // two places with names in Chinese
+    at('e', '🍺', 0),
+    at('f', '🍺', 5), // no letters or digits: never a match
+    at('g', 'Tørst', 0),
+    at('h', 'Tørst', 400), // same name, a block apart
+  ]);
+  assert.deepEqual([...dropped], ['a']);
 });
