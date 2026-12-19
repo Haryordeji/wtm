@@ -93,6 +93,7 @@ final class Session {
         KeychainStore.deleteToken()
         api.token = nil
         SeenPicks.clear()
+        EventLogger.shared.clear()
         me = nil
         phase = .signedOut
         UserDefaults.standard.removeObject(forKey: "tonight.areaSlug")

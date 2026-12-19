@@ -44,6 +44,14 @@ final class EventLogger {
         enqueue(["type": "directions", "surface": surface.rawValue])
     }
 
+    /// Signing out: nothing queued goes out later under the next account.
+    func clear() {
+        flushTask?.cancel()
+        flushTask = nil
+        queue.removeAll()
+        seenImpressions.removeAll()
+    }
+
     /// Sends what's queued now (going to the background, or a full queue).
     func flush() async {
         flushTask?.cancel()

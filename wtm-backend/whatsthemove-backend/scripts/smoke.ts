@@ -124,6 +124,9 @@ async function main() {
   expect(seen.status === 200 && order(seen) !== order(recs), 'skipped picks the phone reports rotate out');
   const junk = await call('GET', '/api/v1/recommendations?limit=20', you.token, undefined, { ...HERE, 'X-WTM-Seen': 'nope,1:2,:' });
   expect(junk.status === 200 && order(junk) === order(recs), 'a malformed seen header changes nothing');
+  // The most the app sends: 100 places (about 4 KB, under Node's 16 KB header limit).
+  const full = Array.from({ length: 100 }, (_, i) => `${shownIds[0].slice(0, -3)}${String(i).padStart(3, '0')}:7`).join(',');
+  expect((await call('GET', '/api/v1/recommendations', you.token, undefined, { ...HERE, 'X-WTM-Seen': full })).status === 200, 'a full seen header is accepted');
   const browse = await call('GET', '/api/v1/recommendations?area=williamsburg&mode=explore', you.token);
   expect(browse.json.anchor.label === 'Williamsburg' && browse.json.items.length > 0, 'browse an area without location');
   const away = await call('GET', '/api/v1/recommendations', you.token, undefined, { 'X-WTM-Location': '34.05,-118.24' });

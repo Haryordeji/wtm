@@ -252,6 +252,8 @@ export async function recommend(input: RecommendInput): Promise<{
   const userTaste = userTasteVector(viewer.vibes, viewerHistory);
   const dismissed = new Set(viewer.dismissals.map((d) => d.venueId));
   const viewerRatings = new Map(viewer.ratings.map((r) => [r.venueId, r.value]));
+  // Rated in the last week, from any screen: not a pick being skipped (D-035).
+  const ratedThisWeek = new Set(viewer.ratings.filter((r) => ageDays(r.updatedAt, at) <= 7).map((r) => r.venueId));
   const viewerSaves = new Set(viewer.saves.map((s) => s.venueId));
   const viewerPlans = new Set(viewer.plans.map((p) => p.venueId));
 
@@ -428,7 +430,7 @@ export async function recommend(input: RecommendInput): Promise<{
         popularity: Math.log1p(popRaw) / Math.log1p(popMax),
         popularPeople: a.fans.size,
         similar,
-        impressions7d: viewerState.saved || viewerState.planned ? 0 : input.seen?.get(v.id) ?? 0,
+        impressions7d: viewerState.saved || viewerState.planned || ratedThisWeek.has(v.id) ? 0 : input.seen?.get(v.id) ?? 0,
       },
       viewer: viewerState,
     });

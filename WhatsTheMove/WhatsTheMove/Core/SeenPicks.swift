@@ -3,7 +3,8 @@
 //  WhatsTheMove
 //
 //  Which Tonight picks this phone showed in the last week with nothing done
-//  about them, sent with each Tonight request so they rotate out gently. The
+//  about them, counted once a night, sent with each Tonight request so they
+//  rotate out gently over the week, not within an evening of reloads. The
 //  memory stays on the phone: places shown near someone say where they were,
 //  so the server uses it for that one list and keeps nothing (DECISIONS D-035).
 //
@@ -16,6 +17,13 @@ enum SeenPicks {
     private static let window: TimeInterval = 7 * 24 * 3600
     /// The server reads at most this many places (SEEN.MAX_PLACES).
     private static let maxPlaces = 100
+    /// A week of nights, and one to spare.
+    private static let maxNights = 8
+    private static let newYork: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+        return calendar
+    }()
 
     /// venueId -> when a list showed it (seconds since 1970), within the window.
     private static var shown: [String: [TimeInterval]] =
@@ -23,10 +31,19 @@ enum SeenPicks {
 
     // MARK: - Recording
 
-    /// A list showed this pick. The caller counts each list load once.
+    /// A list showed this pick. Once a night: reloads, a vibe or an area
+    /// change, Undo and relaunching all show the same evening's picks again.
     static func record(_ venueId: String) {
-        shown[venueId, default: []].append(Date().timeIntervalSince1970)
+        let now = Date()
+        if let last = shown[venueId]?.last, night(of: Date(timeIntervalSince1970: last)) == night(of: now) { return }
+        shown[venueId] = Array((shown[venueId, default: []] + [now.timeIntervalSince1970]).suffix(maxNights))
         save()
+    }
+
+    /// The night a moment belongs to: New York, 5am to 5am, as the server
+    /// counts nights for plans and votes.
+    private static func night(of date: Date) -> DateComponents {
+        newYork.dateComponents([.year, .month, .day], from: date.addingTimeInterval(-5 * 3600))
     }
 
     /// Opened, saved, shared or headed to: no longer a skipped pick.
@@ -43,11 +60,18 @@ enum SeenPicks {
 
     // MARK: - Sending
 
-    /// The X-WTM-Seen header: "venueId:count,...", most recently shown first.
+    /// The X-WTM-Seen header: "venueId:nights,...", most recently shown first.
+    /// Tonight's sightings count from tomorrow, so the list holds still while
+    /// someone is deciding.
     static func header() -> [String: String] {
         prune()
-        let pairs = newestFirst().prefix(maxPlaces).map { "\($0.key):\($0.value.count)" }
-        return pairs.isEmpty ? [:] : ["X-WTM-Seen": pairs.joined(separator: ",")]
+        let tonight = night(of: Date())
+        let pairs = newestFirst().compactMap { venueId, times -> String? in
+            let nights = times.filter { night(of: Date(timeIntervalSince1970: $0)) != tonight }.count
+            return nights > 0 ? "\(venueId):\(nights)" : nil
+        }
+        let sent = pairs.prefix(maxPlaces)
+        return sent.isEmpty ? [:] : ["X-WTM-Seen": sent.joined(separator: ",")]
     }
 
     // MARK: - Storage

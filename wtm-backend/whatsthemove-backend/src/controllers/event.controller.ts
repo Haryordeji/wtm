@@ -5,9 +5,9 @@
 // pick was on screen) and light actions (share, directions) with the
 // requestId and rank they came from; the server logs the actions it handles
 // itself (save, rate, dismiss, plan, open) with the requestId and rank the
-// app sends. `npm run quality` joins the two. No coordinates, ever. After
-// EVENTS.VENUE_DAYS an event forgets its place; rows older than
-// EVENTS.RETENTION_DAYS are deleted.
+// app sends. `npm run quality` joins the two. No coordinates and no places
+// (D-035): which places someone was shown says where they were. Rows older
+// than EVENTS.RETENTION_DAYS are deleted.
 
 import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';

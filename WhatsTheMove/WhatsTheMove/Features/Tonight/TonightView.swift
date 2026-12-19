@@ -89,10 +89,10 @@ struct TonightView: View {
                     position: servedRanks[venue.id],
                     preview: venue,
                     onViewerChange: { viewer in update(venueId: venue.id) { $0.viewer = viewer } },
-                    onHide: { hiddenVenue, wasSaved in
+                    onHide: { hiddenVenue, wasSaved, requestId, position in
                         removePick(hiddenVenue.id)
                         undoFailed = false
-                        hidden = HiddenPick(venue: hiddenVenue, wasSaved: wasSaved, requestId: response?.requestId, position: servedRanks[hiddenVenue.id])
+                        hidden = HiddenPick(venue: hiddenVenue, wasSaved: wasSaved, requestId: requestId, position: position)
                     }
                 )
             }

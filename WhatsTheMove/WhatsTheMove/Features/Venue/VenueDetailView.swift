@@ -23,7 +23,8 @@ struct VenueDetailView: View {
     var onViewerChange: ((ViewerState) -> Void)?
     /// Called after "Don't show me this" with whether it was saved, so the
     /// list can drop the card and offer an undo that restores everything.
-    var onHide: ((_ venue: Venue, _ wasSaved: Bool) -> Void)?
+    /// After a hide, with the list and rank it was logged with, for Undo.
+    var onHide: ((_ venue: Venue, _ wasSaved: Bool, _ requestId: String?, _ position: Int?) -> Void)?
 
     @Environment(Session.self) private var session
     @Environment(LocationService.self) private var location
@@ -559,6 +560,8 @@ struct VenueDetailView: View {
 
     private func dismissVenue(_ detail: VenueDetail, reason: DismissReason) {
         let wasSaved = detail.viewer.saved
+        // The list may reload meanwhile: Undo needs these, as logged.
+        let requestId = requestId, position = position
         Task {
             do {
                 try await APIClient.shared.send("PUT", "venues/\(venueId)/dismissal", body: ["reason": reason.rawValue, "surface": surface.rawValue, "requestId": requestId, "position": position])
@@ -570,7 +573,7 @@ struct VenueDetailView: View {
                 // Visible result: back to the list, without this place (the
                 // list offers Undo). Elsewhere, the page says it's hidden.
                 if let onHide {
-                    onHide(detail.venue, wasSaved)
+                    onHide(detail.venue, wasSaved, requestId, position)
                     dismiss()
                 }
             } catch {
