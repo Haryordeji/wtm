@@ -143,6 +143,7 @@ struct GroupVoteView: View {
                         OptionCard(
                             option: option,
                             isMyVote: pick.myVoteOptionId == option.id,
+                            viewerName: session.me?.firstName,
                             // Not marked as the pick once the organizer left it.
                             isWinner: pick.lockedVenueId == option.venue.id && pick.planEnded != true,
                             isOpen: pick.status == .voting,
@@ -359,6 +360,8 @@ struct GroupVoteView: View {
 private struct OptionCard: View {
     let option: GroupOption
     let isMyVote: Bool
+    /// Your first name, to show your own vote as "You".
+    let viewerName: String?
     let isWinner: Bool
     let isOpen: Bool
     let canSwap: Bool
@@ -389,15 +392,16 @@ private struct OptionCard: View {
             }
 
             // Voters you can't see by name (not your friends) are a count:
-            // "Maya and 2 others", or "2 votes" when there are no names.
+            // "Maya and 2 others", or "2 votes" when there are no names. Your
+            // own vote reads "You", first.
             let voterText = option.voters.isEmpty
                 ? "\(option.voteCount) \(option.voteCount == 1 ? "vote" : "votes")"
-                : Format.names(option.voters, others: option.otherVoterCount ?? 0)
+                : Format.names(voterNames(you: "You"), others: option.otherVoterCount ?? 0)
             HStack(spacing: Space.s) {
                 if option.voteCount == 0 {
                     Text(isOpen ? "No votes yet" : "No votes").font(.subheadline).foregroundStyle(Color.wtmSecondary)
                 } else {
-                    if !option.voters.isEmpty { AvatarStack(names: option.voters, size: 22) }
+                    if !option.voters.isEmpty { AvatarStack(names: voterNames(you: nil), size: 22) }
                     Text(voterText).font(.subheadline.weight(.medium))
                 }
                 Spacer()
@@ -431,13 +435,24 @@ private struct OptionCard: View {
         }
         .cardBackground()
         .overlay {
-            if isMyVote || isWinner {
+            // While voting, your choice; after, only the result ("You" in the
+            // voter line still says which was yours).
+            if (isOpen && isMyVote) || isWinner {
                 RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                     .strokeBorder(Color.wtmAccent, lineWidth: 2)
             }
         }
         .opacity(isWorking ? 0.6 : 1)
         .sensoryFeedback(.selection, trigger: isMyVote)
+    }
+
+    /// The named voters with you first: "You" in text (pass the label), your
+    /// initial in avatars (pass nil). The server names you like anyone else.
+    private func voterNames(you label: String?) -> [String] {
+        guard isMyVote, let me = viewerName, let index = option.voters.firstIndex(of: me) else { return option.voters }
+        var names = option.voters
+        names.remove(at: index)
+        return [label ?? me] + names
     }
 }
 
@@ -470,7 +485,7 @@ private struct LockedBanner: View {
                 // Nobody should head to a place the organizer left. The
                 // page's title already says "Plans changed".
                 Text(pick.creator.isMe
-                     ? "You locked in \(option.venue.name), then made other plans. Friends who open this vote see it's off."
+                     ? "You locked in \(option.venue.name), then changed plans. Friends who open this vote see it's off."
                      : "\(pick.creator.firstName) locked in \(option.venue.name), then changed plans. Check with them before you head out.")
                     .font(.subheadline)
                     .foregroundStyle(Color.wtmSecondary)
