@@ -222,10 +222,10 @@ struct VenueDetailView: View {
                 }
             } else if detail.openTonight == false {
                 // Don't offer a plan for a place that won't be open tonight.
+                // The hours line above and the week below say when it is open.
                 VStack(alignment: .leading, spacing: Space.xs) {
                     Label("Closed tonight", systemImage: "moon.zzz")
                         .font(.headline)
-                    HoursText(hours: detail.hours)
                     Text("Save it for another night.")
                         .font(.subheadline)
                         .foregroundStyle(Color.wtmSecondary)
