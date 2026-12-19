@@ -13,7 +13,9 @@ struct RateSheet: View {
     @Environment(\.dismiss) private var dismiss
     let venue: Venue
     let current: Rating?
-    let onChange: (Rating?) -> Void
+    /// The tags you gave last time, so rating again starts from them.
+    let currentTags: [String]
+    let onChange: (Rating?, [String]) -> Void
 
     @State private var rating: Rating?
     @State private var tags: Set<String> = []
@@ -87,7 +89,10 @@ struct RateSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .onAppear { rating = current }
+        .onAppear {
+            rating = current
+            tags = Set(currentTags)
+        }
     }
 
     private func save() {
@@ -97,11 +102,12 @@ struct RateSheet: View {
             defer { isWorking = false }
             do {
                 try await APIClient.shared.send("PUT", "venues/\(venue.id)/rating", body: ["value": rating.rawValue, "surface": "venue"])
-                if !tags.isEmpty {
+                // Unchanged tags aren't sent; cleared ones are, so they go.
+                if tags != Set(currentTags) {
                     try await APIClient.shared.send("PUT", "venues/\(venue.id)/tags", body: ["tags": Array(tags)])
                 }
                 CheckInReminder.cancel(venueId: venue.id)
-                onChange(rating)
+                onChange(rating, tags.sorted())
                 dismiss()
             } catch {
                 errorMessage = APIError.from(error).message
@@ -113,7 +119,7 @@ struct RateSheet: View {
         Task {
             do {
                 try await APIClient.shared.send("DELETE", "venues/\(venue.id)/rating")
-                onChange(nil)
+                onChange(nil, [])
                 dismiss()
             } catch {
                 errorMessage = APIError.from(error).message

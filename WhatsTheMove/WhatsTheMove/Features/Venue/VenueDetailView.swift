@@ -79,9 +79,10 @@ struct VenueDetailView: View {
         }
         .sheet(isPresented: $showingRate) {
             if let detail {
-                RateSheet(venue: detail.venue, current: detail.viewer.rating) { rating in
+                RateSheet(venue: detail.venue, current: detail.viewer.rating, currentTags: detail.viewer.tags ?? []) { rating, tags in
                     var viewer = detail.viewer
                     viewer.rating = rating
+                    viewer.tags = tags
                     if rating != nil { viewer.saved = false }
                     apply(viewer)
                 }

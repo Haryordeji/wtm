@@ -210,6 +210,8 @@ struct ViewerState: Codable, Hashable {
     var planned: Bool
     var dismissed: Bool?
     var planId: String?
+    /// Your own tags for this place; only the venue page sends them.
+    var tags: [String]?
 }
 
 /// One recommendation: a place, and why.

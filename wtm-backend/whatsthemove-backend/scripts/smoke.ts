@@ -159,6 +159,13 @@ async function main() {
   expect((await call('PUT', `/api/v1/venues/${vid}/rating`, you.token, { value: 'great' })).status === 400, 'bad rating -> 400');
   expect((await call('PUT', `/api/v1/venues/${vid}/tags`, you.token, { tags: ['talkable', 'no_cover'] })).status === 204, 'tag');
   expect((await call('PUT', `/api/v1/venues/${vid}/tags`, you.token, { tags: ['free_shots'] })).status === 400, 'unknown tag -> 400');
+  const tagged = await call('GET', `/api/v1/venues/${vid}`, you.token, undefined, HERE);
+  expect(JSON.stringify(tagged.json.viewer.tags) === '["no_cover","talkable"]', `the venue page returns your own tags (got ${JSON.stringify(tagged.json.viewer.tags)})`);
+  expect((await call('DELETE', `/api/v1/venues/${vid}/rating`, you.token)).status === 204, 'remove rating');
+  const unrated = await call('GET', `/api/v1/venues/${vid}`, you.token, undefined, HERE);
+  expect(unrated.json.viewer.rating === null && unrated.json.viewer.tags.length === 0, "removing a rating removes the tags said with it");
+  expect((await call('PUT', `/api/v1/venues/${vid}/rating`, you.token, { value: 'loved' })).status === 204, 'rate again');
+  expect((await call('PUT', `/api/v1/venues/${vid}/tags`, you.token, { tags: ['talkable', 'no_cover'] })).status === 204, 'tag again');
   expect((await call('PUT', `/api/v1/venues/${vid}/dismissal`, you.token, { reason: 'too_far' })).status === 204, 'dismiss');
   const after = await call('GET', '/api/v1/recommendations?limit=50', you.token, undefined, HERE);
   expect(!after.json.items.some((i: any) => i.venue.id === vid), 'dismissed place leaves your picks');
@@ -176,6 +183,8 @@ async function main() {
   const mayaLogin = await login('+15550000001');
   const mayaPlans = await call('GET', '/api/v1/plans', mayaLogin.token);
   expect(mayaPlans.json.plans.some((p: any) => p.id === plan.json.plan.id), 'a friend sees my plan');
+  const mayaView = await call('GET', `/api/v1/venues/${vid}`, mayaLogin.token, undefined, HERE);
+  expect(mayaView.status === 200 && mayaView.json.viewer.tags.length === 0, "a friend's venue page never carries my tags as theirs");
   const zoeLogin = await login('+15550000008');
   const zoePlans = await call('GET', '/api/v1/plans', zoeLogin.token);
   expect(!zoePlans.json.plans.some((p: any) => p.id === plan.json.plan.id), 'a non-friend does not see my plan');

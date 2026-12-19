@@ -68,9 +68,10 @@ export const getVenue = handler('Get venue', async (req: Request, res: Response)
   const blocked = Array.from(await getBlockedIds(userId));
 
   // The engine explains this one place exactly as it would in a list.
-  const [{ items }, tagRows, dismissal, myPlan] = await Promise.all([
+  const [{ items }, tagRows, myTags, dismissal, myPlan] = await Promise.all([
     recommend({ userId, mode: 'explore', anchor, venueIds: [id], at: now }),
     prisma.venueTag.groupBy({ by: ['tag'], where: { venueId: id, userId: { notIn: blocked } }, _count: { _all: true } }),
+    prisma.venueTag.findMany({ where: { venueId: id, userId }, select: { tag: true }, orderBy: { tag: 'asc' } }),
     prisma.dismissal.findUnique({ where: { userId_venueId: { userId, venueId: id } }, select: { reason: true } }),
     prisma.plan.findFirst({ where: { userId, venueId: id, expiresAt: { gt: now } }, select: { id: true } }),
   ]);
@@ -90,7 +91,13 @@ export const getVenue = handler('Get venue', async (req: Request, res: Response)
     walkMinutes: item?.walkMinutes ?? null,
     reasons: item?.reasons ?? [],
     social: item?.social ?? { going: [], loved: [], liked: [], saved: [], circleCount: null },
-    viewer: { ...(item?.viewer ?? { saved: false, rating: null, planned: false }), dismissed: dismissal !== null, planId: myPlan?.id ?? null },
+    // Your own tags, so rating again starts from what you said.
+    viewer: {
+      ...(item?.viewer ?? { saved: false, rating: null, planned: false }),
+      dismissed: dismissal !== null,
+      planId: myPlan?.id ?? null,
+      tags: myTags.map((t) => t.tag),
+    },
     tags: tagRows
       .filter((t) => t._count._all >= TAG_MIN_PEOPLE)
       .map((t) => ({ key: t.tag, label: VENUE_TAGS.find((x) => x.key === t.tag)?.label ?? t.tag, count: t._count._all }))
@@ -151,7 +158,12 @@ export const rateVenue = handler('Rate venue', async (req: Request, res: Respons
 export const unrateVenue = handler('Unrate venue', async (req: Request, res: Response) => {
   const userId = requireUserId(req);
   const venueId = paramId(req);
-  await prisma.rating.deleteMany({ where: { userId, venueId } });
+  // The tags were said with the rating ("What was it like?"), so they go with it.
+  await prisma.$transaction(async (tx) => {
+    await lockPerson(tx, userId);
+    await tx.rating.deleteMany({ where: { userId, venueId } });
+    await tx.venueTag.deleteMany({ where: { userId, venueId } });
+  });
   res.status(204).end();
 });
 
