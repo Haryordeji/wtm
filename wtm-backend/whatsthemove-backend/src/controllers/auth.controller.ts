@@ -30,11 +30,15 @@ export function ageOn(birthDate: Date, on: Date): number {
 
 // Throttles, in memory (single server, D-002): per phone number and IP, so
 // one account can't be guessed at from one place (keyed by both so that a
-// stranger guessing your number can't lock you out of your own connection),
+// stranger guessing your number can't lock you out of your own connection);
+// per phone number from anywhere, a looser cap, so guessing from many
+// addresses is bounded too (locking an owner out then takes 10 addresses);
 // and per IP, so many numbers can't be tried or signed up from one place.
 // Phone keys are always the normalized +1 form, so they're short and
-// "(212) 555-0100" and "2125550100" share one count.
+// "(212) 555-0100" and "2125550100" share one count. The real fix for both
+// guessing and lockouts is verification and reset (BACKLOG B-24).
 const loginPerPhone = new RateLimiter(10, 15 * 60 * 1000);
+const loginPerNumber = new RateLimiter(100, 60 * 60 * 1000);
 const loginPerIp = new RateLimiter(50, 15 * 60 * 1000);
 const registerPerIp = new RateLimiter(20, 60 * 60 * 1000);
 
@@ -100,7 +104,7 @@ export const login = handler('Login', async (req: Request, res: Response) => {
   const password = bodyString(req.body, 'password', { max: 128 })!;
   const phoneNumber = normalizePhone(phoneRaw);
   const phoneKey = phoneNumber ? `${phoneNumber}|${req.ip ?? 'unknown'}` : null;
-  if (phoneKey && !loginPerPhone.take(phoneKey)) tooManyAttempts();
+  if (phoneKey && (!loginPerPhone.take(phoneKey) || !loginPerNumber.take(phoneNumber!))) tooManyAttempts();
   const user = phoneNumber
     ? await prisma.user.findUnique({ where: { phoneNumber }, select: { id: true, passwordHash: true } })
     : null;

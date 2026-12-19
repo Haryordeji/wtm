@@ -7,7 +7,7 @@
 // themselves, the owner and their own friends; others are a count.
 
 import { Request, Response } from 'express';
-import prisma from '../utils/prisma.util';
+import prisma, { isMissingReference } from '../utils/prisma.util';
 import { endOfNight } from '../utils/hours.util';
 import { bodyString, fail, handler, isUuid, paramId, requireUserId } from '../utils/http.util';
 import { getBlockedIds, getFriendIds } from '../services/social-graph.service';
@@ -114,10 +114,16 @@ export const joinPlan = handler('Join plan', async (req: Request, res: Response)
   if (plan!.userId === userId) fail(400, 'OWN_PLAN', "It's your plan");
   const friends = await getFriendIds(userId);
   if (!friends.includes(plan!.userId)) fail(404, 'PLAN_NOT_FOUND', 'Plan not found');
-  await prisma.$transaction(async (tx) => {
-    await releaseTonight(tx, userId, now, id);
-    await tx.planJoin.createMany({ data: [{ planId: id, userId }], skipDuplicates: true });
-  });
+  try {
+    await prisma.$transaction(async (tx) => {
+      await releaseTonight(tx, userId, now, id);
+      await tx.planJoin.createMany({ data: [{ planId: id, userId }], skipDuplicates: true });
+    });
+  } catch (error) {
+    // The plan was cancelled while this was on its way.
+    if (isMissingReference(error)) fail(404, 'PLAN_NOT_FOUND', 'Plan not found');
+    throw error;
+  }
   logEvent(userId, { type: 'join', venueId: plan!.venueId });
   res.status(204).end();
 });

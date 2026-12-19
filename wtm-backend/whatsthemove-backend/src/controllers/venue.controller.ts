@@ -3,7 +3,7 @@
 
 import { Request, Response } from 'express';
 import { RatingValue } from '@prisma/client';
-import prisma from '../utils/prisma.util';
+import prisma, { lockPerson } from '../utils/prisma.util';
 import { bodyString, fail, handler, paramId, queryString, requestLocation, requireUserId } from '../utils/http.util';
 import { distanceMeters, walkMinutes } from '../utils/geo.util';
 import { hoursStatus } from '../utils/hours.util';
@@ -192,10 +192,12 @@ export const tagVenue = handler('Tag venue', async (req: Request, res: Response)
   }
   await requireVenue(venueId);
   const unique = Array.from(new Set(tags as string[]));
-  await prisma.$transaction([
-    prisma.venueTag.deleteMany({ where: { userId, venueId } }),
-    prisma.venueTag.createMany({ data: unique.map((tag) => ({ userId, venueId, tag })), skipDuplicates: true }),
-  ]);
+  // Taking turns per person: two saves at once leave one set, not both merged.
+  await prisma.$transaction(async (tx) => {
+    await lockPerson(tx, userId);
+    await tx.venueTag.deleteMany({ where: { userId, venueId } });
+    await tx.venueTag.createMany({ data: unique.map((tag) => ({ userId, venueId, tag })), skipDuplicates: true });
+  });
   res.status(204).end();
 });
 

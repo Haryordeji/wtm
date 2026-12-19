@@ -18,6 +18,7 @@
 
 import { randomBytes } from 'crypto';
 import { Request, Response } from 'express';
+import { Prisma } from '@prisma/client';
 import prisma from '../utils/prisma.util';
 import { endOfNight, hoursStatus } from '../utils/hours.util';
 import { distanceMeters, isInServiceArea } from '../utils/geo.util';
@@ -254,55 +255,79 @@ export const votePick = handler('Vote pick', async (req: Request, res: Response)
 });
 
 // Swap one option for the next best. Creator only, and only before votes land on it.
+//
+// Finding the next place is the slow part, so it runs outside the transaction:
+// a swap holds a database connection only for its short write. The write locks
+// the pick and checks nobody else swapped since the search (two quick taps, two
+// devices); if someone did, the search runs once more on the new options. With
+// the search inside the lock, a burst of swaps held every pooled connection
+// while the lock holder waited for one, stalling the whole API (QA, third pass).
+const swapsPerUser = new RateLimiter(20, 5 * 60 * 1000);
+const swapState = {
+  status: true,
+  expiresAt: true,
+  anchorLat: true,
+  anchorLng: true,
+  swappedVenueIds: true,
+  options: { select: { id: true, venueId: true }, orderBy: { position: 'asc' } },
+  members: { select: { userId: true, voteOptionId: true } },
+} as const;
+
 export const rerollPick = handler('Reroll pick', async (req: Request, res: Response) => {
   const { userId, pick, viewer } = await requireMemberPick(req);
   assertVoting(pick);
   if (pick.creatorId !== userId) fail(403, 'NOT_CREATOR', 'Only the organizer can change options');
+  if (!swapsPerUser.take(userId)) fail(429, 'RATE_LIMITED', 'Slow down a little');
   const optionId = req.body?.optionId;
   if (!pick.options.some((o) => o.id === optionId)) fail(400, 'INVALID_OPTION', 'Unknown option');
   const borough = await boroughOf(pick.anchorLabel);
 
-  // Swaps on one pick take turns (a row lock) and read the options after the
-  // last swap landed, so two quick taps can't both bring in the same place.
-  await prisma.$transaction(
-    async (tx) => {
-      await tx.$queryRaw`SELECT 1 FROM "group_picks" WHERE "id" = ${pick.id} FOR UPDATE`;
-      const row = await tx.groupPick.findUniqueOrThrow({
-        where: { id: pick.id },
-        select: {
-          status: true,
-          expiresAt: true,
-          anchorLat: true,
-          anchorLng: true,
-          swappedVenueIds: true,
-          options: { select: { id: true, venueId: true } },
-          members: { select: { userId: true, voteOptionId: true } },
-        },
-      });
-      // The anchor is cleared once a pick is over (retention job), so a pick
-      // without one isn't open for changes.
-      if (row.status !== 'voting' || row.expiresAt <= new Date() || row.anchorLat === null || row.anchorLng === null) {
-        fail(409, 'PICK_CLOSED', 'Voting is closed');
-      }
-      const option = row.options.find((o) => o.id === optionId)!;
-      if (row.members.some((m) => m.voteOptionId === option.id)) fail(409, 'HAS_VOTES', 'Someone already voted for this one');
-      const [next] = await groupOptions({
-        memberIds: row.members.filter((m) => m.userId).map((m) => m.userId!),
-        anchor: { lat: row.anchorLat!, lng: row.anchorLng! },
-        anchorLabel: pick.anchorLabel,
-        borough,
-        at: new Date(),
-        exclude: [...row.options.map((o) => o.venueId), ...row.swappedVenueIds],
-        count: 1,
-      });
-      if (!next) fail(422, 'NO_MORE_OPTIONS', 'No other good options around there');
-      await tx.groupPick.update({ where: { id: pick.id }, data: { swappedVenueIds: { push: option.venueId } } });
-      await tx.groupPickOption.update({ where: { id: option.id }, data: { venueId: next.venueId, reasons: next.reasons } });
-    },
-    { maxWait: 5000, timeout: 10000 }
-  );
-  const full = (await loadPick({ id: pick.id }))!;
-  res.json({ pick: await servePick(full, viewer) });
+  type State = Prisma.GroupPickGetPayload<{ select: typeof swapState }>;
+  const swappable = (row: State) => {
+    // The anchor is cleared once a pick is over (retention job), so a pick
+    // without one isn't open for changes.
+    if (row.status !== 'voting' || row.expiresAt <= new Date() || row.anchorLat === null || row.anchorLng === null) {
+      fail(409, 'PICK_CLOSED', 'Voting is closed');
+    }
+    const option = row.options.find((o) => o.id === optionId)!;
+    if (row.members.some((m) => m.voteOptionId === option.id)) fail(409, 'HAS_VOTES', 'Someone already voted for this one');
+    return option;
+  };
+  const fingerprint = (row: State) => [...row.options.map((o) => o.venueId), '|', ...row.swappedVenueIds].join();
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const before = await prisma.groupPick.findUniqueOrThrow({ where: { id: pick.id }, select: swapState });
+    swappable(before);
+    const [next] = await groupOptions({
+      memberIds: before.members.filter((m) => m.userId).map((m) => m.userId!),
+      anchor: { lat: before.anchorLat!, lng: before.anchorLng! },
+      anchorLabel: pick.anchorLabel,
+      borough,
+      at: new Date(),
+      exclude: [...before.options.map((o) => o.venueId), ...before.swappedVenueIds],
+      count: 1,
+    });
+    if (!next) fail(422, 'NO_MORE_OPTIONS', 'No other good options around there');
+    const swapped = await prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "group_picks" WHERE "id" = ${pick.id} FOR UPDATE`;
+        const now = await tx.groupPick.findUniqueOrThrow({ where: { id: pick.id }, select: swapState });
+        const option = swappable(now);
+        // Another swap landed after the search: its place may now be taken.
+        if (fingerprint(now) !== fingerprint(before)) return false;
+        await tx.groupPick.update({ where: { id: pick.id }, data: { swappedVenueIds: { push: option.venueId } } });
+        await tx.groupPickOption.update({ where: { id: option.id }, data: { venueId: next.venueId, reasons: next.reasons } });
+        return true;
+      },
+      { maxWait: 5000, timeout: 5000 }
+    );
+    if (swapped) {
+      const full = (await loadPick({ id: pick.id }))!;
+      res.json({ pick: await servePick(full, viewer) });
+      return;
+    }
+  }
+  fail(409, 'BUSY', 'Someone else is changing these options. Try again.');
 });
 
 // Lock the winner: it becomes the organizer's plan, replacing their other

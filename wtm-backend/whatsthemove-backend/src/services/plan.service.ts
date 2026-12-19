@@ -6,12 +6,16 @@
 // the organizer.
 
 import { Prisma } from '@prisma/client';
+import { lockPerson } from '../utils/prisma.util';
 
 type Tx = Prisma.TransactionClient;
 
 // Drops the person's live plans and joins, except a join on `keepPlanId`.
-// Dropping their own plan also drops friends' joins on it.
+// Dropping their own plan also drops friends' joins on it. Locks the person
+// first, so two of these at once take turns and the second sees the first's
+// plan: without it, two requests together both committed (QA, third pass).
 export async function releaseTonight(tx: Tx, userId: string, now: Date, keepPlanId?: string): Promise<void> {
+  await lockPerson(tx, userId);
   await tx.plan.deleteMany({ where: { userId, expiresAt: { gt: now } } });
   await tx.planJoin.deleteMany({
     where: { userId, plan: { expiresAt: { gt: now } }, ...(keepPlanId ? { planId: { not: keepPlanId } } : {}) },
