@@ -28,6 +28,8 @@ enum DebugLaunch {
     }
     static var venueId: String? { defaults.string(forKey: "wtmVenue") }
     static var pickId: String? { defaults.string(forKey: "wtmPick") }
+    /// The venue page opens scrolled to its end (its title in the bar).
+    static var scrolledToEnd: Bool { defaults.bool(forKey: "wtmScrolled") }
     /// groupVote, area, rate, report, settings
     static var sheet: String? { defaults.string(forKey: "wtmSheet") }
     static var showsMap: Bool { defaults.bool(forKey: "wtmMap") }

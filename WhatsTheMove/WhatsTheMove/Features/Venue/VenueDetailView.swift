@@ -47,6 +47,10 @@ struct VenueDetailView: View {
     /// Hiding a saved place asks first: it also leaves your saved places.
     @State private var pendingHide: DismissReason?
     @State private var reminderOffer: ReminderOffer?
+    /// The big name has scrolled under the bar: show it there instead.
+    @State private var titleInBar = false
+    /// Where the big name ends, in the scroll content.
+    @State private var nameBottom: CGFloat = .infinity
 
     var body: some View {
         Group {
@@ -61,6 +65,8 @@ struct VenueDetailView: View {
             }
         }
         .background(Color.wtmPage)
+        // Also the screen's name to VoiceOver and in the back button's menu.
+        .navigationTitle(detail?.venue.name ?? preview?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
         .task {
@@ -158,9 +164,9 @@ struct VenueDetailView: View {
                     Text(detail.venue.name)
                         .font(.system(.largeTitle, design: .serif).weight(.bold))
                         .fixedSize(horizontal: false, vertical: true)
-                    Text([detail.venue.kindAndPlace, Format.howFar(walk: detail.walkMinutes, meters: detail.distanceMeters)].compactMap { $0 }.joined(separator: " · "))
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.contentSpace)).maxY } action: { nameBottom = $0 }
+                    metaLine(detail)
                         .font(.subheadline)
-                        .foregroundStyle(Color.wtmSecondary)
                     HoursText(hours: detail.hours)
                 }
 
@@ -211,8 +217,36 @@ struct VenueDetailView: View {
             }
             .padding(.horizontal, Space.l)
             .padding(.bottom, Space.xxl)
+            .coordinateSpace(.named(Self.contentSpace))
+        }
+        .defaultScrollAnchor(Self.startAnchor)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > nameBottom
+        } action: { _, passed in
+            titleInBar = passed
         }
         .refreshable { await load() }
+    }
+
+    private static let contentSpace = "venueContent"
+
+    /// The top, except for screenshots of the page scrolled (`-wtmScrolled`).
+    private static var startAnchor: UnitPoint? {
+        #if DEBUG
+        return DebugLaunch.scrolledToEnd ? .bottom : nil
+        #else
+        return nil
+        #endif
+    }
+
+    /// "Wine bar · East Village · 6 min walk", the walk at full strength as on
+    /// the pick cards.
+    private func metaLine(_ detail: VenueDetail) -> Text {
+        let place = detail.venue.kindAndPlace
+        let base = Text(place).foregroundStyle(Color.wtmSecondary)
+        guard let walk = Format.howFar(walk: detail.walkMinutes, meters: detail.distanceMeters) else { return base }
+        let walkText = Text(walk).foregroundStyle(.primary)
+        return place.isEmpty ? walkText : base + Text(" · ").foregroundStyle(Color.wtmSecondary) + walkText
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -297,6 +331,15 @@ struct VenueDetailView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         if let detail {
+            // Empty until the big name scrolls away, then the name.
+            ToolbarItem(placement: .principal) {
+                Text(detail.venue.name)
+                    .font(Font.venueName(.headline))
+                    .lineLimit(1)
+                    .opacity(titleInBar ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.2), value: titleInBar)
+                    .accessibilityHidden(!titleInBar)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 ShareLink(item: Self.mapsURL(for: detail.venue), subject: Text(detail.venue.name), message: Text("\(detail.venue.name), \(detail.venue.kindAndPlace)")) {
                     Label("Share", systemImage: "square.and.arrow.up")
@@ -575,6 +618,7 @@ struct VenueDetailView: View {
 
 // MARK: - Pieces
 
+/// Where it is, at a glance. A tap opens the place in Apple Maps.
 private struct MapHeader: View {
     let venue: Venue
 
@@ -585,9 +629,25 @@ private struct MapHeader: View {
         }
         .mapStyle(.standard(pointsOfInterest: .excludingAll))
         .frame(height: 180)
+        .overlay(alignment: .bottomTrailing) {
+            Label("Maps", systemImage: "arrow.up.right")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, Space.s)
+                .padding(.vertical, Space.xs)
+                .background(.regularMaterial, in: Capsule())
+                .padding(Space.s)
+                // Over a fixed-height map: it stops growing (D-033).
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        }
         .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
+        .contentShape(.rect(cornerRadius: Radius.card, style: .continuous))
+        .onTapGesture { venue.openInMaps() }
         .padding(.top, Space.s)
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Map")
+        .accessibilityHint("Opens \(venue.name) in Maps")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { venue.openInMaps() }
     }
 }
 

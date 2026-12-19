@@ -2,7 +2,8 @@
 //  Directions.swift
 //  WhatsTheMove
 //
-//  Walking directions in Apple Maps, from any screen that shows a place.
+//  Apple Maps, from any screen that shows a place: walking directions, or
+//  the place itself.
 //
 
 import MapKit
@@ -12,5 +13,12 @@ extension Venue {
         let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
         item.name = name
         item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
+    }
+
+    /// The place on Apple Maps' own map, for a look around before deciding.
+    func openInMaps() {
+        let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
+        item.name = name
+        item.openInMaps()
     }
 }
