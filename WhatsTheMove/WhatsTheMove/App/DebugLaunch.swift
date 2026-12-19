@@ -35,6 +35,9 @@ enum DebugLaunch {
     static var showsMap: Bool { defaults.bool(forKey: "wtmMap") }
     /// The map opens on this pick (1 is the first) instead of the first.
     static var mapPick: Int? { defaults.object(forKey: "wtmMapPick") == nil ? nil : defaults.integer(forKey: "wtmMapPick") }
+    /// The map zooms in close on its first pin, then two seconds in swipes to
+    /// -wtmMapPick's card, as a person would (checks the camera follows).
+    static var mapZoom: Bool { defaults.bool(forKey: "wtmMapZoom") }
     /// Tonight hides its first pick (or the map's -wtmMapPick) two seconds in, with Undo (nothing is sent).
     static var showsHidden: Bool { defaults.bool(forKey: "wtmHidden") }
     /// Signed out: "signUp" or "signIn" opens that screen.

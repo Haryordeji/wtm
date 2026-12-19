@@ -19,6 +19,9 @@ struct PickCard: View {
     var showsWalk = true
     /// On the map: the pin's number, so card and pin read as one.
     var rank: Int?
+    /// On the map: as tall as the row's tallest card, so there's no gap above
+    /// a shorter one where a tap reaches neither the card nor the map.
+    var fillsHeight = false
 
     private var reasonLimit: Int {
         switch style {
@@ -58,6 +61,7 @@ struct PickCard: View {
                 }
             }
         }
+        .frame(maxHeight: fillsHeight ? .infinity : nil, alignment: .top)
         .cardBackground()
         .contentShape(.rect)
         .accessibilityElement(children: .combine)

@@ -51,6 +51,7 @@ struct TonightView: View {
 
     private var loadKey: String { "\(areaSlug)|\(vibe ?? "")|\(location.access)" }
     private var isLoading: Bool { loadsInFlight > 0 }
+    private var mapShown: Bool { showingMap && !(response?.items.isEmpty ?? true) }
     /// Pull to refresh shows the system's spinner over the same list, so the
     /// list stays at full strength and the header's spinner stays hidden.
     @State private var refreshing = false
@@ -62,6 +63,9 @@ struct TonightView: View {
                 if showingMap, let response, !response.items.isEmpty {
                     TonightMap(picks: response.items, requestId: response.requestId, ranks: servedRanks, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location") { pick in
                         path.append(pick.venue)
+                    } notice: {
+                        // Over a map, text stops growing where the map's other text does (D-033).
+                        undoBar.dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     }
                     // The same area and vibe controls as the list, over the map.
                     // Text over a map stops growing at the first accessibility
@@ -78,11 +82,10 @@ struct TonightView: View {
                     list
                 }
             }
-            // On the list and the map alike: Undo after hiding a place from its
-            // page. Over the map it stops growing where the map's other text
-            // does (D-033).
+            // Undo after hiding a place from its page. The map shows it just
+            // above its cards instead.
             .safeAreaInset(edge: .bottom) {
-                undoBar.dynamicTypeSize(...(showingMap ? DynamicTypeSize.accessibility1 : .accessibility5))
+                if !mapShown { undoBar }
             }
             .animation(reduceMotion ? nil : .spring(duration: 0.3), value: hidden?.venue.id)
             .navigationTitle("Tonight")

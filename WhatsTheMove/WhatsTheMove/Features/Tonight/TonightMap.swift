@@ -5,13 +5,14 @@
 //  The top ten picks on a map, numbered in the list's order, with their cards
 //  in a row along the bottom. Tapping a pin and swiping the cards select the
 //  same pick, so a pin hidden under its neighbors is still a swipe away. Tap a
-//  card to open the place.
+//  card to open the place. Zoomed in, the map follows the cards to pins off
+//  screen. A notice (Undo after a hide) floats just above the cards.
 //
 
 import SwiftUI
 import MapKit
 
-struct TonightMap: View {
+struct TonightMap<Notice: View>: View {
     let picks: [Pick]
     let requestId: String?
     /// Each pick's rank as served, for logging. After a hide the pins are
@@ -20,6 +21,17 @@ struct TonightMap: View {
     var showsUser: Bool
     var showsWalk = true
     let open: (Pick) -> Void
+    let notice: Notice
+
+    init(picks: [Pick], requestId: String?, ranks: [String: Int], showsUser: Bool, showsWalk: Bool = true, open: @escaping (Pick) -> Void, @ViewBuilder notice: () -> Notice) {
+        self.picks = picks
+        self.requestId = requestId
+        self.ranks = ranks
+        self.showsUser = showsUser
+        self.showsWalk = showsWalk
+        self.open = open
+        self.notice = notice()
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -28,8 +40,23 @@ struct TonightMap: View {
 
     @State private var selection: String?
     @State private var position: MapCameraPosition = .automatic
+    /// Where the camera settled last, and the map's size and covered edges,
+    /// for following the cards to pins off screen.
+    @State private var camera: MapCamera?
+    @State private var frame = MapFrame()
+
+    private struct MapFrame: Equatable {
+        var size = CGSize.zero
+        var insets = EdgeInsets()
+    }
 
     var body: some View {
+        MapReader { proxy in
+            map(proxy)
+        }
+    }
+
+    private func map(_ proxy: MapProxy) -> some View {
         Map(position: $position, selection: $selection) {
             if showsUser { UserAnnotation() }
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, pick in
@@ -38,6 +65,8 @@ struct TonightMap: View {
                     .tag(pick.id)
             }
         }
+        .onMapCameraChange(frequency: .onEnd) { camera = $0.camera }
+        .onGeometryChange(for: MapFrame.self) { MapFrame(size: $0.size, insets: $0.safeAreaInsets) } action: { frame = $0 }
         .mapStyle(.standard(pointsOfInterest: .excludingAll))
         .mapControls {
             if showsUser { MapUserLocationButton() }
@@ -47,10 +76,21 @@ struct TonightMap: View {
         // bigger, and would tuck under the area and vibe controls.
         .safeAreaPadding(.top, Space.xl)
         .safeAreaInset(edge: .bottom) {
-            if !shown.isEmpty { cards }
+            if !shown.isEmpty {
+                cards
+                    // Over the map rather than pushing the cards up while it shows.
+                    .overlay(alignment: .top) {
+                        notice.alignmentGuide(.top) { $0[.bottom] }
+                    }
+            }
         }
         .animation(reduceMotion ? nil : .spring(duration: 0.3), value: selection)
-        .onAppear { selection = firstSelection }
+        .onAppear {
+            selection = firstSelection
+            #if DEBUG
+            debugZoomAndSwipe()
+            #endif
+        }
         .onChange(of: selection) { old, new in
             // Tapping the map away from a pin clears MapKit's selection: keep
             // the cards on a pick.
@@ -58,6 +98,7 @@ struct TonightMap: View {
                 selection = old
             } else if let new, let index = shown.firstIndex(where: { $0.id == new }) {
                 EventLogger.shared.impression(venueId: shown[index].venue.id, surface: .map, requestId: requestId, position: ranks[shown[index].venue.id] ?? index)
+                follow(shown[index], proxy: proxy)
             }
         }
         .onChange(of: picks.map(\.id)) { old, new in
@@ -75,16 +116,53 @@ struct TonightMap: View {
         }
     }
 
+    /// Zoomed in, a swiped-to card's pin can be off screen or under the cards
+    /// or controls: move the map, at the same zoom, so the pin sits in the
+    /// middle of the open part. Framing all the pins (the start, a new area)
+    /// shows them all already.
+    private func follow(_ pick: Pick, proxy: MapProxy) {
+        guard position != .automatic, let camera, frame.size != .zero else { return }
+        let open = CGRect(
+            x: frame.insets.leading,
+            y: frame.insets.top,
+            width: frame.size.width - frame.insets.leading - frame.insets.trailing,
+            height: frame.size.height - frame.insets.top - frame.insets.bottom
+        )
+        // Room for the pin's balloon above its point, and off the sides.
+        let clear = open.inset(by: UIEdgeInsets(top: 56, left: Space.xl, bottom: Space.s, right: Space.xl))
+        if let point = proxy.convert(pick.venue.coordinate, to: .local), clear.contains(point) { return }
+        guard let middle = proxy.convert(CGPoint(x: open.midX, y: open.midY + 28), from: .local) else { return }
+        let pin = pick.venue.coordinate
+        let center = CLLocationCoordinate2D(
+            latitude: camera.centerCoordinate.latitude + pin.latitude - middle.latitude,
+            longitude: camera.centerCoordinate.longitude + pin.longitude - middle.longitude
+        )
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
+            position = .camera(MapCamera(centerCoordinate: center, distance: camera.distance, heading: camera.heading, pitch: camera.pitch))
+        }
+    }
+
+    #if DEBUG
+    private func debugZoomAndSwipe() {
+        guard DebugLaunch.mapZoom, let first = shown.first else { return }
+        position = .camera(MapCamera(centerCoordinate: first.venue.coordinate, distance: 600))
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if let rank = DebugLaunch.mapPick, shown.indices.contains(rank - 1) { selection = shown[rank - 1].id }
+        }
+    }
+    #endif
+
     /// A card per pin, a page each, centered, with its neighbors peeking in
-    /// so the row reads as swipeable. Each card keeps its own height, sitting
-    /// on the bottom edge, rather than stretching around empty space.
+    /// so the row reads as swipeable. Every card takes the tallest one's
+    /// height, so the row has no gap where a tap reaches nothing.
     private var cards: some View {
         ScrollView(.horizontal) {
-            HStack(alignment: .bottom, spacing: Space.s) {
+            HStack(spacing: Space.s) {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, pick in
                     Button { open(pick) } label: {
                         // Compact at accessibility sizes, so the cards leave room for the map.
-                        PickCard(pick: pick, style: typeSize.isAccessibilitySize ? .compact : .standard, showsWalk: showsWalk, rank: index + 1)
+                        PickCard(pick: pick, style: typeSize.isAccessibilitySize ? .compact : .standard, showsWalk: showsWalk, rank: index + 1, fillsHeight: true)
                     }
                     .buttonStyle(.plain)
                     .containerRelativeFrame(.horizontal)
@@ -105,7 +183,7 @@ struct TonightMap: View {
 
     private var firstSelection: String? {
         #if DEBUG
-        if let rank = DebugLaunch.mapPick, shown.indices.contains(rank - 1) { return shown[rank - 1].id }
+        if !DebugLaunch.mapZoom, let rank = DebugLaunch.mapPick, shown.indices.contains(rank - 1) { return shown[rank - 1].id }
         #endif
         return shown.first?.id
     }
