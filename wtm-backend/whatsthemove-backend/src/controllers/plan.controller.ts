@@ -92,7 +92,7 @@ export const createPlan = handler('Create plan', async (req: Request, res: Respo
     // this plan the moment the lock is released (D-026).
     return tx.plan.create({ data: { userId, venueId, startsAt, expiresAt, note }, select: planSelect });
   });
-  logEvent(userId, { type: 'plan', venueId, surface: req.body?.surface ?? null, requestId: req.body?.requestId ?? null, position: req.body?.position ?? null });
+  logEvent(userId, { type: 'plan', surface: req.body?.surface ?? null, requestId: req.body?.requestId ?? null, position: req.body?.position ?? null });
   res.status(201).json({ plan: serializePlan(plan, userId, new Set(), now) });
 });
 
@@ -125,7 +125,7 @@ export const joinPlan = handler('Join plan', async (req: Request, res: Response)
     if (isMissingReference(error)) fail(404, 'PLAN_NOT_FOUND', 'Plan not found');
     throw error;
   }
-  logEvent(userId, { type: 'join', venueId: plan!.venueId });
+  logEvent(userId, { type: 'join' });
   res.status(204).end();
 });
 

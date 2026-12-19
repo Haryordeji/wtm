@@ -4,7 +4,7 @@ import { endOfNight, formatClock, hoursStatus, nyClock, openBetween, WeeklyHours
 import { distanceMeters, isInServiceArea, walkMinutes } from './geo.util';
 import { ageOn, normalizePhone } from '../controllers/auth.controller';
 import { tonightNotice } from '../controllers/recommendation.controller';
-import { requestLocation } from './http.util';
+import { requestLocation, requestSeen } from './http.util';
 import type { Request } from 'express';
 
 // 2026-04-17 is a Friday. New York is UTC-4 in April (EDT).
@@ -109,6 +109,19 @@ test('requestLocation reads "lat,lng" from the header and nothing else', () => {
   for (const bad of [',', '40.7,', ',-73.9', '40.7', '40.7,-73.9,1', 'abc,def', '91,0']) {
     assert.throws(() => requestLocation(req(bad)), (e: { code?: string }) => e.code === 'INVALID_LOCATION', bad);
   }
+});
+
+test('requestSeen reads "venueId:count" pairs, ignoring anything malformed', () => {
+  const req = (header?: string) => ({ get: () => header }) as unknown as Request;
+  const a = '0b0f5c3e-8a7d-4a39-9a2c-1f7e2b3c4d5e';
+  const b = '1c1f5c3e-8a7d-4a39-9a2c-1f7e2b3c4d5e';
+  assert.deepEqual([...requestSeen(req(`${a}:3, ${b}:1`))], [[a, 3], [b, 1]]);
+  assert.equal(requestSeen(req(undefined)).size, 0);
+  // Bad ids, counts and shapes are dropped, never an error: the list matters more.
+  assert.deepEqual([...requestSeen(req(`nope:2,${a}:0,${a}:-1,${a}:1.5,${a},${b}:x,:4,${b}:2`))], [[b, 2]]);
+  assert.equal(requestSeen(req(`${a}:9999`)).get(a), 50);
+  const many = Array.from({ length: 150 }, (_, i) => `${a.slice(0, -3)}${String(i).padStart(3, '0')}:1`).join(',');
+  assert.equal(requestSeen(req(many)).size, 100);
 });
 
 test('distance and walking time', () => {

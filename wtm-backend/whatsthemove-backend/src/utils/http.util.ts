@@ -3,6 +3,7 @@
 
 import { NextFunction, Request, Response } from 'express';
 import { isValidLatLng, LatLng } from './geo.util';
+import { SEEN } from '../constants/recommendation';
 
 export class ApiError extends Error {
   constructor(
@@ -112,4 +113,23 @@ export function requestLocation(req: Request): LatLng | null {
     fail(400, 'INVALID_LOCATION', 'X-WTM-Location must be "lat,lng"');
   }
   return { lat: parts[0], lng: parts[1] };
+}
+
+/**
+ * How often the app showed each place lately with nothing done about it, from
+ * the X-WTM-Seen header ("venueId:count,..."), so skipped picks rotate out
+ * (D-035). The phone keeps this memory: places shown near someone say where
+ * they were, so it's used for this request only, never stored or logged.
+ * Best effort: anything malformed is ignored rather than failing the list.
+ */
+export function requestSeen(req: Request): Map<string, number> {
+  const seen = new Map<string, number>();
+  const raw = req.get('x-wtm-seen');
+  if (!raw) return seen;
+  for (const part of raw.split(',').slice(0, SEEN.MAX_PLACES)) {
+    const [id, n] = part.trim().split(':');
+    const count = Number(n);
+    if (isUuid(id) && Number.isInteger(count) && count > 0) seen.set(id, Math.min(count, SEEN.MAX_COUNT));
+  }
+  return seen;
 }

@@ -116,6 +116,14 @@ async function main() {
   expect(recs.json.items.every((i: any) => i.hours.state !== 'closed'), 'tonight never shows a closed place');
   expect(['live', 'ahead'].includes(recs.json.phase), 'tonight says whether the night is under way');
   expect((recs.json.phase === 'ahead') === (typeof recs.json.notice === 'string'), 'a list for later in the evening says so');
+  // Picks the phone says it kept showing with nothing done rotate out (D-035):
+  // the first ten lose up to 20%, so the next ones move up among them.
+  const shownIds: string[] = recs.json.items.slice(0, 10).map((i: any) => i.venue.id);
+  const seen = await call('GET', '/api/v1/recommendations?limit=20', you.token, undefined, { ...HERE, 'X-WTM-Seen': shownIds.map((id) => `${id}:50`).join(',') });
+  const order = (r: any) => r.json.items.map((i: any) => i.venue.id).join();
+  expect(seen.status === 200 && order(seen) !== order(recs), 'skipped picks the phone reports rotate out');
+  const junk = await call('GET', '/api/v1/recommendations?limit=20', you.token, undefined, { ...HERE, 'X-WTM-Seen': 'nope,1:2,:' });
+  expect(junk.status === 200 && order(junk) === order(recs), 'a malformed seen header changes nothing');
   const browse = await call('GET', '/api/v1/recommendations?area=williamsburg&mode=explore', you.token);
   expect(browse.json.anchor.label === 'Williamsburg' && browse.json.items.length > 0, 'browse an area without location');
   const away = await call('GET', '/api/v1/recommendations', you.token, undefined, { 'X-WTM-Location': '34.05,-118.24' });

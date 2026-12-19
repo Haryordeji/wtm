@@ -408,6 +408,8 @@ struct VenueDetailView: View {
             // surface and requestId tie this open to the list it came from (quality report).
             detail = try await APIClient.shared.get("venues/\(venueId)", query: ["surface": surface.rawValue, "requestId": requestId, "position": position.map(String.init)], near: here)
             error = nil
+            // Opened: not a pick being skipped any more (D-035).
+            SeenPicks.acted(on: venueId)
             myPlan = detail?.viewer.planned == true ? await PlanActions.current() : nil
         } catch is CancellationError {
         } catch {

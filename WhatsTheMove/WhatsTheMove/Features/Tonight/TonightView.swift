@@ -416,7 +416,8 @@ struct TonightView: View {
             usedFallbackArea = true
         }
         do {
-            let result: PicksResponse = try await APIClient.shared.get("recommendations", query: query, near: here)
+            // What this phone kept showing with nothing done, so it rotates out (D-035).
+            let result: PicksResponse = try await APIClient.shared.get("recommendations", query: query, near: here, headers: SeenPicks.header())
             response = result
             servedRanks = Dictionary(result.items.enumerated().map { ($1.venue.id, $0) }, uniquingKeysWith: { first, _ in first })
             #if DEBUG
@@ -459,6 +460,7 @@ struct TonightView: View {
     private func toggleSave(_ pick: Pick, surface: EventLogger.Surface, requestId: String?, position: Int) {
         let saving = !pick.viewer.saved
         update(venueId: pick.venue.id) { $0.viewer.saved = saving }
+        if saving { SeenPicks.acted(on: pick.venue.id) }
         Task {
             do {
                 try await APIClient.shared.send(saving ? "PUT" : "DELETE", "venues/\(pick.venue.id)/save", body: ["surface": surface.rawValue, "requestId": requestId, "position": position])

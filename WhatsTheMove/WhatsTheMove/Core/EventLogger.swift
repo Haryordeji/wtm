@@ -2,9 +2,11 @@
 //  EventLogger.swift
 //  WhatsTheMove
 //
-//  Logs which picks people saw, shared and got directions to, so recommendation
-//  quality can be measured by what people do next (DECISIONS D-016). Saves,
-//  ratings, plans and opens are logged by the server itself. No coordinates.
+//  Logs that picks were seen, shared and headed to, by rank and surface, so
+//  recommendation quality can be measured by what people do next (DECISIONS
+//  D-016). Saves, ratings, plans and opens are logged by the server itself.
+//  No coordinates and no places: which places someone was shown says where
+//  they were (D-035). Tonight's impressions also feed SeenPicks, on the phone.
 //
 
 import Foundation
@@ -26,17 +28,20 @@ final class EventLogger {
     func impression(venueId: String, surface: Surface, requestId: String?, position: Int) {
         // Once per list load is enough.
         guard seenImpressions.insert("\(requestId ?? "-"):\(venueId)").inserted else { return }
-        var event: [String: Any] = ["type": "impression", "venueId": venueId, "surface": surface.rawValue, "position": position]
+        if surface == .tonight || surface == .map { SeenPicks.record(venueId) }
+        var event: [String: Any] = ["type": "impression", "surface": surface.rawValue, "position": position]
         if let requestId { event["requestId"] = requestId }
         enqueue(event)
     }
 
     func share(venueId: String, surface: Surface) {
-        enqueue(["type": "share", "venueId": venueId, "surface": surface.rawValue])
+        SeenPicks.acted(on: venueId)
+        enqueue(["type": "share", "surface": surface.rawValue])
     }
 
     func directions(venueId: String, surface: Surface) {
-        enqueue(["type": "directions", "venueId": venueId, "surface": surface.rawValue])
+        SeenPicks.acted(on: venueId)
+        enqueue(["type": "directions", "surface": surface.rawValue])
     }
 
     /// Sends what's queued now (going to the background, or a full queue).

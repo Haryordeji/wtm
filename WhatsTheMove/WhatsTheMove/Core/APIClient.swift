@@ -77,8 +77,8 @@ final class APIClient {
 
     // MARK: - Public
 
-    func get<T: Decodable>(_ path: String, query: [String: String?] = [:], near location: CLLocationCoordinate2D? = nil) async throws -> T {
-        let data = try await perform("GET", path, query: query, body: nil, location: location)
+    func get<T: Decodable>(_ path: String, query: [String: String?] = [:], near location: CLLocationCoordinate2D? = nil, headers: [String: String] = [:]) async throws -> T {
+        let data = try await perform("GET", path, query: query, body: nil, location: location, headers: headers)
         return try decode(data)
     }
 
@@ -113,7 +113,7 @@ final class APIClient {
         }
     }
 
-    private func perform(_ method: String, _ path: String, query: [String: String?], body: JSONBody?, location: CLLocationCoordinate2D?) async throws -> Data {
+    private func perform(_ method: String, _ path: String, query: [String: String?], body: JSONBody?, location: CLLocationCoordinate2D?, headers: [String: String] = [:]) async throws -> Data {
         var url = AppConfig.apiBaseURL.appending(path: "api").appending(path: "v1")
         for part in path.split(separator: "/") { url.append(path: String(part)) }
         if !query.isEmpty {
@@ -131,6 +131,7 @@ final class APIClient {
             let value = String(format: "%.3f,%.3f", location.latitude, location.longitude)
             request.setValue(value, forHTTPHeaderField: "X-WTM-Location")
         }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let clean = body.compactMapValues { $0.flatMap(Self.unwrap) }

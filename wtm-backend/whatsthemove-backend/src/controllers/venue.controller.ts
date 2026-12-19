@@ -78,7 +78,7 @@ export const getVenue = handler('Get venue', async (req: Request, res: Response)
   const v = venue!;
 
   const position = Number(queryString(req, 'position') ?? NaN); // validated by logEvent
-  logEvent(userId, { type: 'open', venueId: id, surface: queryString(req, 'surface'), requestId: queryString(req, 'requestId'), position });
+  logEvent(userId, { type: 'open', surface: queryString(req, 'surface'), requestId: queryString(req, 'requestId'), position });
 
   res.json({
     venue: { ...venueSummary(v), borough: v.borough, website: v.website, phone: v.phone, features: v.features },
@@ -115,7 +115,7 @@ export const saveVenue = handler('Save venue', async (req: Request, res: Respons
   // ON CONFLICT DO NOTHING: a double tap is a no-op. (An upsert with an empty
   // update reads then inserts, so two at once failed on the unique index.)
   await prisma.save.createMany({ data: [{ userId, venueId }], skipDuplicates: true });
-  logEvent(userId, { type: 'save', venueId, ...actionContext(req.body) });
+  logEvent(userId, { type: 'save', ...actionContext(req.body) });
   res.status(204).end();
 });
 
@@ -123,7 +123,7 @@ export const unsaveVenue = handler('Unsave venue', async (req: Request, res: Res
   const userId = requireUserId(req);
   const venueId = paramId(req);
   await prisma.save.deleteMany({ where: { userId, venueId } });
-  logEvent(userId, { type: 'unsave', venueId, ...actionContext(req.body) });
+  logEvent(userId, { type: 'unsave', ...actionContext(req.body) });
   res.status(204).end();
 });
 
@@ -143,7 +143,7 @@ export const rateVenue = handler('Rate venue', async (req: Request, res: Respons
     prisma.save.deleteMany({ where: { userId, venueId } }),
     prisma.dismissal.deleteMany({ where: { userId, venueId } }),
   ]);
-  logEvent(userId, { type: 'rate', venueId, ...actionContext(req.body) });
+  logEvent(userId, { type: 'rate', ...actionContext(req.body) });
   res.status(204).end();
 });
 
@@ -172,7 +172,7 @@ export const dismissVenue = handler('Dismiss venue', async (req: Request, res: R
     prisma.save.deleteMany({ where: { userId, venueId } }),
     ...(reason === 'closed' ? [prisma.venueReport.create({ data: { userId, venueId, kind: 'closed' } })] : []),
   ]);
-  logEvent(userId, { type: 'dismiss', venueId, ...actionContext(req.body) });
+  logEvent(userId, { type: 'dismiss', ...actionContext(req.body) });
   res.status(204).end();
 });
 

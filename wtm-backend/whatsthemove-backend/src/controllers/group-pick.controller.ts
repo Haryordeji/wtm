@@ -363,7 +363,7 @@ export const lockPick = handler('Lock pick', async (req: Request, res: Response)
     await releaseTonight(tx, userId, now);
     await tx.plan.create({ data: { userId, venueId: option.venue.id, startsAt: now, expiresAt: endOfNight(now), note: pick.title } });
   });
-  logEvent(userId, { type: 'plan', venueId: option.venue.id, surface: 'tonight' });
+  logEvent(userId, { type: 'plan', surface: 'tonight' });
   const full = (await loadPick({ id: pick.id }))!;
   res.json({ pick: await servePick(full, viewer) });
 });

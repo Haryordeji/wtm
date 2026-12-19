@@ -76,6 +76,9 @@ export interface RecommendInput {
   // its edges, in its borough: a circle around Williamsburg or Dumbo
   // otherwise reaches across the East River into Manhattan.
   area?: { borough: string | null } | null;
+  // How many times the app showed each place in the last 7 days with nothing
+  // done about it, from the phone (D-035). Never stored or logged.
+  seen?: ReadonlyMap<string, number>;
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +257,7 @@ export async function recommend(input: RecommendInput): Promise<{
 
   // 3. Engagement with the candidates from people whose activity is visible.
   //    Blocked people never count, not even in anonymous aggregates.
-  const [ratingRows, saveRows, planRows, impressionRows, engagedRows] = await Promise.all([
+  const [ratingRows, saveRows, planRows] = await Promise.all([
     prisma.rating.findMany({
       where: { venueId: { in: candidateIds }, userId: { not: userId }, user: { activityVisibility: 'friends' } },
       select: { userId: true, venueId: true, value: true, updatedAt: true, user: { select: { firstName: true, vibes: true } } },
@@ -268,19 +271,7 @@ export async function recommend(input: RecommendInput): Promise<{
       where: { venueId: { in: candidateIds }, userId: { in: graph.friendIds }, expiresAt: { gt: at } },
       select: { userId: true, venueId: true, user: { select: { firstName: true } } },
     }),
-    prisma.event.groupBy({
-      by: ['venueId'],
-      where: { userId, type: 'impression', venueId: { in: candidateIds }, createdAt: { gt: new Date(at.getTime() - 7 * DAY_MS) } },
-      _count: { _all: true },
-    }),
-    prisma.event.findMany({
-      where: { userId, type: { in: ['open', 'save', 'plan', 'rate', 'share', 'directions'] }, venueId: { in: candidateIds }, createdAt: { gt: new Date(at.getTime() - 7 * DAY_MS) } },
-      select: { venueId: true },
-      distinct: ['venueId'],
-    }),
   ]);
-  const engagedRecently = new Set(engagedRows.map((r) => r.venueId));
-  const impressions = new Map(impressionRows.map((r) => [r.venueId as string, r._count._all]));
 
   // Per-venue aggregates.
   interface Agg {
@@ -437,7 +428,7 @@ export async function recommend(input: RecommendInput): Promise<{
         popularity: Math.log1p(popRaw) / Math.log1p(popMax),
         popularPeople: a.fans.size,
         similar,
-        impressions7d: engagedRecently.has(v.id) || viewerState.saved || viewerState.planned ? 0 : impressions.get(v.id) ?? 0,
+        impressions7d: viewerState.saved || viewerState.planned ? 0 : input.seen?.get(v.id) ?? 0,
       },
       viewer: viewerState,
     });

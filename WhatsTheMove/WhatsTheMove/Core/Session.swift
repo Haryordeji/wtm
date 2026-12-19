@@ -92,6 +92,7 @@ final class Session {
     func signOut() {
         KeychainStore.deleteToken()
         api.token = nil
+        SeenPicks.clear()
         me = nil
         phase = .signedOut
         UserDefaults.standard.removeObject(forKey: "tonight.areaSlug")

@@ -115,7 +115,6 @@ async function relinkVenue(fromId: string, toId: string): Promise<number> {
     prisma.groupPick.updateMany({ where: { lockedVenueId: fromId }, data: { lockedVenueId: toId } }),
     prisma.$executeRaw`UPDATE "group_picks" SET "swapped_venue_ids" = array_replace("swapped_venue_ids", ${fromId}, ${toId})
       WHERE ${fromId} = ANY("swapped_venue_ids")`,
-    prisma.event.updateMany({ where: { venueId: fromId }, data: { venueId: toId } }),
   ]);
   return results.reduce<number>((n, r) => n + (typeof r === 'number' ? r : r.count), 0);
 }

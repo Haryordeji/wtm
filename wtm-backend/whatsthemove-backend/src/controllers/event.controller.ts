@@ -17,9 +17,10 @@ import { EVENTS } from '../constants/recommendation';
 
 type EventType = (typeof EVENTS.TYPES)[number];
 
+// No place: the places someone was shown or acted on say roughly where they
+// were, and nothing needs them (D-035). The app may still send venueId.
 interface EventInput {
   type: string;
-  venueId?: string | null;
   surface?: string | null;
   requestId?: string | null;
   position?: number | null;
@@ -28,7 +29,6 @@ interface EventInput {
 function clean(e: EventInput) {
   return {
     type: e.type,
-    venueId: isUuid(e.venueId) ? e.venueId : null,
     surface: e.surface && (EVENTS.SURFACES as readonly string[]).includes(e.surface) ? e.surface : null,
     requestId: isUuid(e.requestId) ? e.requestId : null,
     position: typeof e.position === 'number' && Number.isInteger(e.position) && e.position >= 0 && e.position < 1000 ? e.position : null,
@@ -73,8 +73,6 @@ export function logServed(userId: string, requestId: string, list: ServedListInp
 }
 
 export async function pruneOldEvents() {
-  const forget = new Date(Date.now() - EVENTS.VENUE_DAYS * 86_400_000);
-  await prisma.event.updateMany({ where: { createdAt: { lt: forget }, venueId: { not: null } }, data: { venueId: null } });
   const cutoff = new Date(Date.now() - EVENTS.RETENTION_DAYS * 86_400_000);
   const { count } = await prisma.event.deleteMany({ where: { createdAt: { lt: cutoff } } });
   const lists = await prisma.servedList.deleteMany({ where: { createdAt: { lt: cutoff } } });

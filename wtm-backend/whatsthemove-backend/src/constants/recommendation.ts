@@ -185,8 +185,11 @@ export const EVENTS = {
   SURFACES: ['tonight', 'map', 'explore', 'friends', 'venue', 'search', 'profile', 'onboarding', 'lists', 'group'] as const,
   MAX_BATCH: 100,
   RETENTION_DAYS: 90,
-  // After a week an event forgets its place (D-031): the engine looks back 7
-  // days to stop repeating picks you skipped, and the places someone was
-  // shown say roughly where they were.
-  VENUE_DAYS: 7,
+};
+
+// What the app showed lately, sent with each Tonight request so picks someone
+// keeps skipping rotate out (D-035). Ranking only: never stored or logged.
+export const SEEN = {
+  MAX_PLACES: 100,
+  MAX_COUNT: 50,
 };

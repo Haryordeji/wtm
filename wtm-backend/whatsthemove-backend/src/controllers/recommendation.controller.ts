@@ -4,7 +4,7 @@
 // (docs/DECISIONS.md D-012). Without location, the app passes an area slug.
 
 import { Request, Response } from 'express';
-import { fail, handler, queryNumber, queryString, requestLocation, requireUserId } from '../utils/http.util';
+import { fail, handler, queryNumber, queryString, requestLocation, requestSeen, requireUserId } from '../utils/http.util';
 import { isInServiceArea, LatLng } from '../utils/geo.util';
 import { NIGHT, RECOMMENDATION_MODES, RecommendationMode, SEARCH } from '../constants/recommendation';
 import { isValidVibe, VENUE_CATEGORIES, VENUE_TAGS, VIBES } from '../constants/taste';
@@ -62,7 +62,7 @@ export const getRecommendations = handler('Get recommendations', async (req: Req
   // the same response shape as a normal list.
   const outsideServiceArea = !isInServiceArea(anchor);
   const at = new Date();
-  const result = outsideServiceArea ? null : await recommend({ userId, mode, anchor, vibe, limit, area, at });
+  const result = outsideServiceArea ? null : await recommend({ userId, mode, anchor, vibe, limit, area, at, seen: requestSeen(req) });
   if (result) {
     logServed(userId, result.requestId, {
       mode,
