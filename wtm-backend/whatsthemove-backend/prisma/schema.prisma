@@ -45,6 +45,7 @@ model User {
   plans                Plan[]
   planJoins            PlanJoin[]
   events               Event[]
+  servedLists          ServedList[]
   venueTags            VenueTag[]
   venueReports         VenueReport[]
   groupPicksCreated    GroupPick[]
@@ -347,6 +348,30 @@ model GroupPickMember {
 
 // Interaction log for measuring recommendation quality (impressions, opens,
 // saves from a list...). No coordinates, ever. Kept 90 days (D-016).
+// What the engine served for one request, so quality can be measured against
+// what people did next (events with the same requestId; npm run quality).
+// Venue ids and reason kinds only: no coordinates, no scores. Kept as long as
+// events (EVENTS.RETENTION_DAYS).
+model ServedList {
+  id             String   @id // the requestId the app sends back with events
+  userId         String   @map("user_id")
+  mode           String
+  phase          String?
+  anchorKind     String   @map("anchor_kind")
+  areaSlug       String?  @map("area_slug")
+  vibe           String?
+  candidateCount Int      @map("candidate_count")
+  // [{ venueId, reasons: [kind] }] in the order served
+  items          Json
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("served_lists")
+}
+
 model Event {
   id        BigInt   @id @default(autoincrement())
   userId    String   @map("user_id")

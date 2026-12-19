@@ -1,11 +1,14 @@
 // Interaction events: how we'll know whether recommendations are any good.
 //
-// The app reports impressions (a pick was on screen) and light actions
-// (share, directions) with the requestId of the list they came from; the
-// server logs the actions it handles itself (save, rate, dismiss, plan, open).
-// No coordinates, ever. Rows older than EVENTS.RETENTION_DAYS are deleted.
+// The server keeps each list it served (venue ids and reason kinds, keyed by
+// requestId). The app reports impressions (a pick was on screen) and light
+// actions (share, directions) with the requestId of the list they came from;
+// the server logs the actions it handles itself (save, rate, dismiss, plan,
+// open). `npm run quality` joins the two. No coordinates, ever. Rows older
+// than EVENTS.RETENTION_DAYS are deleted.
 
 import { Request, Response } from 'express';
+import { Prisma } from '@prisma/client';
 import prisma from '../utils/prisma.util';
 import { fail, handler, isUuid, requireUserId } from '../utils/http.util';
 import { EVENTS } from '../constants/recommendation';
@@ -50,8 +53,26 @@ export const postEvents = handler('Post events', async (req: Request, res: Respo
   res.status(202).json({ accepted: rows.length });
 });
 
+export interface ServedListInput {
+  mode: string;
+  phase: string | null;
+  anchorKind: string;
+  areaSlug: string | null;
+  vibe: string | null;
+  candidateCount: number;
+  items: Array<{ venueId: string; reasons: string[] }>;
+}
+
+// The list as served, fire and forget like logEvent.
+export function logServed(userId: string, requestId: string, list: ServedListInput) {
+  prisma.servedList
+    .create({ data: { id: requestId, userId, ...list, items: list.items as unknown as Prisma.InputJsonValue } })
+    .catch((error) => console.error('Log served list error:', error));
+}
+
 export async function pruneOldEvents() {
   const cutoff = new Date(Date.now() - EVENTS.RETENTION_DAYS * 86_400_000);
   const { count } = await prisma.event.deleteMany({ where: { createdAt: { lt: cutoff } } });
-  if (count) console.log(`Pruned ${count} events older than ${EVENTS.RETENTION_DAYS} days`);
+  const lists = await prisma.servedList.deleteMany({ where: { createdAt: { lt: cutoff } } });
+  if (count || lists.count) console.log(`Pruned ${count} events and ${lists.count} served lists older than ${EVENTS.RETENTION_DAYS} days`);
 }

@@ -12,6 +12,7 @@ import { recommend } from '../services/recommendation/engine';
 import { findArea, getAreas } from '../services/venue-view.service';
 import { NightPhase } from '../services/recommendation/scoring';
 import { nyClock } from '../utils/hours.util';
+import { logServed } from './event.controller';
 
 const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
@@ -62,6 +63,17 @@ export const getRecommendations = handler('Get recommendations', async (req: Req
   const outsideServiceArea = !isInServiceArea(anchor);
   const at = new Date();
   const result = outsideServiceArea ? null : await recommend({ userId, mode, anchor, vibe, limit, area, at });
+  if (result) {
+    logServed(userId, result.requestId, {
+      mode,
+      phase: result.phase,
+      anchorKind,
+      areaSlug: areaSlug ?? null,
+      vibe: vibe ?? null,
+      candidateCount: result.candidateCount,
+      items: result.items.map((i) => ({ venueId: i.venue.id, reasons: i.reasons.map((r) => r.kind) })),
+    });
+  }
   res.json({
     requestId: result?.requestId ?? null,
     anchor: { kind: anchorKind, label: anchorLabel, latitude: anchor.lat, longitude: anchor.lng, outsideServiceArea },
