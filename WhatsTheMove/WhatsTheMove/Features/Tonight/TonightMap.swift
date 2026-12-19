@@ -144,10 +144,15 @@ struct TonightMap<Notice: View>: View {
 
     /// The first view: the picks within a walk (and the selected one), so
     /// the nearby pins spread out instead of piling up to fit one across the
-    /// river. The far ones are a swipe away, and swiping to one zooms out to
-    /// show it (`follow`). All of them when fewer than three are that close.
+    /// river. A walk is 20 minutes, or about as far as the third-nearest pick
+    /// where fewer are that close (outer neighborhoods), so at least three
+    /// show. The far ones are a swipe away, and swiping to one zooms out to
+    /// show it (`follow`). All of them when they're all that near, or with no
+    /// walk times (browsing an area).
     private func startPosition(showing id: String?) -> MapCameraPosition {
-        let near = shown.filter { $0.id == id || ($0.walkMinutes ?? .max) <= 20 }
+        let walks = shown.compactMap(\.walkMinutes).sorted()
+        let reach = walks.count >= 3 ? max(20, walks[2] * 3 / 2) : 20
+        let near = shown.filter { $0.id == id || ($0.walkMinutes ?? .max) <= reach }
         guard near.count >= 3, near.count < shown.count, let first = near.first else { return .automatic }
         var box = MKMapRect.null
         for pick in near { box = box.union(MKMapRect(origin: MKMapPoint(pick.venue.coordinate), size: MKMapSize(width: 0, height: 0))) }
