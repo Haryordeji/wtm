@@ -17,6 +17,9 @@ struct WTMApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        #if DEBUG
+        AccessibilityDump.startIfRequested()
+        #endif
         // UIKit-backed pieces (alerts, dialogs) take the brand tint too.
         UIView.appearance().tintColor = .wtmAccent
         // Except inside maps: your location and the button that finds you

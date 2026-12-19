@@ -48,6 +48,7 @@ The standard: WTM should feel like a polished, first-party-quality iOS app that 
 ## Accessibility (required, not polish)
 
 - Every icon-only button and map pin gets an `.accessibilityLabel`. Combine elements that read as one thing.
+- Read what VoiceOver gets on every screen you change with `-wtmAXDump YES` (CLAUDE.md): each control makes sense heard alone (a lone "Save" in a list doesn't), titles are headings, fields have labels, and nothing reads twice.
 - Color is never the only signal: hours states pair an icon with words, selected chips carry the selected trait, and map pins are numbered.
 - Tap targets are at least 44x44 pt. Contrast is at least 4.5:1 for text and 3:1 for large text and UI parts.
 - Layouts survive the largest accessibility text size. Key content scrolls rather than clipping (the login screen currently clips).
