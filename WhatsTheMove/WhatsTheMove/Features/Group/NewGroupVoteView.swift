@@ -41,6 +41,8 @@ struct NewGroupVoteView: View {
                 Section {
                     TextField("\(Date.now.formatted(.dateTime.weekday(.wide))) drinks", text: $title)
                         .submitLabel(.done)
+                        // Otherwise VoiceOver reads only the placeholder.
+                        .accessibilityLabel("Vote name")
                 } header: {
                     Text("Name it (optional)")
                 }

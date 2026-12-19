@@ -145,6 +145,7 @@ struct VenueDetailView: View {
                     Text(venue.name)
                         .font(.system(.largeTitle, design: .serif).weight(.bold))
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
                     Text(venue.kindAndPlace)
                         .font(.subheadline)
                         .foregroundStyle(Color.wtmSecondary)
@@ -166,6 +167,7 @@ struct VenueDetailView: View {
                     Text(detail.venue.name)
                         .font(.system(.largeTitle, design: .serif).weight(.bold))
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.contentSpace)).maxY } action: { nameBottom = $0 }
                     metaLine(detail)
                         .font(.subheadline)

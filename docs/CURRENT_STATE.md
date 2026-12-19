@@ -36,7 +36,7 @@ Last verified: 2026-12-19.
 ## Known issues
 
 - Venue data: 1,831 places from OpenStreetMap with kinds and closures from Foursquare's free open data (D-029). 925 have hours (late nights kept whole, D-034); the rest have none in either source. A third are still a plain "bar", and Foursquare's data is from February 2025. The next data build also stops trusting implausible hours (one place today, B-43).
-- Reviews: six passes (QA, UX, architecture). The sixth found one must-fix (tags outliving a removed rating), now fixed (`docs/reviews/`). Open: B-29 (pins for VoiceOver).
+- Reviews: six passes (QA, UX, architecture). The sixth found one must-fix (tags outliving a removed rating), now fixed (`docs/reviews/`). Nothing open from them.
 - Reasons with a vibe chip that isn't your taste are thin where few people have rated those places (most wine bars have no ratings): many picks in that list say nothing about why that one (B-46, needs B-21 or B-27).
 - No app icon: the asset catalog can't compile on this Mac until the iOS 26.5 runtime is installed (B-35), and App Store Connect rejects uploads without one.
 - Sign-in: someone guessing from many addresses can lock an owner out for up to an hour (D-032). No password reset and no phone verification (founder decision on SMS or Sign in with Apple, B-24).
@@ -48,5 +48,5 @@ Last verified: 2026-12-19.
 
 - Anything on a real device: location accuracy, notification delivery and taps, performance, battery.
 - Not tapped through in the simulator (no way to tap or drag from here): quick swipes through the map's cards, Undo on the map, pull to refresh, the map's "Couldn't refresh" state; the check-in notification tap; the switch, leave, lock, cancel and hide confirmations; Undo and "Show again"; the venue map opening Apple Maps; a check-in tag save failing. They build, and the API behind each was exercised with curl and smoke. Debug launch arguments reached the states for screenshots.
-- VoiceOver end to end, including the map's cards and pins (labels and actions checked in code only).
+- A VoiceOver run end to end (gestures, focus, announcements). What VoiceOver can reach (labels, traits, values, actions) was read on every main screen with `-wtmAXDump` (2026-12-19), not heard.
 - Behavior with real people, real data volume, or more than one server.

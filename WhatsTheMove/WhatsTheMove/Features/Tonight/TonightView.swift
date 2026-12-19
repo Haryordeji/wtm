@@ -406,9 +406,16 @@ struct TonightView: View {
                 PickCard(pick: pick, style: index == 0 ? .top : index < 5 ? .standard : .compact, showsWalk: showsWalk)
             }
             .buttonStyle(.plain)
+            // For VoiceOver, saving is an action on the card, so a lone "Save"
+            // isn't read before the place it's for.
+            .accessibilityValue(pick.viewer.saved ? "Saved" : "")
+            .accessibilityAction(named: pick.viewer.saved ? "Remove from saved" : "Save") {
+                toggleSave(pick, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index)
+            }
             .overlay(alignment: .topTrailing) {
                 SaveButton(isSaved: pick.viewer.saved) { toggleSave(pick, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index) }
                     .padding(Space.s)
+                    .accessibilityHidden(true)
             }
             .onAppear {
                 EventLogger.shared.impression(venueId: pick.venue.id, surface: .tonight, requestId: response.requestId, position: servedRanks[pick.venue.id] ?? index)

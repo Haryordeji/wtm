@@ -38,6 +38,7 @@ struct YouView: View {
                             }
                         }
                         .padding(.vertical, Space.xs)
+                        .accessibilityElement(children: .combine)
                         NavigationLink {
                             EditVibesView()
                         } label: {
