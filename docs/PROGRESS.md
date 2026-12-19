@@ -2,6 +2,15 @@
 
 Dated log, newest first. Write one entry for every session that changed anything: what changed, how it was verified, what wasn't verified, and what's next. Keep entries short and put the details in commits and docs. For work before 2026-12-18, the per-phase notes are in `docs/archive/WORKLOG.md`.
 
+## 2026-12-19 (late night): Sixth review pass, short group walks, M3 done
+
+- Built: vibe chips stay right for the area after you pick one (`d3b95ff`); rating again starts from your tags, and removing a rating removes them (`3f52230`); pull to refresh no longer dims the list (`fc3ebcf`); zoomed in, the map follows the cards (`6fd786c`); a privacy manifest (`2d3afd7`); the venue build checks each opening interval and keeps non-Latin names apart (`026f870`, B-43 closed; the JSON isn't rebuilt yet).
+- D-036 (B-40 closed): group vote options come from within 1 km of the meeting point first. Friday 10pm over 59 areas, the farthest option went from a median 25 minutes' walk (max 56) to 10 (max 16); "Fits everyone" from 59% of options to 47%. Swaps widen instead of running out in sparse areas. `npm run eval` now reports this, with a real three-person group.
+- Sixth review pass on those commits: QA failed one clause, tags outliving a removed rating when requests overlap, fixed with 409 `NOT_RATED` under the per-person lock (`872bc23`). UX found no must-fix; its map findings are fixed (`968a33f`): one-line cards, Undo clear of the pins, following the live camera and zooming out for far picks, Undo putting the pick back in place, your location in system blue, notices over the map, plus rating sheet nits. B-42 closed (numbering the list: won't fix). M3 is done.
+- Verified: `npx tsc --noEmit`; `npm test` (78); `npm run smoke` (129); the QA reviewer's engine comparison (3,038 lists), API and race scripts; `npm run eval` before and after the group change on the same data, plus a sweep of thresholds; the iOS target build; simulator screenshots of each changed state in light, dark and the largest text size.
+- Not verified: anything needing a tap or drag (quick swipes through the map's cards, Undo on the map, pull to refresh), the map's "Couldn't refresh" state, VoiceOver reading the shortened card text, a real device, real users.
+- Next: reasons in a vibe-filtered list (B-46), the map's first view (B-45), pins for VoiceOver (B-29), then the founder decisions (B-21 to B-25).
+
 ## 2026-12-19 (night): Fourth and fifth review passes, skipped picks on the phone
 
 - Fourth and fifth review passes (QA, UX and an architecture review) found no must-fix items, and every should-fix is fixed (B-44 closed, `docs/reviews/`). The map got a swipeable card per pin, so overlapping pins are all reachable (B-39 closed; its VoiceOver check moved to B-29).

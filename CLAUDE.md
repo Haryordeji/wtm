@@ -25,18 +25,18 @@ An iOS app that tells you and your friends where to go out tonight, and why: pic
 
 Backend, from `wtm-backend/whatsthemove-backend/` (needs `.env`; keys in `.env.example`):
 - `npx tsc --noEmit`: type-check.
-- `npm test`: unit tests (node:test, D-019): scoring, reasons, hours, taste, header parsing, and the venue build's hours (`prisma/*.test.ts`).
+- `npm test`: unit tests (node:test, D-019): scoring, reasons, hours, taste, header parsing, and the venue build's hours and duplicate checks (`prisma/*.test.ts`).
 - `npm run dev`: API on http://localhost:3000. Needs Postgres with the `DATABASE_URL` database created and migrated.
 - `npx prisma migrate dev --name <name>`: create and apply a migration locally.
 - `npm run db:seed`: load the 1,831 venues from `prisma/data/nyc-venues.json` (OpenStreetMap, with Foursquare categories; never deletes, deactivates what's gone). `npm run db:seed -- --demo` also builds a fake social world (`demo_*` accounts; see `prisma/seed.ts`).
 - `npm run data:venues`: rebuild that JSON from OpenStreetMap plus the committed Foursquare matches (network; D-017, D-021, D-029; refreshing the matches: `prisma/foursquare/README.md`).
 - `BASE_URL=http://localhost:3000 npm run smoke`: end-to-end checks against a running server, including every privacy rule in D-015.
-- `npm run eval`: offline recommendation report (reason coverage, personal and friend reasons, known hours, walk times) for demo users at fixed times of the week. Run with `NODE_ENV=test` to hide Prisma's query log.
+- `npm run eval`: offline recommendation report (reason coverage, personal and friend reasons, known hours, walk times) for demo users at fixed times of the week, then group votes in every neighborhood (how far the options are). Run with `NODE_ENV=test` to hide Prisma's query log. The demo world is dated from when it was seeded and the report's times are fixed, so numbers shift a few points between seeds: compare an engine change by running the report before and after on the same data, back to back.
 
 iOS, from `WhatsTheMove/`:
 - `xcodebuild -project WhatsTheMove.xcodeproj -target WhatsTheMove -sdk iphonesimulator -configuration Debug SYMROOT=/tmp/wtm-build build`
 - Install `/tmp/wtm-build/Debug-iphonesimulator/WhatsTheMove.app` with `xcrun simctl install booted <app>`, then `xcrun simctl launch booted com.ayo.WhatsTheMove -apiBaseURL http://localhost:3000`.
-- Debug builds take launch arguments to reach any state for screenshots (`App/DebugLaunch.swift`): `-wtmDevToken <jwt>` signs in; `-wtmTab tonight|friends|you`; `-wtmVenue <id>` (add `-wtmScrolled YES` to open it scrolled to the end); `-wtmPick <id>` (with `-wtmTab friends`); `-wtmSheet groupVote|area|rate|report|settings`; `-wtmMap YES`; `-wtmMapPick <n>` (the map with its nth pin selected); `-wtmHidden YES` (Tonight hides a pick two seconds in and shows Undo; on the map, the `-wtmMapPick` one); `-wtmWelcome signUp|signIn`; `-wtmOnboarding location|favorites`. Get a token from `POST /api/v1/auth/login`, keep it in a file outside the repo, and pass `"$(cat <file>)"`, never the token itself.
+- Debug builds take launch arguments to reach any state for screenshots (`App/DebugLaunch.swift`): `-wtmDevToken <jwt>` signs in; `-wtmTab tonight|friends|you`; `-wtmVenue <id>` (add `-wtmScrolled YES` to open it scrolled to the end); `-wtmPick <id>` (with `-wtmTab friends`); `-wtmSheet groupVote|area|rate|report|settings`; `-wtmMap YES`; `-wtmMapPick <n>` (the map with its nth pin selected); `-wtmMapZoom YES` (the map zooms in on pin 1, then swipes to `-wtmMapPick`'s card two seconds in); `-wtmHidden YES` (Tonight hides a pick two seconds in and shows Undo; on the map, the `-wtmMapPick` one); `-wtmWelcome signUp|signIn`; `-wtmOnboarding location|favorites`. Get a token from `POST /api/v1/auth/login`, keep it in a file outside the repo, and pass `"$(cat <file>)"`, never the token itself.
 - Building with `-scheme` fails on this Mac (Xcode 26.6: "iOS 26.5 is not installed") until that platform is installed in Xcode > Settings > Components.
 
 No linter or CI yet.

@@ -16,16 +16,15 @@ The local environment runs end to end again: Postgres, 1,947 OpenStreetMap venue
 
 WTM answers "where should we go tonight?" for a friend group in NYC (D-010): Tonight (picks with reasons), Group pick (three fair options, voted by link) and Friends (plans and the places friends love). The engine (D-013), the social graph rules (D-015) and the location model (D-012) follow from it, and the iOS app was rebuilt around it (D-022).
 
-## M3. Polish the core loop (in progress)
+## M3. Polish the core loop (done 2026-12-19)
 
 Goal: every journey is first-party quality and honest about what it knows.
-- UX review of 2026-12-19: must-fix items done; should-fix items done except those blocked on hosting or the founder (BACKLOG).
-- QA review of 2026-12-19: all twelve findings fixed (`reviews/2026-12-19-qa-review.md`).
+- Six review passes (UX, QA, and an architecture review). The fourth and fifth had no must-fix findings, which met the exit; the sixth found one (tags outliving a removed rating) and it's fixed (`reviews/`).
 - Cold start: every pick says why (D-025), helped by Foursquare's open categories (D-029).
-- Area browsing stays in the area (D-028); group votes name only people you may see (D-027).
-- Second review pass: running.
+- Area browsing stays in the area (D-028); group votes name only people you may see (D-027) and stay a short walk (D-036).
+- Carried into the backlog: the map's first view (B-45), pins for VoiceOver (B-29), reasons in a vibe-filtered list (B-46).
 
-Exit: a second ux-critic and qa-reviewer pass with no must-fix findings.
+Exit (met): a ux-critic and qa-reviewer pass with no must-fix findings.
 
 ## M4. Real people on a real night (proposed; blocked on founder decisions)
 
