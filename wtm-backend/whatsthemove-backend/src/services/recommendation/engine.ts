@@ -18,6 +18,7 @@ import { tasteAffinity, TasteVector, userTasteVector, venueFeatureKeys, venueTas
 import {
   CandidateSignals,
   FriendSignal,
+  hoursFit,
   nightContext,
   NightPhase,
   openThisEvening,
@@ -378,12 +379,20 @@ export async function recommend(input: RecommendInput): Promise<{
     lng: number;
   }> = [];
 
-  const vibeCounts = !input.vibe && !input.venueIds ? new Map<string, number>() : null;
+  // Chips count every place open nearby, with or without a chip selected, so
+  // they stay true when the area changes while one is on (UX review, third pass).
+  const vibeCounts = !input.venueIds ? new Map<string, number>() : null;
   for (const v of candidates) {
     if (dismissed.has(v.id) && !input.venueIds) continue;
     const category: VenueCategory = isValidCategory(v.category) ? v.category : 'bar';
     const a = agg.get(v.id)!;
     const venueTaste = venueTasteVector(category, v.features, a.fanVibes, a.fans.size);
+    const distanceM = input.anchor ? distanceMeters(input.anchor, { lat: v.latitude, lng: v.longitude }) : null;
+    const hours = hoursStatus(v.weeklyHours, at);
+    const openTonight = night.phase === 'ahead' ? openThisEvening(v.weeklyHours, at) : null;
+    if (vibeCounts && distanceM !== null && distanceM <= VIBE_FILTER.CHIP_RADIUS_M && !hoursFit(ctx, hours, openTonight).excluded) {
+      for (const key of VIBE_KEYS) if ((venueTaste[key] ?? 0) >= VIBE_FILTER.MIN_EVIDENCE) vibeCounts.set(key, (vibeCounts.get(key) ?? 0) + 1);
+    }
     // A vibe chip ("Wine bars") keeps places with real evidence of that vibe,
     // from the data or from enough of the people who go there (VIBE_FILTER).
     const vibeEvidence = input.vibe ? venueTaste[input.vibe] ?? 0 : 1;
@@ -407,8 +416,6 @@ export async function recommend(input: RecommendInput): Promise<{
     for (const w of a.fans.values()) popRaw += w;
     const circleWeighted = Array.from(a.circle.values()).reduce((s, w) => s + w, 0);
 
-    const distanceM = input.anchor ? distanceMeters(input.anchor, { lat: v.latitude, lng: v.longitude }) : null;
-    const hours = hoursStatus(v.weeklyHours, at);
     const viewerState: ViewerVenueState = {
       saved: viewerSaves.has(v.id),
       rating: viewerRatings.get(v.id) ?? null,
@@ -422,7 +429,7 @@ export async function recommend(input: RecommendInput): Promise<{
       distanceM: distanceM ?? 0,
       dataQuality: v.dataQuality,
       hours,
-      openThisEvening: night.phase === 'ahead' ? openThisEvening(v.weeklyHours, at) : null,
+      openThisEvening: openTonight,
       signals: {
         friends: a.friend,
         circlePeople: a.circle.size,
@@ -435,9 +442,6 @@ export async function recommend(input: RecommendInput): Promise<{
       viewer: viewerState,
     });
     if (result.excluded && !input.venueIds) continue;
-    if (vibeCounts && distanceM !== null && distanceM <= VIBE_FILTER.CHIP_RADIUS_M) {
-      for (const key of VIBE_KEYS) if ((venueTaste[key] ?? 0) >= VIBE_FILTER.MIN_EVIDENCE) vibeCounts.set(key, (vibeCounts.get(key) ?? 0) + 1);
-    }
     if (input.vibe) result.score *= VIBE_FILTER.BASE + (1 - VIBE_FILTER.BASE) * Math.min(1, vibeEvidence);
     // On a chip list, say why a place with no such tag made it.
     if (vibeFromCrowd && !result.reasons.some((r) => r.kind === 'taste')) {

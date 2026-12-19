@@ -439,7 +439,9 @@ struct TonightView: View {
                 }
             }
             #endif
-            if vibe == nil { availableVibes = result.availableVibes }
+            // The server counts chips with or without one selected, so they follow
+            // the area. An older server sent none with a chip on: keep the last.
+            if vibe == nil || result.availableVibes != nil { availableVibes = result.availableVibes }
             loadedAt = Date()
             error = nil
         } catch is CancellationError {
