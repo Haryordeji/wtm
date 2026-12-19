@@ -2,6 +2,18 @@
 
 Dated log, newest first. Write one entry for every session that changed anything: what changed, how it was verified, what wasn't verified, and what's next. Keep entries short and put the details in commits and docs. For work before 2026-12-18, the per-phase notes are in `docs/archive/WORKLOG.md`.
 
+## 2026-12-19 (evening): Third review pass and its fixes
+
+Half-done: a fourth review pass (QA and UX) on these fixes was running at handoff (B-44).
+
+- Third review pass: QA passed and UX found no must-fix items (B-20 closed). Its findings are fixed (`docs/reviews/`). One commitment per night now holds under simultaneous requests (D-026 update), and swaps no longer stall other people's requests. Served lists keep reasons by rank and no places, actions carry the rank, and events forget their place after 7 days (D-031 update). Sign-in is also limited per number across addresses (D-032).
+- A locked vote says "Plans changed" when the organizer leaves its plan: in the app, on Friends and on the vote page, without naming the new place.
+- Hiding a place can be undone (B-38 closed). The map keeps its area and vibe controls, with its overlay text capped at the first accessibility size (D-033). B-39 is narrowed to overlapping pins.
+- The engine report now starts with a seeded brand-new account (`demo_new`): reasons on 70 to 80% of its picks at every time tested.
+- Verified: `npx tsc --noEmit`; `npm test` (64); `npm run smoke` (118) on a test server. A race script showed one commitment over 15 simultaneous trials, 20 simultaneous swaps with another user's request answered in 12 ms, one tag set left from 12 simultaneous writes, and the sign-in limits from 11 addresses. Also an event-pruning check, `npm run eval`, the iOS target build, and simulator screenshots of each changed state in light, dark and the largest text size, plus the vote page in Safari.
+- Not verified: Undo, "Show again" and the hide confirmation tapped in the simulator (the state was reached through `-wtmHidden`; the API calls behind them return 204), VoiceOver, a real device, real users.
+- Next: the fourth review's findings (B-44), overlapping pins (B-39), the UX nits (B-42), then the founder decisions (B-21 to B-25).
+
 ## 2026-12-19 (later): Evening ahead, one plan per night, review fixes
 
 Half-done: the third review pass (UX and QA) was still running at handoff (B-20).

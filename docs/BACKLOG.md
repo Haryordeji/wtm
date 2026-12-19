@@ -6,9 +6,9 @@ Format: `ID` title (size S/M/L). Why. **Done when:** ... **Status:** open | bloc
 
 ## P0: Finish the polish pass (M3)
 
-- `B-20` Review pass (M). The second pass failed (QA: a vote leaked the organizer's position; UX: locking signed voters up, closed places after hours, map pins). All four must-fix items and the QA should-fix items are fixed (`docs/reviews/`). **Done when:** ux-critic and qa-reviewer pass the app with no must-fix findings. **Status:** in progress (third pass running).
-- `B-38` Hiding a place can be undone (S). Hiding gives no undo, and hiding a saved place silently unsaves it (UX review, should-fix 10). **Done when:** hiding shows "Hidden · Undo", the venue page says "Hidden from your picks" with "Show again", and a saved place asks before it's unsaved.
-- `B-39` Map mode keeps the controls (S). The map drops the area and vibe controls, the selected card is too tall at accessibility sizes, and nearby pins overlap at the default zoom (UX review, should-fix 14). **Done when:** area and vibe work on the map, the card fits at the largest size, and overlapping pins stay tappable.
+- `B-44` Fourth review pass (S). The third pass found no must-fix items (B-20 closed), but its fixes (concurrency, served-list privacy, plans changed, undo, map controls) haven't been reviewed independently. **Done when:** ux-critic and qa-reviewer find no must-fix in them. **Status:** in progress.
+- `B-39` Overlapping map pins stay tappable (S). The map's area and vibe controls and its card at accessibility sizes are done (D-033), but nearby pins still overlap at the default zoom (UX review, third pass). **Done when:** each pin in a tight group can be selected (spread or clustered) and VoiceOver reaches each one. **Status:** open.
+- `B-42` UX nits from the third review (S). Vibe chips go stale after changing area (the server omits `availableVibes` while a vibe is selected); the list dims during pull to refresh; the venue page has plain walk styling, no title, a map you can't tap, and "Opens at 11am" next to "Closed tonight"; rating tags aren't prefilled; check-in tag failures are silent; the list isn't numbered like the map; the map's user-location dot. **Done when:** each is fixed or recorded as won't fix. **Status:** open.
 
 ## P1: Founder decisions (blocked)
 
@@ -35,3 +35,4 @@ Format: `ID` title (size S/M/L). Why. **Done when:** ... **Status:** open | bloc
 - `B-35` Install the iOS 26.5 simulator runtime (S). Lets the project build by scheme and use the asset catalog again. The founder's machine.
 - `B-17` Deterministic checks (S). A `verify` script or hooks running tsc, tests and the iOS build. `npx tsc --noEmit` checks only `src/`, so the seed, the data build and `scripts/` aren't type-checked by it (they pass when checked directly). **Status:** waiting for the founder's OK.
 - `B-41` Timestamps with time zone (S). Columns are `timestamp without time zone` and the database runs on New York time. Prisma writes UTC, so the app is consistent, but raw SQL using `now()` is 5 hours off. **Done when:** before any raw SQL or reporting relies on them, the columns are `timestamptz` (a migration) or the convention is documented in ARCHITECTURE.
+- `B-43` Venue build checks (S). Second QA review, N9: check each opening interval for plausibility, not just the day's total, and keep names in non-Latin scripts from merging distinct places within 50 m. No case in today's data. **Done when:** both are handled in `prisma/build-venue-data.ts`, with a test case each.

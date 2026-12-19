@@ -76,7 +76,7 @@ src/
   controllers/                  auth, user, friend, venue, recommendation, circle, plan, group-pick, event
   services/
     social-graph.service.ts     friends, blocks, visibility (D-015)
-    plan.service.ts             one commitment per night: releaseTonight (D-026)
+    plan.service.ts             one commitment per night: releaseTonight, after locking the person's row (D-026)
     venue-view.service.ts       the venue shape every endpoint returns, with hours
     recommendation/
       engine.ts                 gather candidates and signals, score, diversify, shape the response
@@ -87,8 +87,9 @@ src/
   constants/taste.ts            vibes, venue features, rating and tag keys
   utils/                        geo, hours, http (requestLocation, input checks, errors), jwt, password,
                                 prisma, rate limits, venue matching (for reseeds)
-  jobs/retention.job.ts         hourly: events and served lists after 90 days, vote anchors after voting,
-                                plans and votes 30 days after their night (D-016, D-027, D-031)
+  jobs/retention.job.ts         hourly: events forget their place after 7 days; events and served lists go
+                                after 90 days, vote anchors after voting, plans and votes 30 days after
+                                their night (D-016, D-027, D-031)
   web/pick-page.ts              the group vote page (D-020)
 prisma/
   schema.prisma, migrations/    baseline from 2026-12-19 (D-018) plus later migrations
@@ -106,21 +107,21 @@ scripts/
 | Area | Endpoints |
 | --- | --- |
 | Status | `GET /status` (public): minimum app version, service area |
-| Auth | `POST /auth/register` (20 per hour per IP), `POST /auth/login` (50 per 15 min per IP, 10 per number and IP), public |
+| Auth | `POST /auth/register` (20 per hour per IP), `POST /auth/login` (50 per 15 min per IP, 10 per 15 min per number and IP, 100 an hour per number, D-032), public |
 | Reference | `GET /meta`: vibes, categories, venue tags, areas (per borough), service area |
 | Me | `GET`, `PATCH`, `DELETE /users/me`; `GET /users/me/lists`; `GET /users/me/blocks` |
 | People | `GET /users/search`, `GET /users/:id`, `POST` and `DELETE /users/:id/block` |
 | Friends | `GET /friends`, `POST /friends/requests`, `POST /friends/:id/accept`, `DELETE /friends/:id` |
 | Picks | `GET /recommendations?mode=tonight|explore&area=&vibe=&limit=`; returns `availableVibes`, `phase` (`live` or `ahead`, D-030) and `notice` |
 | Circle | `GET /circle`: friends' plans, group votes, friends' places ranked for you |
-| Venues | `GET /venues/search`, `GET /venues/:id` (with `openTonight`); `PUT`/`DELETE` save, rating, dismissal; `PUT /venues/:id/tags`; `POST /venues/:id/reports` |
+| Venues | `GET /venues/search`, `GET /venues/:id` (with `openTonight`); `PUT`/`DELETE` save, rating, dismissal; `PUT /venues/:id/tags`; `POST /venues/:id/reports`. From a list, the app sends the pick's rank as `position`: a query on `GET /venues/:id`, a body field on save, dismissal and `POST /plans` (D-031) |
 | Plans | `GET /plans`, `POST /plans`, `DELETE /plans/:id`, `POST` and `DELETE /plans/:id/join`, `GET /check-ins` |
-| Group votes | `POST /picks`, `GET /picks/:id`, `POST /picks/:id/vote`, `/reroll`, `/lock`, `DELETE /picks/:id`; public: `GET /public/picks/:token`, `POST /public/picks/:token/vote` (300 reads and 30 votes a minute per IP). `POST /picks` takes an `area`, or "near me" from the location header (the nearest area within 3 km, D-012). Voters you can't see by name come back as `otherVoterCount` / `otherWaitingCount` (D-027). A locked vote carries `plan: { id, viewerIn }` for members who can join the organizer's plan (D-026) |
+| Group votes | `POST /picks`, `GET /picks/:id`, `POST /picks/:id/vote`, `/reroll`, `/lock`, `DELETE /picks/:id`; public: `GET /public/picks/:token`, `POST /public/picks/:token/vote` (300 reads and 30 votes a minute per IP). `POST /picks` takes an `area`, or "near me" from the location header (the nearest area within 3 km, D-012). Voters you can't see by name come back as `otherVoterCount` / `otherWaitingCount` (D-027). A locked vote carries `plan: { id, viewerIn }` for members who can join the organizer's plan (D-026), and `planEnded` when the organizer no longer has a plan there (public responses carry `planEnded`, never the plan). `/reroll` allows 20 swaps per 5 min per person and answers 409 `BUSY` when another swap changed the options first |
 | Events | `POST /events`: impressions, shares and directions from the app |
 
 Outside `/api/v1`: `GET /health` and `GET /p/:token` (the vote page).
 
-Errors are `{ error: { message, code } }`. Codes the app may meet: `INVALID_INPUT` (text the database can't store), `INVALID_JSON`, `PAYLOAD_TOO_LARGE` (413), `INVALID_BIRTH_DATE`, `UNDERAGE`, `PHONE_EXISTS` and `HANDLE_EXISTS` (409), `TOO_MANY_ATTEMPTS` (429, sign-in, sign-up and account deletion) and `RATE_LIMITED` (429, public vote page), `UNKNOWN_AREA`, `ANCHOR_REQUIRED`, `INVALID_LOCATION`, `INVALID_QUERY` (400, such as a search over 100 characters), `NO_AREA_NEARBY`, `NOT_ENOUGH_OPTIONS` and `NO_MORE_OPTIONS` (422), `PICK_FULL` and `PICK_CLOSED` (409).
+Errors are `{ error: { message, code } }`. Codes the app may meet: `INVALID_INPUT` (text the database can't store), `INVALID_JSON`, `PAYLOAD_TOO_LARGE` (413), `INVALID_BIRTH_DATE`, `UNDERAGE`, `PHONE_EXISTS` and `HANDLE_EXISTS` (409), `TOO_MANY_ATTEMPTS` (429, sign-in, sign-up and account deletion) and `RATE_LIMITED` (429, public vote page), `UNKNOWN_AREA`, `ANCHOR_REQUIRED`, `INVALID_LOCATION`, `INVALID_QUERY` (400, such as a search over 100 characters), `NO_AREA_NEARBY`, `NOT_ENOUGH_OPTIONS` and `NO_MORE_OPTIONS` (422), `PICK_FULL`, `PICK_CLOSED` and `BUSY` (409; `BUSY` means a swap lost a race, so try again).
 
 ### Data model (`prisma/schema.prisma`)
 
@@ -130,8 +131,8 @@ Errors are `{ error: { message, code } }`. Codes the app may meet: `INVALID_INPU
 - `Save`, `Rating` (loved, liked, meh), `Dismissal` (with a reason), `VenueTag` (what it was like), `VenueReport` (wrong data).
 - `Plan` (one place tonight, expires at the end of the night) and `PlanJoin`.
 - `GroupPick` (anchored to an area's center, cleared after voting), `GroupPickOption` (three, with stored reasons), `GroupPickMember` (app users and link guests, one vote each, at most 25).
-- `Event`: impressions and actions tied to a request id, no coordinates, deleted after 90 days (D-016).
-- `ServedList`: each recommendation list as served (keyed by its request id): mode, night phase, anchor kind or area slug, vibe, candidate count, and the venue ids with their reason kinds. No coordinates, deleted after 90 days (D-031).
+- `Event`: impressions and actions tied to a request id and the pick's rank, no coordinates; the place is dropped after 7 days and the row deleted after 90 (D-016, D-031).
+- `ServedList`: each recommendation list as served (keyed by its request id): mode, night phase, anchor kind or area slug, vibe, candidate count, and each rank's reason kinds. No places and no coordinates; deleted after 90 days (D-031).
 - Foreign keys to users cascade; foreign keys to venues restrict, so a reseed can't delete people's activity.
 
 ### Location (D-012, D-023)
@@ -147,11 +148,11 @@ The app sends `X-WTM-Location: lat,lng`, rounded to 3 decimals, only on requests
 5. **Reasons**: from the components that moved the score, strongest first. A reason shared by 40% or more of the list is dropped, except one fallback. Venue facts fill in when nothing personal applies. When the first pick has no reason but one of the next two does, that one moves up. No scores leave the server.
 6. **Response**: picks with venue, hours, distance and walk, reasons, friends involved, and the viewer's state; plus `availableVibes` (chips with at least 3 places within 2.5 km tonight).
 
-Group picks score each member separately and blend half the average with half the worst fit, veto places anyone dismissed or rated meh, ignore people blocked by or blocking a member, keep to the borough of an area they're named for, and return three different options. Swaps and locks take a row lock on the vote. Locking makes it the organizer's plan only; members say "I'm in" (D-026).
+Group picks score each member separately and blend half the average with half the worst fit, veto places anyone dismissed or rated meh, ignore people blocked by or blocking a member, keep to the borough of an area they're named for, and return three different options. Locks take a row lock on the vote. A swap searches first, then locks the vote only to check that the options haven't changed meanwhile, retrying once. Locking makes it the organizer's plan only; members say "I'm in" (D-026), and if the organizer later leaves that plan the vote reports `planEnded`.
 
 ### Measurement (D-016)
 
-`events` holds impressions from the app and actions recorded server-side (open, save, rate, dismiss, plan, join), joined by `requestId`. `npm run eval` is the offline check: reason coverage, personal and friend reasons, known hours, walk times and variety, for demo users at fixed times of the week (including 4:30am, 11am and 3pm), plus how well area browsing stays in the area. `served_lists` keeps each list as served (D-031), and `npm run quality` reports, per list kind, how often a pick was opened, saved, planned or hidden and the mean reciprocal rank of the first pick acted on, and per reason kind how often picks showing it were acted on.
+`events` holds impressions from the app and actions recorded server-side (open, save, rate, dismiss, plan, join), joined by `requestId`. `npm run eval` is the offline check: reason coverage, personal and friend reasons, known hours, walk times and variety, for demo users at fixed times of the week (including 4:30am, 11am and 3pm), plus how well area browsing stays in the area. `served_lists` keeps each list's reason kinds by rank, and actions carry the pick's rank, with no places or coordinates (D-031). `npm run quality` reports, per list kind, how often a pick was opened, saved, planned or hidden and the mean reciprocal rank of the first pick acted on, and per reason kind how often picks showing it were acted on.
 
 ### Venue data (D-017)
 

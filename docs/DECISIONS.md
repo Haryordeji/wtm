@@ -15,12 +15,27 @@ Alternatives: what else was considered.
 Consequences: what this makes easier or harder; how to undo.
 ```
 
+## D-033 2026-12-19 The map's overlay text stops growing at the first accessibility size (Accepted)
+Context: at the largest text size, the map's header, chips and card covered almost all of the map (UX review, third pass).
+Decision: on the map only, the header, vibe chips and selected card follow Dynamic Type up to the first accessibility size (`.accessibility1`), and the card switches to its compact style at accessibility sizes. The list keeps full Dynamic Type.
+Why: a map with no map showing is useless, and the list is one tap away with the same picks in the same order, at any text size.
+Alternatives: hide the controls at large sizes (loses area and vibe, which the review asked to keep); a sheet over the map (more work, and it still covers the map).
+Consequences: at the largest sizes the map's overlays read a step smaller than the rest of the app. Undo: remove the `.dynamicTypeSize(...)` caps in `TonightMap.swift` and in the map header in `TonightView.swift`.
+
+## D-032 2026-12-19 Sign-in limits: per number and address, per number, per address (Accepted)
+Context: the second QA review found ten wrong passwords from anywhere locked the owner out, so the per-number limit became per number and address. The third review found that left guesses spread over many addresses unlimited.
+Decision: three limits on sign-in: 10 tries per 15 minutes per number and address, 100 an hour per number from any address, and 50 per 15 minutes per address. Past any of them the answer is 429 `TOO_MANY_ATTEMPTS`.
+Why: one person on one network can't lock the owner out (it takes 100 tries from at least 10 addresses), and spread-out guessing is capped at 2,400 tries a day per number.
+Alternatives: per number only (anyone locks anyone out with 10 tries); per number and address only (unlimited spread-out guessing); CAPTCHAs or verification codes (need a provider, B-24).
+Consequences: someone with many addresses can still lock an owner out for up to an hour (verified: after 110 wrong tries from 11 addresses, the owner got 429 from a new address). Limits live in memory, so a restart resets them (D-002). The real fix is B-24: verification codes or Sign in with Apple, and a password reset.
+
 ## D-031 2026-12-19 Keep the lists the engine served, for 90 days (Accepted)
 Context: D-016's events record what was on screen and what people did, but not what the engine ranked or why. So there was no way to ask whether picks that say "Maya loved it" get acted on more than "Matches your taste", or whether people act on the first pick or the fifth.
 Decision: every recommendation request stores the list it served (`served_lists`, keyed by the request id the app already sends with impressions and actions): mode, night phase, anchor kind (location, or the area's slug; never coordinates), vibe, candidate count, and the ranked venue ids with their reason kinds. Kept 90 days and pruned with events. `npm run quality` joins lists to actions: per list kind, how often a pick was opened, saved, planned or hidden and the mean reciprocal rank of the first pick acted on; per reason kind, how often picks showing it were acted on.
 Why: measuring quality by what people do (D-016) needs the denominator: what was offered, at which rank, with which reasons. Logging on the server is complete (impressions depend on what the app scrolled past) and costs one insert per list.
 Alternatives: logging scores (internal, and an invitation to tune on noise); an analytics SDK (sends user data to a third party; the founder's call).
 Consequences: one row per Tonight load; a person's rows go with their account. If volume grows, aggregate nightly (B-33). Verified 2026-12-19: rows are written with no coordinates, and the report runs on them (test traffic only).
+Update (2026-12-19, third QA review): the places in a "near me" list, ranked partly by distance, placed a person to within 70 to 450 m. A served list now keeps only each rank's reason kinds, with no places. Actions carry the rank of the pick they came from (the app sends it when a pick is opened, saved, planned or hidden), so `npm run quality` reports by rank and reason kind. After 7 days an event forgets its place (`EVENTS.VENUE_DAYS`); the engine looks back only 7 days, so ranking loses nothing. Rows are still deleted at 90 days. Cost: the report can say which ranks and reasons work, not which places. Verified: a new list held no venue ids; an open, save and plan from the third pick recorded rank 3; an 8-day-old event lost its place while a 6-day-old one kept it.
 
 ## D-030 2026-12-19 Before the evening, Tonight means the evening ahead (Accepted)
 Context: at 11am Tonight hid every bar opening more than 3 hours later, so most picks were places with unknown hours; after 4am it still recommended places with unknown hours, and the UX review caught it offering closed places after hours.
@@ -58,6 +73,7 @@ Why: friends act on where you say you're going, so two "going" signals mislead t
 Alternatives: allow several plans (confusing for friends, and nothing suggests people want it).
 Consequences: the server doesn't yet refuse a join while you hold another plan, so another client could create both (BACKLOG).
 Update (2026-12-19): the server enforces it now. Making or joining a plan releases your other commitments in the same transaction (`services/plan.service.ts`), so the app no longer releases first (a failed request used to leave you with nothing). Locking a group vote commits only the organizer: it used to put every voter on the plan, including people who voted for another place and people already going elsewhere. Members now see the organizer's plan on the vote and say "I'm in", which asks first if it replaces theirs. Nothing commits a person but their own tap.
+Update (2026-12-19, third QA review): two requests at once could both pass the check, leaving two commitments. Every commitment change now locks the person's row first (`lockPerson`), so one person's changes run one at a time (verified: five trials each of a double "I'm going", two joins, and a plan plus a join). When the organizer of a locked vote later leaves its plan, the vote says "Plans changed" in the app and on its link (`planEnded`), without naming where they went instead, so nobody heads to a place nobody is going to.
 
 ## D-025 2026-12-19 Cold start: every pick says why (Accepted)
 Context: the offline evaluation (`npm run eval`) showed a new account got a reason on 10% of prime-time picks; vibe chips could return places over an hour's walk away; places with unknown hours ranked like open ones at 3am.
