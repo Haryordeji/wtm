@@ -124,10 +124,10 @@ const page = (token: string) => `<!doctype html>
       fill.style.width = total ? Math.round(100 * o.voteCount / total) + "%" : "0";
       v.append(bar, el("span", null, o.voteCount + (o.voteCount === 1 ? " vote" : " votes")));
       btn.append(v);
-      // Guests and the organizer by name; other WTM members only as a count.
+      // Guests and the organizer by name; other WTM members only as a count,
+      // after a name ("Jess, 1 other"). With no names the vote count says it.
       const others = o.otherVoterCount || 0;
-      const who = others ? o.voters.concat(others + (others === 1 ? " other" : " others")) : o.voters;
-      if (who.length) btn.append(el("div", "who", who.join(", ")));
+      if (o.voters.length) btn.append(el("div", "who", o.voters.concat(others ? [others + (others === 1 ? " other" : " others")] : []).join(", ")));
       btn.addEventListener("click", () => vote(o.id));
       list.append(btn);
     }
