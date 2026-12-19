@@ -14,12 +14,16 @@ struct VenueDetailView: View {
     let venueId: String
     var surface: EventLogger.Surface = .venue
     var requestId: String?
+    /// The place's rank in that list, sent with what you do here so the
+    /// server needn't keep which places a list held (D-031).
+    var position: Int?
     /// What the list already knew, shown at once while the rest loads.
     var preview: Venue?
     /// Lets the list that opened this keep its card in sync.
     var onViewerChange: ((ViewerState) -> Void)?
-    /// Called after "Don't show me this", so the list can drop the card.
-    var onHide: (() -> Void)?
+    /// Called after "Don't show me this" with whether it was saved, so the
+    /// list can drop the card and offer an undo that restores everything.
+    var onHide: ((_ venue: Venue, _ wasSaved: Bool) -> Void)?
 
     @Environment(Session.self) private var session
     @Environment(LocationService.self) private var location
@@ -38,6 +42,8 @@ struct VenueDetailView: View {
     @State private var pendingSwitch: Plan?
     /// Cancelling a plan friends joined asks first: they'll see it's off.
     @State private var pendingCancel: Plan?
+    /// Hiding a saved place asks first: it also leaves your saved places.
+    @State private var pendingHide: DismissReason?
     @State private var reminderOffer: ReminderOffer?
 
     var body: some View {
@@ -99,6 +105,17 @@ struct VenueDetailView: View {
         } message: { plan in
             Text(Self.joinersLine(plan))
         }
+        .confirmationDialog(
+            "Hide \(detail?.venue.name ?? "this place")?",
+            isPresented: Binding(get: { pendingHide != nil }, set: { if !$0 { pendingHide = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingHide
+        ) { reason in
+            Button("Hide it", role: .destructive) { if let detail { dismissVenue(detail, reason: reason) } }
+            Button("Keep it", role: .cancel) {}
+        } message: { _ in
+            Text("It's in your saved places. Hiding it takes it out of them too.")
+        }
         .reminderOffer($reminderOffer)
     }
 
@@ -147,10 +164,12 @@ struct VenueDetailView: View {
 
                 actions(detail)
 
-                if !detail.reasons.isEmpty {
+                // "You're going tonight" is already the plan block above.
+                let reasons = detail.reasons.filter { $0.kind != "own_planned" }
+                if !reasons.isEmpty {
                     section("Why it's a pick") {
                         VStack(alignment: .leading, spacing: Space.m) {
-                            ForEach(detail.reasons, id: \.self) { ReasonRow(reason: $0) }
+                            ForEach(reasons, id: \.self) { ReasonRow(reason: $0) }
                         }
                     }
                 }
@@ -207,6 +226,10 @@ struct VenueDetailView: View {
 
     private func actions(_ detail: VenueDetail) -> some View {
         VStack(alignment: .leading, spacing: Space.m) {
+            if detail.viewer.dismissed == true {
+                // Opened again from search, a friend or a list: say so, and undo.
+                NoticeBar(systemImage: "eye.slash", text: "Hidden from your picks", actionTitle: "Show again") { showAgain(detail) }
+            }
             if detail.viewer.planned {
                 VStack(alignment: .leading, spacing: Space.s) {
                     Label("You're going tonight. Friends can see it and join.", systemImage: "checkmark.circle.fill")
@@ -282,7 +305,9 @@ struct VenueDetailView: View {
                 Menu {
                     Menu {
                         ForEach(DismissReason.allCases) { reason in
-                            Button(reason.title) { dismissVenue(detail, reason: reason) }
+                            Button(reason.title) {
+                                if detail.viewer.saved { pendingHide = reason } else { dismissVenue(detail, reason: reason) }
+                            }
                         }
                     } label: {
                         Label("Don't show me this", systemImage: "eye.slash")
@@ -379,7 +404,7 @@ struct VenueDetailView: View {
         do {
             let here = await location.currentLocation(maxAge: 600)?.coordinate
             // surface and requestId tie this open to the list it came from (quality report).
-            detail = try await APIClient.shared.get("venues/\(venueId)", query: ["surface": surface.rawValue, "requestId": requestId], near: here)
+            detail = try await APIClient.shared.get("venues/\(venueId)", query: ["surface": surface.rawValue, "requestId": requestId, "position": position.map(String.init)], near: here)
             error = nil
         } catch is CancellationError {
         } catch {
@@ -400,7 +425,7 @@ struct VenueDetailView: View {
         apply(viewer)
         Task {
             do {
-                try await APIClient.shared.send(saving ? "PUT" : "DELETE", "venues/\(venueId)/save", body: ["surface": surface.rawValue, "requestId": requestId])
+                try await APIClient.shared.send(saving ? "PUT" : "DELETE", "venues/\(venueId)/save", body: ["surface": surface.rawValue, "requestId": requestId, "position": position])
             } catch {
                 var reverted = viewer
                 reverted.saved = !saving
@@ -429,7 +454,7 @@ struct VenueDetailView: View {
         defer { planWorking = false }
         do {
             // The server releases whatever you had in the same step (D-026).
-            let response: PlanResponse = try await APIClient.shared.send("POST", "plans", body: ["venueId": venueId, "surface": surface.rawValue, "requestId": requestId])
+            let response: PlanResponse = try await APIClient.shared.send("POST", "plans", body: ["venueId": venueId, "surface": surface.rawValue, "requestId": requestId, "position": position])
             PlanActions.replaced(old)
             var viewer = detail.viewer
             viewer.planned = true
@@ -475,17 +500,35 @@ struct VenueDetailView: View {
     }
 
     private func dismissVenue(_ detail: VenueDetail, reason: DismissReason) {
+        let wasSaved = detail.viewer.saved
         Task {
             do {
-                try await APIClient.shared.send("PUT", "venues/\(venueId)/dismissal", body: ["reason": reason.rawValue, "surface": surface.rawValue, "requestId": requestId])
+                try await APIClient.shared.send("PUT", "venues/\(venueId)/dismissal", body: ["reason": reason.rawValue, "surface": surface.rawValue, "requestId": requestId, "position": position])
                 var viewer = detail.viewer
                 viewer.dismissed = true
                 viewer.saved = false
                 apply(viewer)
                 actionError = nil
-                // Visible result: back to the list, without this place.
-                onHide?()
-                dismiss()
+                // Visible result: back to the list, without this place (the
+                // list offers Undo). Elsewhere, the page says it's hidden.
+                if let onHide {
+                    onHide(detail.venue, wasSaved)
+                    dismiss()
+                }
+            } catch {
+                actionError = APIError.from(error).message
+            }
+        }
+    }
+
+    private func showAgain(_ detail: VenueDetail) {
+        Task {
+            do {
+                try await APIClient.shared.send("DELETE", "venues/\(venueId)/dismissal")
+                var viewer = detail.viewer
+                viewer.dismissed = false
+                apply(viewer)
+                actionError = nil
             } catch {
                 actionError = APIError.from(error).message
             }

@@ -296,13 +296,22 @@ struct NoticeBar: View {
     var actionTitle: String?
     var action: (() -> Void)?
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-            Image(systemName: systemImage).foregroundStyle(Color.wtmSecondary).accessibilityHidden(true)
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(Color.wtmSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        // At accessibility sizes the action goes under the text, so neither
+        // is squeezed into breaking words.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.s))
+        layout {
+            HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                Image(systemName: systemImage).foregroundStyle(Color.wtmSecondary).accessibilityHidden(true)
+                Text(text)
+                    .font(.footnote)
+                    .foregroundStyle(Color.wtmSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .font(.footnote.weight(.semibold))

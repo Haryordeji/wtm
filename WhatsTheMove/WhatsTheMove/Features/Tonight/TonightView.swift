@@ -34,6 +34,9 @@ struct TonightView: View {
     @State private var checkIns: [CheckIn] = []
     @State private var path = NavigationPath()
     @State private var debugVenueId: String?
+    /// The place just hidden from the list, for Undo.
+    @State private var hidden: HiddenPick?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Where to look when location isn't available and no area was chosen.
     static let fallbackArea = "east-village"
@@ -48,6 +51,17 @@ struct TonightView: View {
                     TonightMap(picks: response.items, requestId: response.requestId, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location") { pick in
                         path.append(pick.venue)
                     }
+                    // The same area and vibe controls as the list, over the map.
+                    // Text over a map stops growing at the first accessibility
+                    // size, or the controls and card would cover it; the list
+                    // and the venue page still grow all the way.
+                    .safeAreaInset(edge: .top) {
+                        header
+                            .padding(.horizontal, Space.l)
+                            .padding(.bottom, Space.s)
+                            .background(.bar)
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    }
                 } else {
                     list
                 }
@@ -60,9 +74,13 @@ struct TonightView: View {
                     venueId: venue.id,
                     surface: showingMap ? .map : .tonight,
                     requestId: response?.requestId,
+                    position: response?.items.firstIndex { $0.venue.id == venue.id },
                     preview: venue,
                     onViewerChange: { viewer in update(venueId: venue.id) { $0.viewer = viewer } },
-                    onHide: { removePick(venue.id) }
+                    onHide: { hiddenVenue, wasSaved in
+                        removePick(hiddenVenue.id)
+                        hidden = HiddenPick(venue: hiddenVenue, wasSaved: wasSaved)
+                    }
                 )
             }
             .task(id: loadKey) { await load() }
@@ -142,6 +160,8 @@ struct TonightView: View {
         }
         .background(Color.wtmPage)
         .refreshable { await load() }
+        .safeAreaInset(edge: .bottom) { undoBar }
+        .animation(reduceMotion ? nil : .spring(duration: 0.3), value: hidden?.venue.id)
     }
 
     private var header: some View {
@@ -229,6 +249,47 @@ struct TonightView: View {
         }
     }
 
+    /// "Hidden X · Undo", floating above the tab bar: you come back from the
+    /// venue page wherever you'd scrolled, so the top of the list may be
+    /// off screen. Gone after 10 seconds (30 with VoiceOver).
+    @ViewBuilder
+    private var undoBar: some View {
+        if let hidden {
+            NoticeBar(systemImage: "eye.slash", text: "Hidden \(hidden.venue.name)", actionTitle: "Undo") { undoHide(hidden) }
+                // An edge, so it reads as floating over the cards in dark mode too.
+                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Color(.separator), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+                .padding(.horizontal, Space.l)
+                .padding(.bottom, Space.s)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task(id: hidden.venue.id) {
+                    AccessibilityNotification.Announcement("Hidden \(hidden.venue.name). Undo is at the bottom of the screen.").post()
+                    try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 30 : 10))
+                    if self.hidden?.venue.id == hidden.venue.id { self.hidden = nil }
+                }
+        }
+    }
+
+    /// A place just hidden from this list, with what Undo has to put back.
+    private struct HiddenPick {
+        let venue: Venue
+        let wasSaved: Bool
+    }
+
+    private func undoHide(_ pick: HiddenPick) {
+        hidden = nil
+        Task {
+            do {
+                try await APIClient.shared.send("DELETE", "venues/\(pick.venue.id)/dismissal")
+                if pick.wasSaved { try await APIClient.shared.send("PUT", "venues/\(pick.venue.id)/save") }
+                session.noteChange()
+                await load()
+            } catch {
+                self.error = APIError.from(error)
+            }
+        }
+    }
+
     @ViewBuilder
     private var content: some View {
         if let response {
@@ -276,7 +337,7 @@ struct TonightView: View {
             }
             .buttonStyle(.plain)
             .overlay(alignment: .topTrailing) {
-                SaveButton(isSaved: pick.viewer.saved) { toggleSave(pick, surface: .tonight, requestId: response.requestId) }
+                SaveButton(isSaved: pick.viewer.saved) { toggleSave(pick, surface: .tonight, requestId: response.requestId, position: index) }
                     .padding(Space.s)
             }
             .onAppear {
@@ -340,6 +401,12 @@ struct TonightView: View {
         do {
             let result: PicksResponse = try await APIClient.shared.get("recommendations", query: query, near: here)
             response = result
+            #if DEBUG
+            if DebugLaunch.showsHidden, hidden == nil, let first = result.items.first {
+                removePick(first.venue.id)
+                hidden = HiddenPick(venue: first.venue, wasSaved: false)
+            }
+            #endif
             if vibe == nil { availableVibes = result.availableVibes }
             loadedAt = Date()
             error = nil
@@ -371,12 +438,12 @@ struct TonightView: View {
         response = current
     }
 
-    private func toggleSave(_ pick: Pick, surface: EventLogger.Surface, requestId: String?) {
+    private func toggleSave(_ pick: Pick, surface: EventLogger.Surface, requestId: String?, position: Int) {
         let saving = !pick.viewer.saved
         update(venueId: pick.venue.id) { $0.viewer.saved = saving }
         Task {
             do {
-                try await APIClient.shared.send(saving ? "PUT" : "DELETE", "venues/\(pick.venue.id)/save", body: ["surface": surface.rawValue, "requestId": requestId])
+                try await APIClient.shared.send(saving ? "PUT" : "DELETE", "venues/\(pick.venue.id)/save", body: ["surface": surface.rawValue, "requestId": requestId, "position": position])
                 session.noteChange()
             } catch {
                 update(venueId: pick.venue.id) { $0.viewer.saved = !saving }

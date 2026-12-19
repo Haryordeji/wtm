@@ -31,6 +31,8 @@ enum DebugLaunch {
     /// groupVote, area, rate, report, settings
     static var sheet: String? { defaults.string(forKey: "wtmSheet") }
     static var showsMap: Bool { defaults.bool(forKey: "wtmMap") }
+    /// Tonight shows its first pick as just hidden, with Undo (nothing is sent).
+    static var showsHidden: Bool { defaults.bool(forKey: "wtmHidden") }
     /// Signed out: "signUp" or "signIn" opens that screen.
     static var welcomeRoute: String? { defaults.string(forKey: "wtmWelcome") }
     /// Onboarding: "location" or "favorites" starts at that step.
