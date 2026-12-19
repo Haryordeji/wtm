@@ -11,6 +11,7 @@ import SwiftUI
 struct RateSheet: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     let venue: Venue
     let current: Rating?
     /// The tags you gave last time, so rating again starts from them.
@@ -18,9 +19,23 @@ struct RateSheet: View {
     let onChange: (Rating?, [String]) -> Void
 
     @State private var rating: Rating?
-    @State private var tags: Set<String> = []
+    @State private var tags: Set<String>
     @State private var isWorking = false
     @State private var errorMessage: String?
+    @ScaledMetric(relativeTo: .title3) private var iconWidth: CGFloat = 28
+
+    init(venue: Venue, current: Rating?, currentTags: [String], onChange: @escaping (Rating?, [String]) -> Void) {
+        self.venue = venue
+        self.current = current
+        self.currentTags = currentTags
+        self.onChange = onChange
+        // Set before the sheet shows, so starting from last time isn't a
+        // selection (and its haptic).
+        _rating = State(initialValue: current)
+        _tags = State(initialValue: Set(currentTags))
+    }
+
+    private var unchanged: Bool { rating == current && tags == Set(currentTags) }
 
     var body: some View {
         NavigationStack {
@@ -32,7 +47,7 @@ struct RateSheet: View {
                                 rating = option
                             } label: {
                                 HStack(spacing: Space.m) {
-                                    Image(systemName: option.symbol).font(.title3).frame(width: 28)
+                                    Image(systemName: option.symbol).font(.title3).frame(width: iconWidth)
                                     Text(option.title).font(.headline)
                                     Spacer()
                                     if rating == option { Image(systemName: "checkmark").font(.headline) }
@@ -67,6 +82,7 @@ struct RateSheet: View {
                             .font(.subheadline)
                             .foregroundStyle(Color.wtmError)
                             .frame(minHeight: 44)
+                            .disabled(isWorking)
                     }
 
                     if let errorMessage {
@@ -84,15 +100,13 @@ struct RateSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
-                        .disabled(rating == nil || isWorking)
+                        .disabled(rating == nil || isWorking || unchanged)
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .onAppear {
-            rating = current
-            tags = Set(currentTags)
-        }
+        // Full height when there's a rating to change, so your tags and
+        // "Remove my rating" are in view, and when large text needs the room.
+        .presentationDetents(current != nil || typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     }
 
     private func save() {
@@ -116,7 +130,9 @@ struct RateSheet: View {
     }
 
     private func remove() {
+        isWorking = true
         Task {
+            defer { isWorking = false }
             do {
                 try await APIClient.shared.send("DELETE", "venues/\(venue.id)/rating")
                 onChange(nil, [])

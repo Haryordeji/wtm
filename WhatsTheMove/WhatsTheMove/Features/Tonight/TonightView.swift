@@ -18,7 +18,7 @@ struct TonightView: View {
     /// "" means near me. A chosen neighborhood sticks until changed.
     @AppStorage("tonight.areaSlug") private var areaSlug = ""
     @State private var vibe: String?
-    /// Chips worth offering where we're looking, from the last unfiltered load.
+    /// Chips worth offering where we're looking, from the last load.
     @State private var availableVibes: [String]?
     @State private var response: PicksResponse?
     @State private var error: APIError?
@@ -53,9 +53,10 @@ struct TonightView: View {
     private var isLoading: Bool { loadsInFlight > 0 }
     private var mapShown: Bool { showingMap && !(response?.items.isEmpty ?? true) }
     /// Pull to refresh shows the system's spinner over the same list, so the
-    /// list stays at full strength and the header's spinner stays hidden.
+    /// list stays at full strength and the header's spinner stays hidden, but
+    /// a new area or vibe chosen meanwhile still shows its load.
     @State private var refreshing = false
-    private var showsUpdating: Bool { isLoading && !refreshing }
+    private var showsUpdating: Bool { loadsInFlight > (refreshing ? 1 : 0) }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -65,14 +66,17 @@ struct TonightView: View {
                         path.append(pick.venue)
                     } notice: {
                         // Over a map, text stops growing where the map's other text does (D-033).
-                        undoBar.dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                        undoBar(overMap: true).dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     }
                     // The same area and vibe controls as the list, over the map.
                     // Text over a map stops growing at the first accessibility
                     // size, or the controls and card would cover it; the list
                     // and the venue page still grow all the way.
                     .safeAreaInset(edge: .top) {
-                        header
+                        VStack(alignment: .leading, spacing: Space.s) {
+                            header
+                            mapNotices
+                        }
                             .padding(.horizontal, Space.l)
                             .padding(.bottom, Space.s)
                             .background(.bar)
@@ -85,7 +89,7 @@ struct TonightView: View {
             // Undo after hiding a place from its page. The map shows it just
             // above its cards instead.
             .safeAreaInset(edge: .bottom) {
-                if !mapShown { undoBar }
+                if !mapShown { undoBar(overMap: false) }
             }
             .animation(reduceMotion ? nil : .spring(duration: 0.3), value: hidden?.venue.id)
             .navigationTitle("Tonight")
@@ -100,9 +104,10 @@ struct TonightView: View {
                     preview: venue,
                     onViewerChange: { viewer in update(venueId: venue.id) { $0.viewer = viewer } },
                     onHide: { hiddenVenue, wasSaved, requestId, position in
-                        removePick(hiddenVenue.id)
+                        let listId = response?.requestId
+                        let removed = removePick(hiddenVenue.id)
                         undoFailed = false
-                        hidden = HiddenPick(venue: hiddenVenue, wasSaved: wasSaved, requestId: requestId, position: position)
+                        hidden = HiddenPick(venue: hiddenVenue, wasSaved: wasSaved, requestId: requestId, position: position, pick: removed?.pick, index: removed?.index ?? 0, listId: listId)
                     }
                 )
             }
@@ -274,22 +279,40 @@ struct TonightView: View {
         }
     }
 
+    /// Over the map, a line each: a refresh that failed (the pins are the old
+    /// ones), else the evening-ahead note that explains "Opens at 5pm".
+    @ViewBuilder
+    private var mapNotices: some View {
+        if let error, response != nil {
+            NoticeBar(systemImage: "exclamationmark.triangle", text: "Couldn't refresh. \(error.message)", actionTitle: "Retry", oneRow: true) {
+                Task { await load() }
+            }
+        } else if let notice = response?.notice {
+            Label(notice, systemImage: "clock")
+                .font(.footnote)
+                .foregroundStyle(Color.wtmSecondary)
+                .lineLimit(2)
+        }
+    }
+
     /// "Hidden X · Undo", floating above the tab bar: you come back from the
     /// venue page wherever you'd scrolled, so the top of the list may be
-    /// off screen. Gone after 10 seconds (30 with VoiceOver).
+    /// off screen. Over the map it floats above the cards, in one row and at
+    /// their margins. Gone after 10 seconds (30 with VoiceOver).
     @ViewBuilder
-    private var undoBar: some View {
+    private func undoBar(overMap: Bool) -> some View {
         if let hidden {
             let text = undoFailed ? "Couldn't bring back \(hidden.venue.name)." : "Hidden \(hidden.venue.name)"
-            NoticeBar(systemImage: undoFailed ? "exclamationmark.triangle" : "eye.slash", text: text, actionTitle: undoFailed ? "Try again" : "Undo", prominent: true) { undoHide(hidden) }
+            NoticeBar(systemImage: undoFailed ? "exclamationmark.triangle" : "eye.slash", text: text, actionTitle: undoFailed ? "Try again" : "Undo", prominent: true, oneRow: overMap) { undoHide(hidden) }
                 // An edge, so it reads as floating over the cards in dark mode too.
                 .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Color(.separator), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
-                .padding(.horizontal, Space.l)
+                .padding(.horizontal, overMap ? Space.xl : Space.l)
                 .padding(.bottom, Space.s)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: hidden.venue.id) {
-                    AccessibilityNotification.Announcement(undoFailed ? "\(text) Try again is at the bottom of the screen." : "\(text). Undo is at the bottom of the screen.").post()
+                    let place = overMap ? "just above the cards" : "at the bottom of the screen"
+                    AccessibilityNotification.Announcement(undoFailed ? "\(text) Try again is \(place)." : "\(text). Undo is \(place).").post()
                     // Cancelled means the bar was rebuilt (list to map, say), not
                     // that time ran out: leave it for the new bar's own timer.
                     do { try await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 30 : 10)) } catch { return }
@@ -305,6 +328,11 @@ struct TonightView: View {
         /// The list and rank the hide was logged with, so Undo can take it back.
         var requestId: String? = nil
         var position: Int? = nil
+        /// The pick as it was, where it was, and the list it was in, so Undo
+        /// puts it back in place without reloading the list.
+        var pick: Pick? = nil
+        var index = 0
+        var listId: String? = nil
     }
 
     private func undoHide(_ pick: HiddenPick) {
@@ -315,7 +343,15 @@ struct TonightView: View {
                 if pick.wasSaved { try await APIClient.shared.send("PUT", "venues/\(pick.venue.id)/save") }
                 undoFailed = false
                 session.noteChange()
-                await load()
+                // Back where it was, if the list is still the one it left;
+                // after a new area or vibe, a fresh list.
+                if let restored = pick.pick, let listId = pick.listId, var current = response, current.requestId == listId,
+                   !current.items.contains(where: { $0.venue.id == restored.venue.id }) {
+                    current.items.insert(restored, at: min(pick.index, current.items.count))
+                    response = current
+                } else {
+                    await load()
+                }
             } catch {
                 // Back on screen, saying so; trying again is the same tap.
                 undoFailed = true
@@ -420,6 +456,9 @@ struct TonightView: View {
     private func load() async {
         loadsInFlight += 1
         defer { loadsInFlight -= 1 }
+        // A load that answers after the area or vibe changed (a refresh, say)
+        // mustn't replace the newer list.
+        let key = loadKey
         var query: [String: String?] = ["mode": "tonight", "limit": "25", "vibe": vibe]
         var here: CLLocationCoordinate2D?
         if !areaSlug.isEmpty {
@@ -435,6 +474,7 @@ struct TonightView: View {
         do {
             // What this phone kept showing with nothing done, so it rotates out (D-035).
             let result: PicksResponse = try await APIClient.shared.get("recommendations", query: query, near: here, headers: SeenPicks.header())
+            guard key == loadKey else { return }
             response = result
             servedRanks = Dictionary(result.items.enumerated().map { ($1.venue.id, $0) }, uniquingKeysWith: { first, _ in first })
             #if DEBUG
@@ -445,8 +485,8 @@ struct TonightView: View {
                 let pick = result.items[(DebugLaunch.mapPick ?? 1) - 1]
                 Task {
                     try? await Task.sleep(for: .seconds(2))
-                    removePick(pick.venue.id)
-                    hidden = HiddenPick(venue: pick.venue, wasSaved: false)
+                    let removed = removePick(pick.venue.id)
+                    hidden = HiddenPick(venue: pick.venue, wasSaved: false, pick: removed?.pick, index: removed?.index ?? 0, listId: result.requestId)
                 }
             }
             #endif
@@ -457,6 +497,7 @@ struct TonightView: View {
             error = nil
         } catch is CancellationError {
         } catch {
+            guard key == loadKey else { return }
             self.error = APIError.from(error)
         }
     }
@@ -465,10 +506,13 @@ struct TonightView: View {
         myPlan = await PlanActions.current()
     }
 
-    private func removePick(_ venueId: String) {
-        guard var current = response else { return }
-        current.items.removeAll { $0.venue.id == venueId }
+    /// Takes a pick out of the list, and says what and where it was.
+    @discardableResult
+    private func removePick(_ venueId: String) -> (pick: Pick, index: Int)? {
+        guard var current = response, let index = current.items.firstIndex(where: { $0.venue.id == venueId }) else { return nil }
+        let pick = current.items.remove(at: index)
         response = current
+        return (pick, index)
     }
 
     private func loadCheckIns() async {

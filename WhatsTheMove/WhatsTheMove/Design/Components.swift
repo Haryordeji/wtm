@@ -296,6 +296,9 @@ struct NoticeBar: View {
     var actionTitle: String?
     /// Floating on its own (Undo): readable text, not fine print.
     var prominent = false
+    /// Over a map: one row at every size, the text cut short if it must be
+    /// (VoiceOver still reads all of it).
+    var oneRow = false
     var action: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -303,7 +306,7 @@ struct NoticeBar: View {
     var body: some View {
         // At accessibility sizes the action goes under the text, so neither
         // is squeezed into breaking words.
-        let layout = typeSize.isAccessibilitySize
+        let layout = typeSize.isAccessibilitySize && !oneRow
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.s))
         layout {
@@ -312,6 +315,7 @@ struct NoticeBar: View {
                 Text(text)
                     .font(prominent ? .subheadline : .footnote)
                     .foregroundStyle(prominent ? Color.primary : Color.wtmSecondary)
+                    .lineLimit(oneRow ? 1 : nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let actionTitle, let action {

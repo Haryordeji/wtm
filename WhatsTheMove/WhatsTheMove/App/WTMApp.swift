@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import MapKit
 import UserNotifications
 
 @main
@@ -18,6 +19,10 @@ struct WTMApp: App {
     init() {
         // UIKit-backed pieces (alerts, dialogs) take the brand tint too.
         UIView.appearance().tintColor = .wtmAccent
+        // Except inside maps: your location and the button that finds you
+        // keep the system blue, as in Maps, so you don't read as one more
+        // orange pin. Pins set their own color.
+        UIView.appearance(whenContainedInInstancesOf: [MKMapView.self]).tintColor = .systemBlue
         // Set before launch finishes so a tap on a reminder isn't missed.
         UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
     }

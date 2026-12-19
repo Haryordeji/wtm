@@ -6,7 +6,8 @@
 //  in a row along the bottom. Tapping a pin and swiping the cards select the
 //  same pick, so a pin hidden under its neighbors is still a swipe away. Tap a
 //  card to open the place. Zoomed in, the map follows the cards to pins off
-//  screen. A notice (Undo after a hide) floats just above the cards.
+//  screen. A notice (Undo after a hide) floats just above the cards, and the
+//  map keeps its pins clear of it.
 //
 
 import SwiftUI
@@ -40,14 +41,21 @@ struct TonightMap<Notice: View>: View {
 
     @State private var selection: String?
     @State private var position: MapCameraPosition = .automatic
-    /// Where the camera settled last, and the map's size and covered edges,
-    /// for following the cards to pins off screen.
-    @State private var camera: MapCamera?
+    /// The camera as it is right now, mid-move included, and the map's size
+    /// and covered edges, for following the cards to pins off screen.
+    @State private var live = LiveCamera()
     @State private var frame = MapFrame()
+    @State private var noticeHeight: CGFloat = 0
 
     private struct MapFrame: Equatable {
         var size = CGSize.zero
         var insets = EdgeInsets()
+    }
+
+    /// Changes every frame while the map moves, so it's kept where changing
+    /// it doesn't redraw the view.
+    private final class LiveCamera {
+        var camera: MapCamera?
     }
 
     var body: some View {
@@ -65,7 +73,7 @@ struct TonightMap<Notice: View>: View {
                     .tag(pick.id)
             }
         }
-        .onMapCameraChange(frequency: .onEnd) { camera = $0.camera }
+        .onMapCameraChange(frequency: .continuous) { live.camera = $0.camera }
         .onGeometryChange(for: MapFrame.self) { MapFrame(size: $0.size, insets: $0.safeAreaInsets) } action: { frame = $0 }
         .mapStyle(.standard(pointsOfInterest: .excludingAll))
         .mapControls {
@@ -75,12 +83,17 @@ struct TonightMap<Notice: View>: View {
         // Framing all pins allows for their normal size; the selected one is
         // bigger, and would tuck under the area and vibe controls.
         .safeAreaPadding(.top, Space.xl)
+        // The notice covers the map, not the cards: pins, the Maps logo and
+        // following the cards all keep clear of it.
+        .safeAreaPadding(.bottom, noticeHeight)
         .safeAreaInset(edge: .bottom) {
             if !shown.isEmpty {
                 cards
                     // Over the map rather than pushing the cards up while it shows.
                     .overlay(alignment: .top) {
-                        notice.alignmentGuide(.top) { $0[.bottom] }
+                        VStack(spacing: 0) { notice }
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noticeHeight = $0 }
+                            .alignmentGuide(.top) { $0[.bottom] }
                     }
             }
         }
@@ -110,6 +123,13 @@ struct TonightMap<Notice: View>: View {
                 }
                 return
             }
+            // One pick back (Undo): the map stays put too, with that pick
+            // selected, so its card and pin show where it went back.
+            let added = Set(new).subtracting(old)
+            if new.count == old.count + 1, added.count == 1, let back = added.first {
+                selection = back
+                return
+            }
             // A new area or vibe: frame the new picks and select the first.
             selection = new.first
             position = .automatic
@@ -119,18 +139,31 @@ struct TonightMap<Notice: View>: View {
     /// Zoomed in, a swiped-to card's pin can be off screen or under the cards
     /// or controls: move the map, at the same zoom, so the pin sits in the
     /// middle of the open part. Framing all the pins (the start, a new area)
-    /// shows them all already.
+    /// shows them all already. Works from the camera as it is mid-move, so
+    /// quick swipes in a row each land on their pin.
     private func follow(_ pick: Pick, proxy: MapProxy) {
-        guard position != .automatic, let camera, frame.size != .zero else { return }
+        guard position != .automatic, let camera = live.camera, frame.size != .zero else { return }
         let open = CGRect(
             x: frame.insets.leading,
             y: frame.insets.top,
             width: frame.size.width - frame.insets.leading - frame.insets.trailing,
             height: frame.size.height - frame.insets.top - frame.insets.bottom
         )
-        // Room for the pin's balloon above its point, and off the sides.
-        let clear = open.inset(by: UIEdgeInsets(top: 56, left: Space.xl, bottom: Space.s, right: Space.xl))
-        if let point = proxy.convert(pick.venue.coordinate, to: .local), clear.contains(point) { return }
+        // Room for the pin's balloon above its point and its name below, and off the sides.
+        let clear = open.inset(by: UIEdgeInsets(top: 56, left: Space.xl, bottom: 28, right: Space.xl))
+        let point = proxy.convert(pick.venue.coordinate, to: .local)
+        if let point, clear.contains(point) { return }
+        // More than about a screen away, a pan at the same zoom would land
+        // with nothing familiar in view: zoom out to show the pin and where
+        // you were looking.
+        if let point, !open.insetBy(dx: -open.width, dy: -open.height).contains(point) {
+            let from = MKMapPoint(camera.centerCoordinate), to = MKMapPoint(pick.venue.coordinate)
+            let both = MKMapRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(from.x - to.x), height: abs(from.y - to.y))
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) {
+                position = .rect(both.insetBy(dx: -both.width * 0.3, dy: -both.height * 0.3))
+            }
+            return
+        }
         guard let middle = proxy.convert(CGPoint(x: open.midX, y: open.midY + 28), from: .local) else { return }
         let pin = pick.venue.coordinate
         let center = CLLocationCoordinate2D(
@@ -162,7 +195,7 @@ struct TonightMap<Notice: View>: View {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, pick in
                     Button { open(pick) } label: {
                         // Compact at accessibility sizes, so the cards leave room for the map.
-                        PickCard(pick: pick, style: typeSize.isAccessibilitySize ? .compact : .standard, showsWalk: showsWalk, rank: index + 1, fillsHeight: true)
+                        PickCard(pick: pick, style: typeSize.isAccessibilitySize ? .compact : .standard, showsWalk: showsWalk, rank: index + 1)
                     }
                     .buttonStyle(.plain)
                     .containerRelativeFrame(.horizontal)

@@ -17,11 +17,13 @@ struct PickCard: View {
     var style: Style = .standard
     /// Walk times only mean something from where you are, not from an area's center.
     var showsWalk = true
-    /// On the map: the pin's number, so card and pin read as one.
+    /// On the map: the pin's number, so card and pin read as one. Map cards
+    /// keep each fact to one line and take the row's height, so they come out
+    /// nearly the same size, with no gap above a shorter one where a tap
+    /// reaches neither the card nor the map. VoiceOver still reads it all.
     var rank: Int?
-    /// On the map: as tall as the row's tallest card, so there's no gap above
-    /// a shorter one where a tap reaches neither the card nor the map.
-    var fillsHeight = false
+
+    private var onMap: Bool { rank != nil }
 
     private var reasonLimit: Int {
         switch style {
@@ -38,10 +40,23 @@ struct PickCard: View {
                     .font(.venueName(style == .top ? .title2 : style == .compact ? .headline : .title3))
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
-                    .padding(.trailing, 44) // room for the save button
-                metaLine
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(onMap ? (typeSize.isAccessibilitySize ? 2 : 1) : nil)
+                    .padding(.trailing, onMap ? 0 : 44) // room for the save button
+                Group {
+                    if onMap {
+                        // One line that keeps the walk: the kind goes first, then the neighborhood.
+                        let place = pick.venue.neighborhood ?? pick.venue.kindAndPlace
+                        ViewThatFits(in: .horizontal) {
+                            metaLine(pick.venue.kindAndPlace)
+                            metaLine(place)
+                            metaLine(walk == nil ? place : "")
+                        }
+                    } else {
+                        metaLine(pick.venue.kindAndPlace)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .font(.subheadline)
                 HoursText(hours: pick.hours)
             }
 
@@ -61,7 +76,8 @@ struct PickCard: View {
                 }
             }
         }
-        .frame(maxHeight: fillsHeight ? .infinity : nil, alignment: .top)
+        .lineLimit(onMap ? 1 : nil)
+        .frame(maxHeight: onMap ? .infinity : nil, alignment: .top)
         .cardBackground()
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
@@ -71,12 +87,15 @@ struct PickCard: View {
         pick.reasons.prefix(reasonLimit).firstIndex { $0.kind.hasPrefix("friends_") }
     }
 
+    private var walk: String? {
+        showsWalk ? Format.howFar(walk: pick.walkMinutes, meters: pick.distanceMeters) : nil
+    }
+
     /// "Wine bar · East Village · 6 min walk". The walk, the deciding fact at
     /// 11pm, is full strength.
-    private var metaLine: Text {
-        let place = pick.venue.kindAndPlace
+    private func metaLine(_ place: String) -> Text {
         let base = Text(place).foregroundStyle(Color.wtmSecondary)
-        guard showsWalk, let walk = Format.howFar(walk: pick.walkMinutes, meters: pick.distanceMeters) else { return base }
+        guard let walk else { return base }
         let walkText = Text(walk).foregroundStyle(.primary)
         return place.isEmpty ? walkText : base + Text(" · ").foregroundStyle(Color.wtmSecondary) + walkText
     }
