@@ -411,6 +411,9 @@ struct GroupPick: Codable, Hashable, Identifiable {
     /// organizer. Nil if you can't join it (not the organizer's friend) or the
     /// organizer has changed plans.
     let plan: LockedPlan?
+    /// The organizer made other plans or cancelled this one, so the result is
+    /// off tonight. Optional: older servers don't send it.
+    let planEnded: Bool?
 
     struct LockedPlan: Codable, Hashable {
         let id: String

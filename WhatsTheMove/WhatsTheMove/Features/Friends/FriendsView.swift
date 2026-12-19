@@ -313,9 +313,13 @@ struct PlanRow: View {
                 if !plan.isMine {
                     if plan.viewerJoined {
                         Button(action: toggleJoin) {
-                            Label("You're in", systemImage: "checkmark")
-                                .lineLimit(1)
-                                .fixedSize()
+                            // Not a Label: in a list row it can drop the words.
+                            HStack(spacing: Space.xs) {
+                                Image(systemName: "checkmark").accessibilityHidden(true)
+                                Text("You're in")
+                            }
+                            .lineLimit(1)
+                            .fixedSize()
                         }
                         .buttonStyle(.primaryCompact)
                         .disabled(isWorking)
@@ -344,7 +348,9 @@ private struct GroupVoteRow: View {
         let place = pick.lockedOption?.venue.name ?? "the pick"
         switch pick.status {
         // "Going" only if you are: the organizer, or you said you're in.
-        case .locked: return pick.viewerGoing ? "Going to \(place)" : "Locked: \(place)"
+        case .locked:
+            if pick.viewerGoing { return "Going to \(place)" }
+            return pick.planEnded == true ? "Plans changed" : "Locked: \(place)"
         case .cancelled: return "Cancelled"
         case .expired: return "Ended"
         case .voting:

@@ -143,7 +143,8 @@ struct GroupVoteView: View {
                         OptionCard(
                             option: option,
                             isMyVote: pick.myVoteOptionId == option.id,
-                            isWinner: pick.lockedVenueId == option.venue.id,
+                            // Not marked as the pick once the organizer left it.
+                            isWinner: pick.lockedVenueId == option.venue.id && pick.planEnded != true,
                             isOpen: pick.status == .voting,
                             // One swap at a time: two at once could land on the same place.
                             canSwap: pick.creator.isMe && pick.status == .voting && option.voteCount == 0 && working == nil,
@@ -168,7 +169,7 @@ struct GroupVoteView: View {
     private func statusTitle(_ pick: GroupPick) -> String {
         switch pick.status {
         case .voting: return pick.myVoteOptionId == nil ? "Where are we going tonight?" : "Your vote is in"
-        case .locked: return "It's decided"
+        case .locked: return pick.planEnded == true ? "Plans changed" : "It's decided"
         case .cancelled: return "This vote was cancelled"
         case .expired: return "This vote has ended"
         }
@@ -240,7 +241,7 @@ struct GroupVoteView: View {
             error = nil
             // What a lock would replace (organizer), or your plan if you're not in (locked).
             let pick = response.pick
-            if (pick.status == .voting && pick.creator.isMe) || (pick.status == .locked && !pick.viewerGoing) {
+            if (pick.status == .voting && pick.creator.isMe) || (pick.status == .locked && !pick.viewerGoing && pick.planEnded != true) {
                 currentPlan = await PlanActions.current()
             }
         } catch is CancellationError {
@@ -394,7 +395,7 @@ private struct OptionCard: View {
                 : Format.names(option.voters, others: option.otherVoterCount ?? 0)
             HStack(spacing: Space.s) {
                 if option.voteCount == 0 {
-                    Text("No votes yet").font(.subheadline).foregroundStyle(Color.wtmSecondary)
+                    Text(isOpen ? "No votes yet" : "No votes").font(.subheadline).foregroundStyle(Color.wtmSecondary)
                 } else {
                     if !option.voters.isEmpty { AvatarStack(names: option.voters, size: 22) }
                     Text(voterText).font(.subheadline.weight(.medium))
@@ -402,7 +403,7 @@ private struct OptionCard: View {
                 Spacer()
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(option.voteCount == 0 ? "No votes yet" : "\(option.voteCount) \(option.voteCount == 1 ? "vote" : "votes"): \(voterText)")
+            .accessibilityLabel(option.voteCount == 0 ? (isOpen ? "No votes yet" : "No votes") : "\(option.voteCount) \(option.voteCount == 1 ? "vote" : "votes"): \(voterText)")
 
             if isOpen {
                 HStack(spacing: Space.s) {
@@ -465,6 +466,15 @@ private struct LockedBanner: View {
                     option.venue.openWalkingDirections()
                 }
                 .buttonStyle(.primary)
+            } else if pick.planEnded == true {
+                // Nobody should head to a place the organizer left. The
+                // page's title already says "Plans changed".
+                Text(pick.creator.isMe
+                     ? "You locked in \(option.venue.name), then made other plans. Friends who open this vote see it's off."
+                     : "\(pick.creator.firstName) locked in \(option.venue.name), then changed plans. Check with them before you head out.")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.wtmSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(pick.creator.isMe ? "You locked in \(option.venue.name)" : "\(pick.creator.firstName) locked in \(option.venue.name)")
                     .font(.headline)

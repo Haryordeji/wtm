@@ -235,11 +235,11 @@ async function main() {
   const lockedPlan = plansNow.json.plans.find((p: any) => p.isMine);
   expect(lockedPlan && lockedPlan.joined.length === 0 && lock.json.pick.plan?.id === lockedPlan.id && lock.json.pick.plan.viewerIn, 'locking makes it my plan and signs nobody else up');
   const mayaLocked = await call('GET', `/api/v1/picks/${gp.json.pick.id}`, mayaLogin.token);
-  expect(mayaLocked.json.pick.plan?.id === lockedPlan.id && mayaLocked.json.pick.plan.viewerIn === false, 'a voter is offered the plan, not put on it');
+  expect(mayaLocked.json.pick.plan?.id === lockedPlan.id && mayaLocked.json.pick.plan.viewerIn === false && mayaLocked.json.pick.planEnded === false, 'a voter is offered the plan, not put on it');
   expect((await call('POST', `/api/v1/plans/${lockedPlan.id}/join`, mayaLogin.token)).status === 204, 'a voter joins from the vote');
   expect((await call('GET', `/api/v1/picks/${gp.json.pick.id}`, mayaLogin.token)).json.pick.plan?.viewerIn === true, 'the vote shows they are in');
   const pubLocked = await call('GET', `/api/v1/public/picks/${token}`);
-  expect(pubLocked.json.pick.status === 'locked', 'public page shows locked');
+  expect(pubLocked.json.pick.status === 'locked' && pubLocked.json.pick.planEnded === false && !('plan' in pubLocked.json.pick), 'public page shows locked, without the plan');
   expect((await call('POST', `/api/v1/public/picks/${token}/vote`, null, { optionId: opt, name: 'Late' })).status === 409, 'no votes after lock');
   const page = await fetch(`${BASE}/p/${token}`);
   expect(page.status === 200 && (await page.text()).includes('Where are we going tonight?'), 'vote page renders');
@@ -256,6 +256,14 @@ async function main() {
   expect(swaps.every((r) => r.status === 200) && new Set(swapped.json.pick.options.map((o: any) => o.venue.id)).size === 3, `two swaps at once bring two different places -> ${swaps.map((r) => r.status)}`);
   const locks = await Promise.all([o0, o1].map((optionId) => call('POST', `/api/v1/picks/${near.json.pick.id}/lock`, you.token, { optionId })));
   expect(locks.map((r) => r.status).sort().join() === '200,409', `two locks at once: one wins -> ${locks.map((r) => r.status)}`);
+  // That lock replaced the plan the first vote became: its result is off, and
+  // members and link voters are told, never where the organizer went instead.
+  const offForMaya = (await call('GET', `/api/v1/picks/${gp.json.pick.id}`, mayaLogin.token)).json.pick;
+  expect(offForMaya.status === 'locked' && offForMaya.plan === null && offForMaya.planEnded === true, 'a vote whose plan changed says so');
+  const offPublic = (await call('GET', `/api/v1/public/picks/${token}`)).json.pick;
+  expect(offPublic.planEnded === true && !('plan' in offPublic), 'the vote page says it is off, without the new plan');
+  const nowOn = (await call('GET', `/api/v1/picks/${near.json.pick.id}`, you.token)).json.pick;
+  expect(nowOn.planEnded === false && nowOn.plan?.viewerIn === true, 'the vote locked last is the plan');
 
   // --- Events ------------------------------------------------------------------------
   const ev = await call('POST', '/api/v1/events', you.token, { events: [{ type: 'impression', venueId: vid, surface: 'tonight', requestId: recs.json.requestId, position: 0 }, { type: 'save' }] });

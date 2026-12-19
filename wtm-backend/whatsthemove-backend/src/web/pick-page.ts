@@ -52,6 +52,7 @@ const page = (token: string) => `<!doctype html>
   .namebox input { width: 100%; border: 0; background: transparent; color: var(--text); font: 600 18px var(--sans); outline: none; }
   .note { color: var(--muted); font-size: 14px; text-align: center; margin-top: 18px; }
   .banner { background: var(--card); border: 1.5px solid var(--good); border-radius: 18px; padding: 18px; margin-bottom: 18px; }
+  .banner.off { border-color: var(--line); }
   .banner a { display: inline-block; margin-top: 12px; background: var(--accent); color: var(--on-accent); text-decoration: none;
               font-weight: 600; padding: 12px 18px; border-radius: 12px; }
   .err { color: #ff8a7a; text-align: center; margin: 12px 0; min-height: 1.2em; }
@@ -88,13 +89,18 @@ const page = (token: string) => `<!doctype html>
     $("title").textContent = p.title || "Where are we going tonight?";
     const total = p.options.reduce((s, o) => s + o.voteCount, 0);
     const status = p.status;
-    $("sub").textContent = status === "locked" ? p.creator.firstName + " locked it in." :
+    $("sub").textContent = status === "locked" ? (p.planEnded ? p.creator.firstName + " changed plans, so this one's off." : p.creator.firstName + " locked it in.") :
       status === "expired" ? "Voting closed." :
       p.creator.firstName + " is picking a spot near " + p.anchorLabel + ". " + total + (total === 1 ? " vote" : " votes") + " so far.";
     const locked = $("locked"); locked.textContent = "";
     if (status === "locked") {
       const o = p.options.find((x) => x.venue.id === p.lockedVenueId);
-      if (o) {
+      if (o && p.planEnded) {
+        // The organizer isn't going there now: no directions to it.
+        const b = el("div", "banner off");
+        b.append(el("div", "meta", "Plans changed"), el("div", "name", o.venue.name), el("div", "meta", p.creator.firstName + " isn't going here now. Check with them before you head out."));
+        locked.append(b);
+      } else if (o) {
         const b = el("div", "banner");
         b.append(el("div", "meta", "Tonight's spot"), el("div", "name", o.venue.name), el("div", "meta", [o.venue.categoryLabel, o.venue.neighborhood, o.venue.address].filter(Boolean).join(" · ")));
         const a = el("a", null, "Open in Maps");
@@ -106,7 +112,7 @@ const page = (token: string) => `<!doctype html>
     $("note").style.display = status === "voting" ? "" : "none";
     const list = $("options"); list.textContent = "";
     for (const o of p.options) {
-      const btn = el("button", "opt" + (p.myVoteOptionId === o.id ? " mine" : "") + (p.lockedVenueId === o.venue.id ? " locked" : ""));
+      const btn = el("button", "opt" + (p.myVoteOptionId === o.id ? " mine" : "") + (p.lockedVenueId === o.venue.id && !p.planEnded ? " locked" : ""));
       btn.disabled = status !== "voting";
       btn.setAttribute("aria-pressed", String(p.myVoteOptionId === o.id));
       btn.append(el("div", "name", o.venue.name));

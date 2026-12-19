@@ -132,24 +132,37 @@ function serializePick(p: PickRow, viewer: PickViewer) {
   };
 }
 
-// For a locked vote: the organizer's plan it became, while they're still
-// going there, and whether this viewer said they're in. Locking doesn't sign
-// voters up (a vote is an opinion, not a commitment, D-026): they join with
-// one tap. Only the organizer and their friends can see or join the plan.
+// For a locked vote, two things:
+// - plan: the organizer's plan it became, while they're still going there,
+//   and whether this viewer said they're in. Locking doesn't sign voters up (a
+//   vote is an opinion, not a commitment, D-026): they join with one tap. Only
+//   the organizer and their friends can see or join the plan.
+// - planEnded: before the night is over, the organizer made another plan or
+//   cancelled this one, so the result is off. Everyone who saw the result is
+//   told, link voters included, so nobody heads to a place the group left. It
+//   says only that this place is off, never where the organizer went instead.
 async function lockedPlanFor(p: PickRow, viewer: PickViewer) {
-  if (p.status !== 'locked' || !p.lockedVenueId || viewer.kind !== 'member') return null;
-  const isCreator = viewer.userId === p.creatorId;
-  if (!isCreator && !viewer.friendIds.has(p.creatorId)) return null;
-  const plan = await prisma.plan.findFirst({
-    where: { userId: p.creatorId, venueId: p.lockedVenueId, expiresAt: { gt: new Date() } },
-    select: { id: true, joins: { where: { userId: viewer.userId }, select: { userId: true } } },
+  if (p.status !== 'locked' || !p.lockedVenueId) return { plan: null, planEnded: false };
+  const now = new Date();
+  const live = await prisma.plan.findFirst({
+    where: { userId: p.creatorId, venueId: p.lockedVenueId, expiresAt: { gt: now } },
+    select: { id: true, joins: { select: { userId: true } } },
   });
-  return plan ? { id: plan.id, viewerIn: isCreator || plan.joins.length > 0 } : null;
+  if (!live) return { plan: null, planEnded: p.expiresAt > now };
+  if (viewer.kind !== 'member') return { plan: null, planEnded: false };
+  const isCreator = viewer.userId === p.creatorId;
+  if (!isCreator && !viewer.friendIds.has(p.creatorId)) return { plan: null, planEnded: false };
+  return { plan: { id: live.id, viewerIn: isCreator || live.joins.some((j) => j.userId === viewer.userId) }, planEnded: false };
 }
 
 // A pick as a member sees it in the app.
 async function servePick(p: PickRow, viewer: PickViewer & { kind: 'member' }) {
-  return { ...serializePick(p, viewer), plan: await lockedPlanFor(p, viewer) };
+  return { ...serializePick(p, viewer), ...(await lockedPlanFor(p, viewer)) };
+}
+
+// A pick as anyone with the link sees it: whether the result is off, never the plan.
+async function servePublicPick(p: PickRow, viewer: PickViewer & { kind: 'public' }) {
+  return { ...serializePick(p, viewer), planEnded: (await lockedPlanFor(p, viewer)).planEnded };
 }
 
 // Tonight's picks you're in, for the Friends tab: still voting, decided, or
@@ -393,7 +406,7 @@ export const getPublicPick = handler('Get public pick', async (req: Request, res
   const pick = await loadPublic(req, publicReadsPerIp);
   const key = guestKeyFrom(req);
   const me = key ? await prisma.groupPickMember.findUnique({ where: { guestKey: key }, select: { id: true, groupPickId: true } }) : null;
-  res.json({ pick: serializePick(pick, { kind: 'public', guestMemberId: me?.groupPickId === pick.id ? me.id : undefined }) });
+  res.json({ pick: await servePublicPick(pick, { kind: 'public', guestMemberId: me?.groupPickId === pick.id ? me.id : undefined }) });
 });
 
 export const votePublicPick = handler('Vote public pick', async (req: Request, res: Response) => {
@@ -432,5 +445,5 @@ export const votePublicPick = handler('Vote public pick', async (req: Request, r
     { maxWait: 5000, timeout: 5000 }
   );
   const full = (await loadPick({ id: pick.id }))!;
-  res.json({ guestKey: me.guestKey, pick: serializePick(full, { kind: 'public', guestMemberId: me.id }) });
+  res.json({ guestKey: me.guestKey, pick: await servePublicPick(full, { kind: 'public', guestMemberId: me.id }) });
 });
