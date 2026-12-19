@@ -134,6 +134,7 @@ Errors are `{ error: { message, code } }`. Codes the app may meet: `INVALID_INPU
 - `Event`: impressions and actions tied to a request id and the pick's rank, with no place and no coordinates; rows are deleted after 90 days (D-016, D-031, D-035). Undo right after a hide deletes that hide's event.
 - `ServedList`: each recommendation list as served (keyed by its request id): mode, night phase, anchor kind or area slug, vibe, candidate count, and each rank's reason kinds. No places and no coordinates; deleted after 90 days (D-031).
 - Foreign keys to users cascade; foreign keys to venues restrict, so a reseed can't delete people's activity.
+- Times are UTC in `timestamp without time zone` columns: Prisma writes them (checked: rows created at 12:56 UTC read 12:56). The database's own clock runs on New York time, so `now()`, `CURRENT_TIMESTAMP` and the columns' SQL defaults are 5 hours off from stored values. Raw SQL takes times as parameters from code and never inserts rows that rely on a default; no raw SQL today reads the clock or inserts (B-41). Switch the columns to `timestamptz` before any reporting in SQL.
 
 ### Location (D-012, D-023)
 
