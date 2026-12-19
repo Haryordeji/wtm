@@ -194,8 +194,8 @@ export async function recommend(input: RecommendInput): Promise<{
   requestId: string;
   items: RecommendationItem[];
   candidateCount: number;
-  // Vibe chips worth offering here tonight (VIBE_FILTER); null when the
-  // request was itself filtered or was for specific venues.
+  // Vibe chips worth offering here tonight (VIBE_FILTER), counted the same
+  // with or without a vibe applied; null for specific venues.
   availableVibes: string[] | null;
   // Whether "tonight" meant the night under way or the evening ahead (NIGHT).
   phase: NightPhase;
@@ -389,8 +389,8 @@ export async function recommend(input: RecommendInput): Promise<{
     const venueTaste = venueTasteVector(category, v.features, a.fanVibes, a.fans.size);
     const distanceM = input.anchor ? distanceMeters(input.anchor, { lat: v.latitude, lng: v.longitude }) : null;
     const hours = hoursStatus(v.weeklyHours, at);
-    const openTonight = night.phase === 'ahead' ? openThisEvening(v.weeklyHours, at) : null;
-    if (vibeCounts && distanceM !== null && distanceM <= VIBE_FILTER.CHIP_RADIUS_M && !hoursFit(ctx, hours, openTonight).excluded) {
+    const opensThisEvening = night.phase === 'ahead' ? openThisEvening(v.weeklyHours, at) : null;
+    if (vibeCounts && distanceM !== null && distanceM <= VIBE_FILTER.CHIP_RADIUS_M && !hoursFit(ctx, hours, opensThisEvening).excluded) {
       for (const key of VIBE_KEYS) if ((venueTaste[key] ?? 0) >= VIBE_FILTER.MIN_EVIDENCE) vibeCounts.set(key, (vibeCounts.get(key) ?? 0) + 1);
     }
     // A vibe chip ("Wine bars") keeps places with real evidence of that vibe,
@@ -429,7 +429,7 @@ export async function recommend(input: RecommendInput): Promise<{
       distanceM: distanceM ?? 0,
       dataQuality: v.dataQuality,
       hours,
-      openThisEvening: openTonight,
+      openThisEvening: opensThisEvening,
       signals: {
         friends: a.friend,
         circlePeople: a.circle.size,

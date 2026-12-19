@@ -81,8 +81,8 @@ export const getRecommendations = handler('Get recommendations', async (req: Req
     anchor: { kind: anchorKind, label: anchorLabel, latitude: anchor.lat, longitude: anchor.lng, outsideServiceArea },
     generatedAt: at.toISOString(),
     items: result?.items ?? [],
-    // Vibe chips worth showing here (each has a few places nearby). Null
-    // when a vibe is already applied: the app keeps the chips it had.
+    // Vibe chips worth showing here (each has a few places nearby), the same
+    // with a vibe applied. Null outside the service area.
     availableVibes: result?.availableVibes ?? null,
     // 'live' (the night under way) or 'ahead' (before it starts: places that
     // open later tonight count). Null outside the service area.

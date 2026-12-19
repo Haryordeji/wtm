@@ -203,7 +203,10 @@ export const undismissVenue = handler('Undismiss venue', async (req: Request, re
   res.status(204).end();
 });
 
-// Next-day chips: replaces this person's tags for the place.
+// Next-day chips: replaces this person's tags for the place. Tags are said
+// with a rating ("What was it like?") and go when it does, so a place you
+// haven't rated takes none: otherwise a removal that lands between a rating
+// and its tags leaves tags counting toward the place's with no rating.
 export const tagVenue = handler('Tag venue', async (req: Request, res: Response) => {
   const userId = requireUserId(req);
   const venueId = paramId(req);
@@ -214,8 +217,14 @@ export const tagVenue = handler('Tag venue', async (req: Request, res: Response)
   await requireVenue(venueId);
   const unique = Array.from(new Set(tags as string[]));
   // Taking turns per person: two saves at once leave one set, not both merged.
+  // Removing a rating takes the same turn, so it can't land between this
+  // check and the write.
   await prisma.$transaction(async (tx) => {
     await lockPerson(tx, userId);
+    if (unique.length > 0) {
+      const rated = await tx.rating.findUnique({ where: { userId_venueId: { userId, venueId } }, select: { userId: true } });
+      if (!rated) fail(409, 'NOT_RATED', 'Rate this place first: what it was like goes with a rating');
+    }
     await tx.venueTag.deleteMany({ where: { userId, venueId } });
     await tx.venueTag.createMany({ data: unique.map((tag) => ({ userId, venueId, tag })), skipDuplicates: true });
   });

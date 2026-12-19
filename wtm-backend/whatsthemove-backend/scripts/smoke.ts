@@ -164,6 +164,9 @@ async function main() {
   expect((await call('DELETE', `/api/v1/venues/${vid}/rating`, you.token)).status === 204, 'remove rating');
   const unrated = await call('GET', `/api/v1/venues/${vid}`, you.token, undefined, HERE);
   expect(unrated.json.viewer.rating === null && unrated.json.viewer.tags.length === 0, "removing a rating removes the tags said with it");
+  const unratedTags = await call('PUT', `/api/v1/venues/${vid}/tags`, you.token, { tags: ['talkable'] });
+  expect(unratedTags.status === 409 && unratedTags.json.error.code === 'NOT_RATED', `tags for a place with no rating -> 409 NOT_RATED (got ${unratedTags.status})`);
+  expect((await call('PUT', `/api/v1/venues/${vid}/tags`, you.token, { tags: [] })).status === 204, 'clearing tags needs no rating');
   expect((await call('PUT', `/api/v1/venues/${vid}/rating`, you.token, { value: 'loved' })).status === 204, 'rate again');
   expect((await call('PUT', `/api/v1/venues/${vid}/tags`, you.token, { tags: ['talkable', 'no_cover'] })).status === 204, 'tag again');
   expect((await call('PUT', `/api/v1/venues/${vid}/dismissal`, you.token, { reason: 'too_far' })).status === 204, 'dismiss');
