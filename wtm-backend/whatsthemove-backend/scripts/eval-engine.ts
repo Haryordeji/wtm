@@ -133,15 +133,22 @@ async function main() {
   if (first) {
     console.log(`\nBrowsing an area (${handles[0]}, Fri 10pm)`);
     for (const line of await areaRows(first.id, new Date(TIMES[1][1]))) console.log(line);
+  }
+  // A vote needs a group: the first of these people with two friends to bring.
+  for (const handle of handles) {
+    const organizer = await prisma.user.findUnique({ where: { handle }, select: { id: true } });
+    if (!organizer) continue;
     const friendRows = await prisma.friendship.findMany({
-      where: { status: 'accepted', OR: [{ requesterId: first.id }, { addresseeId: first.id }] },
+      where: { status: 'accepted', OR: [{ requesterId: organizer.id }, { addresseeId: organizer.id }] },
       select: { requesterId: true, addresseeId: true },
       orderBy: { createdAt: 'asc' },
       take: 2,
     });
-    const members = [first.id, ...friendRows.map((f) => (f.requesterId === first.id ? f.addresseeId : f.requesterId))];
-    console.log(`\nGroup votes by area (${handles[0]} and ${members.length - 1} friends, Fri 10pm): areas past 15 min`);
+    if (friendRows.length < 2) continue;
+    const members = [organizer.id, ...friendRows.map((f) => (f.requesterId === organizer.id ? f.addresseeId : f.requesterId))];
+    console.log(`\nGroup votes by area (${handle} and 2 friends, Fri 10pm): areas past 15 min`);
     for (const line of await groupRows(members, new Date(TIMES[1][1]))) console.log(line);
+    break;
   }
 }
 
