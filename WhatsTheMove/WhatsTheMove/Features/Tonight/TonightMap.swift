@@ -232,7 +232,7 @@ struct TonightMap<Notice: View>: View {
         }
         var points = near.map { (point: MKMapPoint($0.venue.coordinate), rise: $0.id == id ? PinRoom.selectedBalloon : PinRoom.balloon) }
         if let anchor { points.append((MKMapPoint(anchor), PinRoom.dot)) }
-        place(framing(points, least: leastWidth), leftOut: shown.count - near.count, selected: id)
+        place(framing(points, least: leastWidth, top: PinRoom.top), leftOut: shown.count - near.count, selected: id)
     }
 
     /// Every pick, each with room for the selected balloon, so swiping from
@@ -241,7 +241,7 @@ struct TonightMap<Notice: View>: View {
     private func frameAll(selected id: String?) {
         var points = shown.map { (point: MKMapPoint($0.venue.coordinate), rise: PinRoom.selectedBalloon) }
         if let anchor { points.append((MKMapPoint(anchor), PinRoom.dot)) }
-        place(framing(points, least: leastWidth), leftOut: 0, selected: id)
+        place(framing(points, least: leastWidth, top: showsUser ? PinRoom.top : PinRoom.bare), leftOut: 0, selected: id)
     }
 
     /// Never closer than about a kilometer across, so a tight cluster
@@ -263,11 +263,12 @@ struct TonightMap<Notice: View>: View {
         }
     }
 
-    /// Which picks get a pin. Rank alone decides: a pick whose balloon would
-    /// sit on a better pick's, or under "Show all" or the location button, is
-    /// a dot until a zoom gives it room, and one out of view (under the cards,
-    /// say) is left off. Each is sized as if unselected, so selecting one only
-    /// enlarges it (MapKit draws it on top) and swiping moves nothing else.
+    /// Which picks get a pin. The selected one always does, at its size, and
+    /// MapKit draws it on top; then rank decides: a pick whose balloon would
+    /// sit on a kept one, or under "Show all" or the location button, is a
+    /// dot until a zoom gives it room, and one out of view (under the cards,
+    /// say) is left off. Swiping can turn a neighbor the big balloon covers
+    /// into a dot, so none hides behind it.
     private func declutter(selected: String?, point: (CLLocationCoordinate2D) -> CGPoint?) {
         let open = CGRect(origin: .zero, size: mapSize)
         guard !open.isEmpty else { return }
@@ -293,9 +294,11 @@ struct TonightMap<Notice: View>: View {
             // A few points of overlap read as neighbors, not as hidden.
             let onAnother = kept.contains { $0.rect.insetBy(dx: 3, dy: 3).intersects(footprint.insetBy(dx: 3, dy: 3)) }
             let underControl = controls.contains { $0.intersects(footprint) }
-            if !onAnother && !underControl {
+            // The selected pin stays even under a control: it's drawn anyway,
+            // and left out, the picks under it would keep their pins.
+            if isSelected || (!onAnother && !underControl) {
                 kept.append((pick.id, footprint))
-            } else if !isSelected {
+            } else {
                 dots.insert(pick.id)
                 // A dot right under a balloon can't be seen: MapKit draws
                 // pins over it. Its pin says there's more.
@@ -350,10 +353,15 @@ struct TonightMap<Notice: View>: View {
     /// closer than `least` (map points) across. MapKit fits a `.rect` to the
     /// open map: the rect returned is all of it at the chosen scale, so it
     /// lands as computed.
-    private func framing(_ points: [(point: MKMapPoint, rise: Double)], least: Double) -> MKMapRect {
+    /// The room kept at the top: "Show all" and the location button need
+    /// it, and without them the picks get it, which matters when a bar over
+    /// the map leaves it short.
+    private var topRoom: Double { leftOut > 0 || showsUser ? PinRoom.top : PinRoom.bare }
+
+    private func framing(_ points: [(point: MKMapPoint, rise: Double)], least: Double, top: Double) -> MKMapRect {
         let box = points.reduce(MKMapRect.null) { $0.union(MKMapRect(origin: $1.point, size: MKMapSize(width: 0, height: 0))) }
         let width = mapSize.width, height = mapSize.height
-        guard width > 2 * PinRoom.side + 40, height > PinRoom.top + PinRoom.selectedBalloon + PinRoom.bottom + 40 else {
+        guard width > 2 * PinRoom.side + 40, height > top + PinRoom.selectedBalloon + PinRoom.bottom + 40 else {
             // Before the map has a size, or too small for the room: a share of the box.
             let dx = max(box.width * 0.2, (least - box.width) / 2), dy = max(box.height * 0.2, (least - box.height) / 2)
             return box.insetBy(dx: -dx, dy: -dy)
@@ -363,12 +371,12 @@ struct TonightMap<Notice: View>: View {
         // the names' room below the lowest one.
         var scale = max(box.width / (width - 2 * PinRoom.side), least / width)
         for p in points {
-            scale = max(scale, (box.maxY - p.point.y) / (height - PinRoom.bottom - PinRoom.top - p.rise))
+            scale = max(scale, (box.maxY - p.point.y) / (height - PinRoom.bottom - top - p.rise))
         }
         guard scale > 0 else { return box }
         // Centered across, and in the middle of the room left up and down.
         let lowestTop = box.maxY - (height - PinRoom.bottom) * scale
-        let highestTop = points.map { $0.point.y - (PinRoom.top + $0.rise) * scale }.min() ?? box.minY
+        let highestTop = points.map { $0.point.y - (top + $0.rise) * scale }.min() ?? box.minY
         return MKMapRect(x: box.midX - width * scale / 2, y: (lowestTop + highestTop) / 2, width: width * scale, height: height * scale)
     }
 
@@ -409,7 +417,7 @@ struct TonightMap<Notice: View>: View {
         let open = CGRect(origin: .zero, size: mapSize)
         // Room for the pin's balloon above its point, clear of the top's
         // controls, its name below, and off the sides.
-        let clear = open.inset(by: UIEdgeInsets(top: PinRoom.top + PinRoom.selectedBalloon, left: Space.xl, bottom: PinRoom.bottom, right: Space.xl))
+        let clear = open.inset(by: UIEdgeInsets(top: topRoom + PinRoom.selectedBalloon, left: Space.xl, bottom: PinRoom.bottom, right: Space.xl))
         // Not yet placed (the map is mid-change): don't guess.
         guard let point = proxy.convert(pick.venue.coordinate, to: .local) else { return }
         if clear.contains(point) { return }
@@ -427,7 +435,7 @@ struct TonightMap<Notice: View>: View {
                 now = hypot(r.x - l.x, r.y - l.y)
             }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) {
-                position = .rect(framing([(from, 0), (to, PinRoom.selectedBalloon)], least: now))
+                position = .rect(framing([(from, 0), (to, PinRoom.selectedBalloon)], least: now, top: topRoom))
             }
             return
         }
@@ -525,9 +533,9 @@ private struct CrowdedPin: View {
 /// 68 (81 and 67 measured, 2026-12-19), your location's dot
 /// about 12; a name hangs about 30 below and runs about 70 either side.
 /// The top 76 hold "Show all" and the location button (its bottom is about
-/// 68 down). Measured in the simulator, default text size.
+/// 68 down); with neither, 8 will do. Measured in the simulator, default text size.
 private enum PinRoom {
-    static let top = 76.0, side = 72.0, bottom = 32.0
+    static let top = 76.0, side = 72.0, bottom = 32.0, bare = 8.0
     static let balloon = 36.0, selectedBalloon = 90.0, dot = 12.0
     static let balloonWidth = 32.0, selectedWidth = 68.0
 }
