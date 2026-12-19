@@ -294,6 +294,8 @@ struct NoticeBar: View {
     let systemImage: String
     let text: String
     var actionTitle: String?
+    /// Floating on its own (Undo): readable text, not fine print.
+    var prominent = false
     var action: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -308,14 +310,14 @@ struct NoticeBar: View {
             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                 Image(systemName: systemImage).foregroundStyle(Color.wtmSecondary).accessibilityHidden(true)
                 Text(text)
-                    .font(.footnote)
-                    .foregroundStyle(Color.wtmSecondary)
+                    .font(prominent ? .subheadline : .footnote)
+                    .foregroundStyle(prominent ? Color.primary : Color.wtmSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .font(.footnote.weight(.semibold))
-                    .frame(minHeight: 44)
+                    .font((prominent ? Font.subheadline : .footnote).weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(.rect)
             }
         }

@@ -36,6 +36,8 @@ struct TonightView: View {
     @State private var debugVenueId: String?
     /// The place just hidden from the list, for Undo.
     @State private var hidden: HiddenPick?
+    /// Undo didn't go through: the bar says so and offers it again.
+    @State private var undoFailed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Where to look when location isn't available and no area was chosen.
@@ -66,6 +68,13 @@ struct TonightView: View {
                     list
                 }
             }
+            // On the list and the map alike: Undo after hiding a place from its
+            // page. Over the map it stops growing where the map's other text
+            // does (D-033).
+            .safeAreaInset(edge: .bottom) {
+                undoBar.dynamicTypeSize(...(showingMap ? DynamicTypeSize.accessibility1 : .accessibility5))
+            }
+            .animation(reduceMotion ? nil : .spring(duration: 0.3), value: hidden?.venue.id)
             .navigationTitle("Tonight")
             .navigationBarTitleDisplayMode(showingMap ? .inline : .automatic)
             .toolbar { toolbar }
@@ -79,6 +88,7 @@ struct TonightView: View {
                     onViewerChange: { viewer in update(venueId: venue.id) { $0.viewer = viewer } },
                     onHide: { hiddenVenue, wasSaved in
                         removePick(hiddenVenue.id)
+                        undoFailed = false
                         hidden = HiddenPick(venue: hiddenVenue, wasSaved: wasSaved)
                     }
                 )
@@ -160,8 +170,6 @@ struct TonightView: View {
         }
         .background(Color.wtmPage)
         .refreshable { await load() }
-        .safeAreaInset(edge: .bottom) { undoBar }
-        .animation(reduceMotion ? nil : .spring(duration: 0.3), value: hidden?.venue.id)
     }
 
     private var header: some View {
@@ -255,7 +263,8 @@ struct TonightView: View {
     @ViewBuilder
     private var undoBar: some View {
         if let hidden {
-            NoticeBar(systemImage: "eye.slash", text: "Hidden \(hidden.venue.name)", actionTitle: "Undo") { undoHide(hidden) }
+            let text = undoFailed ? "Couldn't bring back \(hidden.venue.name)." : "Hidden \(hidden.venue.name)"
+            NoticeBar(systemImage: undoFailed ? "exclamationmark.triangle" : "eye.slash", text: text, actionTitle: undoFailed ? "Try again" : "Undo", prominent: true) { undoHide(hidden) }
                 // An edge, so it reads as floating over the cards in dark mode too.
                 .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Color(.separator), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
@@ -263,8 +272,10 @@ struct TonightView: View {
                 .padding(.bottom, Space.s)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: hidden.venue.id) {
-                    AccessibilityNotification.Announcement("Hidden \(hidden.venue.name). Undo is at the bottom of the screen.").post()
-                    try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 30 : 10))
+                    AccessibilityNotification.Announcement(undoFailed ? "\(text) Try again is at the bottom of the screen." : "\(text). Undo is at the bottom of the screen.").post()
+                    // Cancelled means the bar was rebuilt (list to map, say), not
+                    // that time ran out: leave it for the new bar's own timer.
+                    do { try await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 30 : 10)) } catch { return }
                     if self.hidden?.venue.id == hidden.venue.id { self.hidden = nil }
                 }
         }
@@ -282,10 +293,13 @@ struct TonightView: View {
             do {
                 try await APIClient.shared.send("DELETE", "venues/\(pick.venue.id)/dismissal")
                 if pick.wasSaved { try await APIClient.shared.send("PUT", "venues/\(pick.venue.id)/save") }
+                undoFailed = false
                 session.noteChange()
                 await load()
             } catch {
-                self.error = APIError.from(error)
+                // Back on screen, saying so; trying again is the same tap.
+                undoFailed = true
+                hidden = pick
             }
         }
     }
