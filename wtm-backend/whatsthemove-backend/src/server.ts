@@ -18,8 +18,8 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '100kb' }));
 
 // Method and path only: never bodies, query strings (they can hold
-// coordinates) or headers (they hold tokens). Vote link tokens in the path
-// are replaced with ":token".
+// coordinates) or headers (they hold tokens). Vote link tokens and ids in
+// the path are replaced (redactPath).
 app.use((req, _res, next) => {
   console.log(`${new Date().toISOString()} ${req.method} ${redactPath(req.path)}`);
   next();

@@ -55,13 +55,14 @@ test('parseDateOnly accepts real calendar dates only', () => {
   assert.equal(parseDateOnly(' 2001-02-03'), null);
 });
 
-test('redactPath hides vote link tokens and nothing else', () => {
+test('redactPath hides vote link tokens and ids, and nothing else', () => {
   assert.equal(redactPath('/p/AbC_d-123xyz'), '/p/:token');
   assert.equal(redactPath('/P/AbC_d-123xyz'), '/P/:token'); // Express routes are case-insensitive
   assert.equal(redactPath('/api/v1/public/picks/AbC_d-123xyz'), '/api/v1/public/picks/:token');
   assert.equal(redactPath('/api/v1/public/picks/AbC_d-123xyz/vote'), '/api/v1/public/picks/:token/vote');
   assert.equal(redactPath('//p/AbC_d-123xyz'), '//p/:token');
-  assert.equal(redactPath('/api/v1/picks/6f1c0d36-6e9a-4b8e-9d0e-1a2b3c4d5e6f/vote'), '/api/v1/picks/6f1c0d36-6e9a-4b8e-9d0e-1a2b3c4d5e6f/vote');
+  assert.equal(redactPath('/api/v1/picks/6f1c0d36-6e9a-4b8e-9d0e-1a2b3c4d5e6f/vote'), '/api/v1/picks/:id/vote');
+  assert.equal(redactPath('/api/v1/venues/6F1C0D36-6E9A-4B8E-9D0E-1A2B3C4D5E6F/dismissal'), '/api/v1/venues/:id/dismissal');
   assert.equal(redactPath('/api/v1/venues/search'), '/api/v1/venues/search');
   assert.equal(redactPath('/health'), '/health');
 });

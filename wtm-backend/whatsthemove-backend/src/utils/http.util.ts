@@ -88,7 +88,13 @@ export function parseDateOnly(s: string): Date | null {
 // Request paths for the log. A vote link's token is the only key to that
 // vote, so it never reaches a log line: /p/<token> and
 // /api/v1/public/picks/<token>/... are logged with ":token" instead.
-export const redactPath = (path: string): string => path.replace(/(\/(?:p|public\/picks)\/+)[^/]+/gi, '$1:token');
+// Request logs keep the route, not who or what: vote link tokens and ids
+// (places, people, plans, votes) are replaced. At low traffic a place's id
+// and a timestamp say which place someone opened (QA, fifth pass; D-035).
+export const redactPath = (path: string): string =>
+  path
+    .replace(/(\/(?:p|public\/picks)\/+)[^/]+/gi, '$1:token')
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id');
 
 export const isUuid = (s: unknown): s is string =>
   typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);

@@ -104,7 +104,8 @@ function actionContext(body: unknown) {
   return {
     surface: typeof b.surface === 'string' ? b.surface : null,
     requestId: typeof b.requestId === 'string' ? b.requestId : null,
-    position: typeof b.position === 'number' ? b.position : null,
+    // A rank, as events store it: a whole number under 1,000.
+    position: typeof b.position === 'number' && Number.isInteger(b.position) && b.position >= 0 && b.position < 1000 ? b.position : null,
   };
 }
 

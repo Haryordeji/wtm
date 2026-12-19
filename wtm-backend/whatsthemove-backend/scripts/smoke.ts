@@ -289,7 +289,7 @@ async function main() {
   expect(young.status === 403 && young.json.error.code === 'UNDERAGE', 'under 21 refused');
   for (const birthDate of ['2999-01-01', '1995-02-30']) {
     const r = await call('POST', '/api/v1/auth/register', null, { phoneNumber: phone, password: 'longenough', handle: `smoke_${Date.now() % 1e6}`, firstName: 'Odd', lastName: 'Test', birthDate });
-    expect(r.status === 400 && r.json.error.code === 'INVALID_BIRTH_DATE', `birth date ${birthDate} -> 400`);
+    expect(r.status === 400 && r.json.error.code === 'INVALID_BIRTH_DATE', `birth date ${birthDate} -> 400 (got ${r.status} ${r.json?.error?.code})`);
   }
   const handle = `Smoke_${Date.now() % 1e6}`;
   const reg = await call('POST', '/api/v1/auth/register', null, { phoneNumber: phone, password: 'longenough', handle, firstName: 'Temp', lastName: 'Test', birthDate: '1995-03-03' });
