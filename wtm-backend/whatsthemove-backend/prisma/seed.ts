@@ -1,138 +1,254 @@
-import { PrismaClient } from '@prisma/client';
+// Seeds the local database.
+//
+//   npm run db:seed            venues from prisma/data/nyc-venues.json
+//   npm run db:seed -- --demo  venues, plus a fake social world to develop
+//                              and test against (local only, never production)
+//
+// Demo accounts all use the password in DEMO_PASSWORD and 555 phone numbers,
+// which are fictional. Log in as phone +15550000000 to be "you".
+
+import { PrismaClient, RatingValue } from '@prisma/client';
 import fs from 'fs';
 import path from 'path';
-import { parse } from 'csv-parse/sync';
 import 'dotenv/config';
+import { hashPassword } from '../src/utils/password.util';
+import { endOfNight } from '../src/utils/hours.util';
 
 const prisma = new PrismaClient();
+export const DEMO_PASSWORD = 'wtm-demo-pass';
 
-// ============================================================================
-// TYPES
-// ============================================================================
-
-interface VenueRow {
+interface VenueRecord {
+  sourceId: string;
   name: string;
-  place_id: string;
-  latitude: string;
-  longitude: string;
-  address: string;
-  rating: string;
-  total_ratings: string;
-  price_level: string;
-  types: string;
-  business_status: string;
-  phone: string;
-  website: string;
-  opening_hours: string;
-  description: string;   // present in CSV, intentionally ignored
-  neighborhood: string;
+  category: string;
+  features: string[];
+  address: string | null;
+  borough: string;
+  neighborhood: string | null;
+  latitude: number;
+  longitude: number;
+  openingHours: string | null;
+  weeklyHours: unknown;
+  website: string | null;
+  phone: string | null;
+  dataQuality: number;
 }
 
-// ============================================================================
-// HELPERS
-// ============================================================================
-
-// "Financial District (40.700, -74.020)" → "Financial District"
-function cleanNeighborhood(raw: string): string | null {
-  if (!raw || raw.trim() === '') return null;
-  return raw.replace(/\s*\(\-?\d+\.\d+,\s*\-?\d+\.\d+\)\s*$/, '').trim();
-}
-
-// "bar, restaurant, food, point_of_interest, establishment" → ["bar", "restaurant", ...]
-function parseTypes(raw: string): string[] {
-  return raw.split(',').map(t => t.trim()).filter(Boolean);
-}
-
-// "Monday: 10:30 AM – 12:00 AM; Tuesday: ..." → ["Monday: 10:30 AM – 12:00 AM", ...]
-function parseHours(raw: string): string[] | null {
-  if (!raw || raw.trim() === '') return null;
-  return raw.split(';').map(s => s.trim()).filter(Boolean);
-}
-
-function parseFloat_(val: string): number | null {
-  const n = parseFloat(val);
-  return isNaN(n) ? null : n;
-}
-
-function parseInt_(val: string): number | null {
-  const n = parseInt(val, 10);
-  return isNaN(n) ? null : n;
-}
-
-// ============================================================================
-// SEED
-// ============================================================================
-
-async function main() {
-  const csvPath = path.resolve(__dirname, '../bars.csv');
-
-  if (!fs.existsSync(csvPath)) {
-    console.error(`❌ CSV file not found at: ${csvPath}`);
-    console.error('   Place your bars.csv file in the whatsthemove-backend/ directory.');
-    process.exit(1);
-  }
-
-  const raw = fs.readFileSync(csvPath, 'utf-8');
-
-  const rows: VenueRow[] = parse(raw, {
-    columns: true,          // use first row as header keys
-    skip_empty_lines: true,
-    trim: true,
-  });
-
-  console.log(`🌱 Seeding ${rows.length} venues from bars.csv...`);
-
-  let created = 0;
-  let updated = 0;
-  let skipped = 0;
-
-  for (const row of rows) {
-    // Skip rows missing the fields we can't operate without
-    if (!row.place_id || !row.name || !row.latitude || !row.longitude) {
-      console.warn(`  ⚠️  Skipping row with missing required fields: "${row.name}"`);
-      skipped++;
-      continue;
-    }
-
+async function seedVenues() {
+  const file = path.join(__dirname, 'data', 'nyc-venues.json');
+  const records: VenueRecord[] = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let n = 0;
+  for (const r of records) {
     const data = {
-      placeId:       row.place_id,
-      name:          row.name,
-      address:       row.address,
-      neighborhood:  cleanNeighborhood(row.neighborhood),
-      latitude:      parseFloat(row.latitude),
-      longitude:     parseFloat(row.longitude),
-      rating:        parseFloat_(row.rating),
-      totalRatings:  parseInt_(row.total_ratings),
-      // price_level comes in as "2.0" — parse as float then floor to int
-      priceLevel:    row.price_level ? Math.floor(parseFloat(row.price_level)) : null,
-      types:         parseTypes(row.types),
-      businessStatus: row.business_status || 'OPERATIONAL',
-      phoneNumber:   row.phone || null,
-      website:       row.website || null,
-      openingHours:  parseHours(row.opening_hours) || undefined,
+      name: r.name,
+      category: r.category,
+      features: r.features,
+      address: r.address,
+      borough: r.borough,
+      neighborhood: r.neighborhood,
+      latitude: r.latitude,
+      longitude: r.longitude,
+      openingHours: r.openingHours,
+      weeklyHours: r.weeklyHours === null ? undefined : (r.weeklyHours as object),
+      website: r.website,
+      phone: r.phone,
+      dataQuality: r.dataQuality,
+      active: true,
     };
-
-    const existing = await prisma.venue.findUnique({
-      where: { placeId: data.placeId },
-    });
-
     await prisma.venue.upsert({
-      where:  { placeId: data.placeId },
-      create: data,
+      where: { source_sourceId: { source: 'osm', sourceId: r.sourceId } },
+      create: { source: 'osm', sourceId: r.sourceId, ...data },
       update: data,
     });
+    if (++n % 500 === 0) console.log(`  venues: ${n}/${records.length}`);
+  }
+  // Anything from OSM that is no longer in the file has closed or moved.
+  const ids = new Set(records.map((r) => r.sourceId));
+  const stale = await prisma.venue.findMany({ where: { source: 'osm', active: true }, select: { id: true, sourceId: true } });
+  const gone = stale.filter((v) => !ids.has(v.sourceId)).map((v) => v.id);
+  if (gone.length) await prisma.venue.updateMany({ where: { id: { in: gone } }, data: { active: false } });
+  console.log(`Venues: ${records.length} upserted, ${gone.length} deactivated.`);
+}
 
-    existing ? updated++ : created++;
+// ---------------------------------------------------------------------------
+// Demo world
+// ---------------------------------------------------------------------------
+
+// Deterministic randomness so the demo world is the same on every machine.
+function rng(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface Persona {
+  key: string;
+  firstName: string;
+  lastName: string;
+  vibes: string[];
+  hoods: string[];
+  likes: (v: { category: string; features: string[] }) => boolean;
+  private?: boolean;
+}
+
+const archetypes: Record<string, Pick<Persona, 'vibes' | 'likes'>> = {
+  cocktails: {
+    vibes: ['cocktails', 'wine', 'late_night'],
+    likes: (v) => ['cocktail_bar', 'wine_bar', 'bar'].includes(v.category),
+  },
+  dives: {
+    vibes: ['dive', 'games', 'late_night'],
+    likes: (v) => ['dive_bar', 'pub', 'bar'].includes(v.category) || v.features.includes('games'),
+  },
+  dancing: {
+    vibes: ['dancing', 'live_music', 'late_night'],
+    likes: (v) => ['nightclub', 'music_venue', 'karaoke'].includes(v.category) || v.features.includes('late_night'),
+  },
+  beer: {
+    vibes: ['beer', 'outdoor', 'pub'],
+    likes: (v) => ['brewery', 'beer_bar', 'beer_garden', 'pub'].includes(v.category) || v.features.includes('outdoor'),
+  },
+};
+
+const DOWNTOWN = ['East Village', 'Lower East Side', 'Alphabet City', 'West Village', 'Greenwich Village', 'NoHo'];
+const BROOKLYN = ['Williamsburg', 'Bushwick', 'Greenpoint', 'East Williamsburg'];
+
+const named: Persona[] = [
+  { key: 'maya', firstName: 'Maya', lastName: 'Demo', ...archetypes.cocktails, hoods: DOWNTOWN },
+  { key: 'sam', firstName: 'Sam', lastName: 'Demo', ...archetypes.dives, hoods: [...DOWNTOWN, 'Bushwick'] },
+  { key: 'jordan', firstName: 'Jordan', lastName: 'Demo', ...archetypes.dancing, hoods: BROOKLYN },
+  { key: 'priya', firstName: 'Priya', lastName: 'Demo', ...archetypes.beer, hoods: ['Greenpoint', 'Williamsburg', 'Park Slope'] },
+  { key: 'leo', firstName: 'Leo', lastName: 'Demo', ...archetypes.cocktails, hoods: DOWNTOWN, private: true },
+  { key: 'ava', firstName: 'Ava', lastName: 'Demo', ...archetypes.dancing, hoods: DOWNTOWN },
+  { key: 'noah', firstName: 'Noah', lastName: 'Demo', ...archetypes.beer, hoods: BROOKLYN },
+  { key: 'zoe', firstName: 'Zoe', lastName: 'Demo', ...archetypes.cocktails, hoods: DOWNTOWN },
+  { key: 'eli', firstName: 'Eli', lastName: 'Demo', ...archetypes.dives, hoods: DOWNTOWN },
+  { key: 'nina', firstName: 'Nina', lastName: 'Demo', ...archetypes.dancing, hoods: BROOKLYN },
+  { key: 'theo', firstName: 'Theo', lastName: 'Demo', ...archetypes.beer, hoods: BROOKLYN },
+  { key: 'ivy', firstName: 'Ivy', lastName: 'Demo', ...archetypes.cocktails, hoods: DOWNTOWN },
+];
+
+async function seedDemo() {
+  const rand = rng(20261218);
+  const pick = <T,>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
+  const passwordHash = await hashPassword(DEMO_PASSWORD);
+
+  // Start from a clean demo world (demo accounts only; cascades their activity).
+  await prisma.user.deleteMany({ where: { handle: { startsWith: 'demo_' } } });
+
+  const venues = await prisma.venue.findMany({
+    where: { active: true },
+    select: { id: true, category: true, features: true, neighborhood: true, weeklyHours: true },
+  });
+
+  let phone = 0;
+  const makeUser = async (p: Persona) =>
+    prisma.user.create({
+      data: {
+        phoneNumber: `+1555${String(phone++).padStart(7, '0')}`,
+        passwordHash,
+        handle: `demo_${p.key}`,
+        firstName: p.firstName,
+        lastName: p.lastName,
+        birthDate: new Date('1998-06-15'),
+        vibes: p.vibes,
+        activityVisibility: p.private ? 'private' : 'friends',
+        onboardedAt: new Date(),
+      },
+    });
+
+  // "You": a cocktails-and-dives downtown person with a few ratings.
+  const you = await makeUser({
+    key: 'you',
+    firstName: 'Alex',
+    lastName: 'Demo',
+    vibes: ['cocktails', 'dive', 'live_music'],
+    hoods: DOWNTOWN,
+    likes: () => true,
+  });
+
+  const users = new Map<string, string>();
+  for (const p of named) users.set(p.key, (await makeUser(p)).id);
+
+  // 40 background people: the city's anonymous taste, for popularity and
+  // "fans of X love it too". Not connected to you.
+  const background: Persona[] = Array.from({ length: 40 }, (_, i) => {
+    const a = pick(Object.keys(archetypes));
+    return { key: `bg${i}`, firstName: `Person${i}`, lastName: 'Demo', ...archetypes[a], hoods: rand() < 0.5 ? DOWNTOWN : BROOKLYN };
+  });
+  for (const p of background) users.set(p.key, (await makeUser(p)).id);
+
+  // Activity: each persona rates and saves places in their neighborhoods that
+  // fit their archetype, mostly loved/liked, sometimes meh.
+  const now = Date.now();
+  const daysAgo = (d: number) => new Date(now - d * 86_400_000);
+  for (const p of [...named, ...background]) {
+    const uid = users.get(p.key)!;
+    const pool = venues.filter((v) => v.neighborhood && p.hoods.includes(v.neighborhood) && p.likes(v));
+    const shuffled = pool.sort(() => rand() - 0.5);
+    const rated = shuffled.slice(0, 8 + Math.floor(rand() * 12));
+    const saved = shuffled.slice(rated.length, rated.length + 3 + Math.floor(rand() * 6));
+    await prisma.rating.createMany({
+      data: rated.map((v) => {
+        const r = rand();
+        const value: RatingValue = r < 0.5 ? 'loved' : r < 0.85 ? 'liked' : 'meh';
+        return { userId: uid, venueId: v.id, value, createdAt: daysAgo(rand() * 300), updatedAt: daysAgo(rand() * 300) };
+      }),
+    });
+    await prisma.save.createMany({ data: saved.map((v) => ({ userId: uid, venueId: v.id, createdAt: daysAgo(rand() * 120) })) });
   }
 
-  console.log(`✅ Done: ${created} created, ${updated} updated, ${skipped} skipped`);
+  // Your own history: a handful of downtown ratings and saves.
+  const yours = venues
+    .filter((v) => v.neighborhood && DOWNTOWN.includes(v.neighborhood) && ['cocktail_bar', 'bar', 'dive_bar', 'music_venue'].includes(v.category))
+    .sort(() => rand() - 0.5);
+  await prisma.rating.createMany({
+    data: yours.slice(0, 6).map((v, i) => ({ userId: you.id, venueId: v.id, value: i < 4 ? 'loved' : 'liked' })),
+  });
+  await prisma.save.createMany({ data: yours.slice(6, 10).map((v) => ({ userId: you.id, venueId: v.id })) });
+
+  // The graph around you.
+  const friend = (a: string, b: string, status: 'accepted' | 'pending' = 'accepted') =>
+    prisma.friendship.create({ data: { requesterId: a, addresseeId: b, status } });
+  for (const k of ['maya', 'sam', 'jordan', 'priya', 'leo']) await friend(you.id, users.get(k)!);
+  await friend(users.get('ava')!, you.id, 'pending'); // a request waiting for you
+  await friend(you.id, users.get('noah')!, 'pending'); // one you sent
+  await friend(users.get('maya')!, users.get('zoe')!); // friends of friends
+  await friend(users.get('sam')!, users.get('eli')!);
+  await friend(users.get('jordan')!, users.get('nina')!);
+  await friend(users.get('priya')!, users.get('theo')!);
+  await friend(users.get('maya')!, users.get('ivy')!);
+  await friend(users.get('zoe')!, users.get('eli')!);
+  await prisma.block.create({ data: { blockerId: you.id, blockedId: users.get('ivy')! } });
+
+  // Tonight: two friends have plans.
+  const expiresAt = endOfNight(new Date());
+  const openTonight = (hood: string[], cats: string[]) =>
+    venues.find((v) => v.neighborhood && hood.includes(v.neighborhood) && cats.includes(v.category) && v.weeklyHours);
+  const mayaSpot = openTonight(['East Village', 'Alphabet City'], ['cocktail_bar', 'bar']);
+  const samSpot = openTonight(['Lower East Side'], ['bar', 'dive_bar', 'pub']);
+  if (mayaSpot) await prisma.plan.create({ data: { userId: users.get('maya')!, venueId: mayaSpot.id, startsAt: new Date(), expiresAt } });
+  if (samSpot) await prisma.plan.create({ data: { userId: users.get('sam')!, venueId: samSpot.id, startsAt: new Date(), expiresAt } });
+
+  console.log(`Demo world: ${users.size + 1} people. Log in as +15550000000 / ${DEMO_PASSWORD}`);
+}
+
+async function main() {
+  await seedVenues();
+  if (process.argv.includes('--demo')) {
+    if (process.env.NODE_ENV === 'production') throw new Error('Refusing to seed demo data in production');
+    await seedDemo();
+  }
 }
 
 main()
   .catch((e) => {
-    console.error('❌ Seed error:', e);
+    console.error(e);
     process.exit(1);
   })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+  .finally(() => prisma.$disconnect());

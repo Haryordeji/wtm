@@ -1,0 +1,468 @@
+// Recommendation engine: gathers inputs from the database, scores candidates
+// with scoring.ts, re-ranks for diversity and shapes the response.
+//
+// Everything is computed per request from base tables. At WTM's current scale
+// (thousands of venues, few users) that's a handful of indexed queries. When
+// engagement grows, the per-venue aggregates (popularity, fan vibes,
+// co-engagement) are the parts to precompute; the scoring stays the same.
+
+import { randomUUID } from 'crypto';
+import { Prisma, RatingValue } from '@prisma/client';
+import prisma from '../../utils/prisma.util';
+import { boundingBox, distanceMeters, LatLng, walkMinutes } from '../../utils/geo.util';
+import { hoursStatus, HoursState, nyClock } from '../../utils/hours.util';
+import { categoryLabel, isValidCategory, timeBucketForHour, VenueCategory } from '../../constants/taste';
+import { REASONS, RecommendationMode, SEARCH, SIMILAR, SOCIAL, TASTE, VIBE_FILTER } from '../../constants/recommendation';
+import { getViewerGraph, ViewerGraph } from '../social-graph.service';
+import { tasteAffinity, TasteVector, userTasteVector, venueTasteVector, WeightedVenue } from './taste';
+import { CandidateSignals, FriendSignal, Reason, scoreCandidate, ScoringContext, ViewerVenueState } from './scoring';
+import { diversify } from './diversify';
+
+// ---------------------------------------------------------------------------
+// Public types (the API response shape)
+// ---------------------------------------------------------------------------
+
+export interface PersonRef {
+  id: string;
+  firstName: string;
+}
+
+export interface VenueSummary {
+  id: string;
+  name: string;
+  category: string;
+  categoryLabel: string;
+  neighborhood: string | null;
+  address: string | null;
+  latitude: number;
+  longitude: number;
+}
+
+export interface RecommendationItem {
+  venue: VenueSummary;
+  distanceMeters: number | null;
+  walkMinutes: number | null;
+  hours: { state: HoursState; label: string | null };
+  reasons: Array<{ kind: string; text: string }>;
+  social: {
+    going: PersonRef[];
+    loved: PersonRef[];
+    liked: PersonRef[];
+    saved: PersonRef[];
+    circleCount: number | null;
+  };
+  viewer: { saved: boolean; rating: RatingValue | null; planned: boolean };
+  score: number;
+}
+
+export interface RecommendInput {
+  userId: string;
+  mode: RecommendationMode;
+  anchor: LatLng | null; // required unless venueIds is given
+  vibe?: string | null;
+  limit?: number;
+  at?: Date;
+  venueIds?: string[]; // score exactly these (venue detail), skipping the area search
+}
+
+// ---------------------------------------------------------------------------
+// City-wide popularity scale, cached briefly. Normalizing by the city maximum
+// (not the current list's) keeps "popular" honest in quiet areas.
+// ---------------------------------------------------------------------------
+
+let popularityScale: { value: number; at: number } | null = null;
+const POPULARITY_SCALE_TTL_MS = 10 * 60 * 1000;
+
+async function cityPopularityMax(): Promise<number> {
+  if (popularityScale && Date.now() - popularityScale.at < POPULARITY_SCALE_TTL_MS) return popularityScale.value;
+  const rows = await prisma.$queryRaw<Array<{ max: number | null }>>(Prisma.sql`
+    SELECT MAX(score)::float AS max FROM (
+      SELECT venue_id, SUM(w) AS score FROM (
+        SELECT r.venue_id, CASE r.value WHEN 'loved' THEN 1.0 WHEN 'liked' THEN 0.5 ELSE 0 END AS w
+          FROM ratings r JOIN users u ON u.id = r.user_id WHERE u.activity_visibility = 'friends'
+        UNION ALL
+        SELECT s.venue_id, 0.4 AS w
+          FROM saves s JOIN users u ON u.id = s.user_id WHERE u.activity_visibility = 'friends'
+      ) e GROUP BY venue_id
+    ) t`);
+  const value = Math.max(1, rows[0]?.max ?? 1);
+  popularityScale = { value, at: Date.now() };
+  return value;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ageDays = (d: Date, at: Date) => Math.max(0, (at.getTime() - d.getTime()) / DAY_MS);
+
+const ratingWeight = (v: RatingValue) =>
+  v === 'loved' ? TASTE.INTERACTION_WEIGHTS.loved : v === 'liked' ? TASTE.INTERACTION_WEIGHTS.liked : TASTE.INTERACTION_WEIGHTS.meh;
+
+const venueSelect = {
+  id: true,
+  name: true,
+  category: true,
+  features: true,
+  neighborhood: true,
+  address: true,
+  latitude: true,
+  longitude: true,
+  weeklyHours: true,
+  dataQuality: true,
+} as const;
+
+type CandidateVenue = Prisma.VenueGetPayload<{ select: typeof venueSelect }>;
+
+async function venuesNear(anchor: LatLng, radiusM: number): Promise<CandidateVenue[]> {
+  const box = boundingBox(anchor, radiusM);
+  const rows = await prisma.venue.findMany({
+    where: {
+      active: true,
+      latitude: { gte: box.minLat, lte: box.maxLat },
+      longitude: { gte: box.minLng, lte: box.maxLng },
+    },
+    select: venueSelect,
+  });
+  return rows.filter((v) => distanceMeters(anchor, { lat: v.latitude, lng: v.longitude }) <= radiusM);
+}
+
+// Taste vectors for several people from their vibes and history.
+async function tasteVectorsFor(userIds: string[]): Promise<Map<string, TasteVector>> {
+  const out = new Map<string, TasteVector>();
+  if (!userIds.length) return out;
+  const [users, ratings, saves] = await Promise.all([
+    prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, vibes: true } }),
+    prisma.rating.findMany({
+      where: { userId: { in: userIds } },
+      select: { userId: true, value: true, venue: { select: { category: true, features: true } } },
+    }),
+    prisma.save.findMany({
+      where: { userId: { in: userIds } },
+      select: { userId: true, venue: { select: { category: true, features: true } } },
+    }),
+  ]);
+  const history = new Map<string, WeightedVenue[]>(userIds.map((id) => [id, []]));
+  for (const r of ratings) history.get(r.userId)?.push({ ...r.venue, weight: ratingWeight(r.value) });
+  for (const s of saves) history.get(s.userId)?.push({ ...s.venue, weight: TASTE.INTERACTION_WEIGHTS.saved });
+  for (const u of users) out.set(u.id, userTasteVector(u.vibes, history.get(u.id) ?? []));
+  return out;
+}
+
+// A reason that appears on most of a list ("Matches your taste for late
+// nights" at 2am) stops informing. Keep it only where it's all a card has.
+// Time-of-night reasons only stand in when nothing else does.
+export function pruneCommonReasons(items: Array<{ reasons: Reason[] }>) {
+  const counts = new Map<string, number>();
+  for (const it of items) for (const r of it.reasons) counts.set(r.text, (counts.get(r.text) ?? 0) + 1);
+  const common = new Set(
+    items.length >= REASONS.MIN_LIST
+      ? Array.from(counts.entries()).filter(([, n]) => n / items.length >= REASONS.COMMON_SHARE).map(([t]) => t)
+      : []
+  );
+  for (const it of items) {
+    const specific = it.reasons.filter((r) => !common.has(r.text) && r.kind !== 'context');
+    const fallback = it.reasons.filter((r) => common.has(r.text) || r.kind === 'context').slice(0, 1);
+    it.reasons = (specific.length ? specific : fallback).slice(0, REASONS.PER_ITEM);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// recommend()
+// ---------------------------------------------------------------------------
+
+export async function recommend(input: RecommendInput): Promise<{
+  requestId: string;
+  items: RecommendationItem[];
+  candidateCount: number;
+}> {
+  const at = input.at ?? new Date();
+  const limit = Math.min(input.limit ?? SEARCH.DEFAULT_LIMIT, SEARCH.MAX_LIMIT);
+  const userId = input.userId;
+
+  // 1. Candidates.
+  let candidates: CandidateVenue[];
+  if (input.venueIds) {
+    candidates = await prisma.venue.findMany({ where: { id: { in: input.venueIds } }, select: venueSelect });
+  } else {
+    if (!input.anchor) throw new Error('anchor required');
+    const radius = input.mode === 'tonight' ? SEARCH.TONIGHT_RADIUS_M : SEARCH.EXPLORE_RADIUS_M;
+    candidates = await venuesNear(input.anchor, radius);
+    if (input.mode === 'tonight' && candidates.length < SEARCH.MIN_CANDIDATES) {
+      candidates = await venuesNear(input.anchor, SEARCH.TONIGHT_WIDE_RADIUS_M);
+    }
+  }
+  const candidateIds = candidates.map((v) => v.id);
+
+  // 2. The viewer and their graph.
+  const [viewer, graph] = await Promise.all([
+    prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: {
+        vibes: true,
+        ratings: { select: { venueId: true, value: true, updatedAt: true, venue: { select: { name: true, category: true, features: true } } } },
+        saves: { select: { venueId: true, venue: { select: { category: true, features: true } } } },
+        dismissals: { select: { venueId: true, venue: { select: { category: true, features: true } } } },
+        plans: { where: { expiresAt: { gt: at } }, select: { venueId: true } },
+      },
+    }),
+    getViewerGraph(userId),
+  ]);
+
+  const viewerHistory: WeightedVenue[] = [
+    ...viewer.ratings.map((r) => ({ ...r.venue, weight: ratingWeight(r.value) })),
+    ...viewer.saves.map((s) => ({ ...s.venue, weight: TASTE.INTERACTION_WEIGHTS.saved })),
+    ...viewer.dismissals.map((d) => ({ ...d.venue, weight: TASTE.INTERACTION_WEIGHTS.dismissed })),
+  ];
+  const userTaste = userTasteVector(viewer.vibes, viewerHistory);
+  const dismissed = new Set(viewer.dismissals.map((d) => d.venueId));
+  const viewerRatings = new Map(viewer.ratings.map((r) => [r.venueId, r.value]));
+  const viewerSaves = new Set(viewer.saves.map((s) => s.venueId));
+  const viewerPlans = new Set(viewer.plans.map((p) => p.venueId));
+
+  // 3. Engagement with the candidates from people whose activity is visible.
+  //    Blocked people never count, not even in anonymous aggregates.
+  const [ratingRows, saveRows, planRows, impressionRows, engagedRows] = await Promise.all([
+    prisma.rating.findMany({
+      where: { venueId: { in: candidateIds }, userId: { not: userId }, user: { activityVisibility: 'friends' } },
+      select: { userId: true, venueId: true, value: true, updatedAt: true, user: { select: { firstName: true, vibes: true } } },
+    }),
+    prisma.save.findMany({
+      where: { venueId: { in: candidateIds }, userId: { not: userId }, user: { activityVisibility: 'friends' } },
+      select: { userId: true, venueId: true, createdAt: true, user: { select: { firstName: true, vibes: true } } },
+    }),
+    // Plans are shared on purpose, so they ignore activityVisibility.
+    prisma.plan.findMany({
+      where: { venueId: { in: candidateIds }, userId: { in: graph.friendIds }, expiresAt: { gt: at } },
+      select: { userId: true, venueId: true, user: { select: { firstName: true } } },
+    }),
+    prisma.event.groupBy({
+      by: ['venueId'],
+      where: { userId, type: 'impression', venueId: { in: candidateIds }, createdAt: { gt: new Date(at.getTime() - 7 * DAY_MS) } },
+      _count: { _all: true },
+    }),
+    prisma.event.findMany({
+      where: { userId, type: { in: ['open', 'save', 'plan', 'rate', 'share', 'directions'] }, venueId: { in: candidateIds }, createdAt: { gt: new Date(at.getTime() - 7 * DAY_MS) } },
+      select: { venueId: true },
+      distinct: ['venueId'],
+    }),
+  ]);
+  const engagedRecently = new Set(engagedRows.map((r) => r.venueId));
+  const impressions = new Map(impressionRows.map((r) => [r.venueId as string, r._count._all]));
+
+  // Per-venue aggregates.
+  interface Agg {
+    fans: Map<string, number>; // userId -> strongest positive weight (pop/fan vibes/co-engagement)
+    fanVibes: TasteVector;
+    friend: FriendSignal[];
+    circle: Map<string, number>; // userId -> 1 (loved) or 0.5
+  }
+  const agg = new Map<string, Agg>(candidateIds.map((id) => [id, { fans: new Map(), fanVibes: {}, friend: [], circle: new Map() }]));
+  const blocked = graph.blocked;
+
+  const addPositive = (a: Agg, uid: string, weight: number, vibes: string[]) => {
+    const prev = a.fans.get(uid) ?? 0;
+    if (weight > prev) {
+      a.fans.set(uid, weight);
+      for (const v of vibes) a.fanVibes[v] = (a.fanVibes[v] ?? 0) + (weight - prev);
+    }
+  };
+
+  for (const r of ratingRows) {
+    if (blocked.has(r.userId)) continue;
+    const a = agg.get(r.venueId)!;
+    const w = r.value === 'loved' ? 1 : r.value === 'liked' ? 0.5 : 0;
+    if (w > 0) addPositive(a, r.userId, w, r.user.vibes);
+    if (graph.visibleFriendIds.has(r.userId)) {
+      a.friend.push({ userId: r.userId, firstName: r.user.firstName, kind: r.value, ageDays: ageDays(r.updatedAt, at), affinity: 0.5 });
+    } else if (graph.circleIds.has(r.userId) && w > 0) {
+      a.circle.set(r.userId, Math.max(a.circle.get(r.userId) ?? 0, w));
+    }
+  }
+  for (const s of saveRows) {
+    if (blocked.has(s.userId)) continue;
+    const a = agg.get(s.venueId)!;
+    addPositive(a, s.userId, 0.4, s.user.vibes);
+    if (graph.visibleFriendIds.has(s.userId)) {
+      a.friend.push({ userId: s.userId, firstName: s.user.firstName, kind: 'saved', ageDays: ageDays(s.createdAt, at), affinity: 0.5 });
+    } else if (graph.circleIds.has(s.userId)) {
+      a.circle.set(s.userId, Math.max(a.circle.get(s.userId) ?? 0, 0.5));
+    }
+  }
+  for (const p of planRows) {
+    agg.get(p.venueId)!.friend.push({ userId: p.userId, firstName: p.user.firstName, kind: 'going', ageDays: 0, affinity: 0.5 });
+  }
+
+  // 4. Friend affinity: friends whose taste matches yours count for more.
+  const signalFriendIds = new Set<string>();
+  for (const a of agg.values()) for (const f of a.friend) signalFriendIds.add(f.userId);
+  const friendTastes = await tasteVectorsFor(Array.from(signalFriendIds));
+  for (const a of agg.values()) {
+    for (const f of a.friend) f.affinity = tasteAffinity(userTaste, friendTastes.get(f.userId) ?? {});
+  }
+
+  // 5. "Fans of X love it too": co-engagement with the viewer's favorites.
+  const anchors = viewer.ratings
+    .filter((r) => r.value !== 'meh')
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+    .slice(0, SIMILAR.MAX_ANCHORS);
+  const anchorFans = new Map<string, Set<string>>();
+  if (anchors.length) {
+    const anchorIds = anchors.map((a) => a.venueId);
+    const [aRatings, aSaves] = await Promise.all([
+      prisma.rating.findMany({
+        where: { venueId: { in: anchorIds }, value: { in: ['loved', 'liked'] }, userId: { not: userId }, user: { activityVisibility: 'friends' } },
+        select: { venueId: true, userId: true },
+      }),
+      prisma.save.findMany({
+        where: { venueId: { in: anchorIds }, userId: { not: userId }, user: { activityVisibility: 'friends' } },
+        select: { venueId: true, userId: true },
+      }),
+    ]);
+    for (const row of [...aRatings, ...aSaves]) {
+      if (blocked.has(row.userId)) continue;
+      if (!anchorFans.has(row.venueId)) anchorFans.set(row.venueId, new Set());
+      anchorFans.get(row.venueId)!.add(row.userId);
+    }
+  }
+  const anchorName = new Map(anchors.map((a) => [a.venueId, a.venue.name]));
+
+  // 6. Score.
+  const popMax = await cityPopularityMax();
+  const clock = nyClock(at);
+  const jsWeekday = (clock.weekday + 1) % 7; // nyClock is Mon=0; JS is Sun=0
+  const nightOfWeek = clock.hour < 5 ? (jsWeekday + 6) % 7 : jsWeekday;
+  const ctx: ScoringContext = {
+    mode: input.mode,
+    timeBucket: timeBucketForHour(clock.hour),
+    nightOfWeek,
+    nearScaleM: SEARCH.NEAR_SCALE_M[input.mode],
+    userTaste,
+  };
+
+  const scored: Array<{
+    venue: CandidateVenue;
+    distanceM: number | null;
+    hours: ReturnType<typeof hoursStatus>;
+    score: number;
+    reasons: Reason[];
+    agg: Agg;
+    viewerState: ViewerVenueState;
+    category: string;
+    neighborhood: string | null;
+    lat: number;
+    lng: number;
+  }> = [];
+
+  for (const v of candidates) {
+    if (dismissed.has(v.id) && !input.venueIds) continue;
+    const category: VenueCategory = isValidCategory(v.category) ? v.category : 'bar';
+    const a = agg.get(v.id)!;
+    const venueTaste = venueTasteVector(category, v.features, a.fanVibes, a.fans.size);
+    // A vibe chip ("Cocktails") keeps places with any evidence of that vibe,
+    // from the data or from the people who like them, and favors the strongest.
+    const vibeEvidence = input.vibe ? venueTaste[input.vibe] ?? 0 : 1;
+    if (input.vibe && vibeEvidence < VIBE_FILTER.MIN_EVIDENCE) continue;
+
+    let similar: CandidateSignals['similar'] = null;
+    const fans = new Set(a.fans.keys());
+    if (fans.size) {
+      for (const [anchorId, anchorSet] of anchorFans) {
+        if (anchorId === v.id) continue;
+        let shared = 0;
+        for (const uid of anchorSet) if (fans.has(uid)) shared++;
+        if (shared < SIMILAR.MIN_SHARED_PEOPLE) continue;
+        const sim = (shared / Math.sqrt(anchorSet.size * fans.size)) * (shared / (shared + SIMILAR.SHRINKAGE));
+        if (!similar || sim > similar.score) similar = { anchorName: anchorName.get(anchorId) ?? 'a favorite', score: sim };
+      }
+    }
+
+    let popRaw = 0;
+    for (const w of a.fans.values()) popRaw += w;
+    const circleWeighted = Array.from(a.circle.values()).reduce((s, w) => s + w, 0);
+
+    const distanceM = input.anchor ? distanceMeters(input.anchor, { lat: v.latitude, lng: v.longitude }) : null;
+    const hours = hoursStatus(v.weeklyHours, at);
+    const viewerState: ViewerVenueState = {
+      saved: viewerSaves.has(v.id),
+      rating: viewerRatings.get(v.id) ?? null,
+      planned: viewerPlans.has(v.id),
+    };
+
+    const result = scoreCandidate(ctx, {
+      category,
+      venueTaste,
+      distanceM: distanceM ?? 0,
+      dataQuality: v.dataQuality,
+      hours,
+      signals: {
+        friends: a.friend,
+        circlePeople: a.circle.size,
+        circleWeighted,
+        popularity: Math.log1p(popRaw) / Math.log1p(popMax),
+        popularPeople: a.fans.size,
+        similar,
+        impressions7d: engagedRecently.has(v.id) || viewerState.saved || viewerState.planned ? 0 : impressions.get(v.id) ?? 0,
+      },
+      viewer: viewerState,
+    });
+    if (result.excluded && !input.venueIds) continue;
+    if (input.vibe) result.score *= VIBE_FILTER.BASE + (1 - VIBE_FILTER.BASE) * Math.min(1, vibeEvidence);
+
+    scored.push({
+      venue: v,
+      distanceM,
+      hours,
+      score: result.score,
+      reasons: result.reasons,
+      agg: a,
+      viewerState,
+      category,
+      neighborhood: v.neighborhood,
+      lat: v.latitude,
+      lng: v.longitude,
+    });
+  }
+
+  const ranked = input.venueIds ? scored : diversify(scored, limit);
+  if (!input.venueIds) pruneCommonReasons(ranked);
+
+  const people = (signals: FriendSignal[], kind: FriendSignal['kind']): PersonRef[] => {
+    const seen = new Set<string>();
+    return signals
+      .filter((s) => s.kind === kind && !seen.has(s.userId) && seen.add(s.userId))
+      .sort((x, y) => y.affinity - x.affinity)
+      .map((s) => ({ id: s.userId, firstName: s.firstName }));
+  };
+
+  const items: RecommendationItem[] = ranked.map((r) => ({
+    venue: {
+      id: r.venue.id,
+      name: r.venue.name,
+      category: r.category,
+      categoryLabel: categoryLabel(r.category),
+      neighborhood: r.venue.neighborhood,
+      address: r.venue.address,
+      latitude: r.venue.latitude,
+      longitude: r.venue.longitude,
+    },
+    distanceMeters: r.distanceM === null ? null : Math.round(r.distanceM),
+    walkMinutes: r.distanceM === null ? null : walkMinutes(r.distanceM),
+    hours: { state: r.hours.state, label: r.hours.label },
+    reasons: r.reasons.map(({ kind, text }) => ({ kind, text })),
+    social: {
+      going: people(r.agg.friend, 'going'),
+      loved: people(r.agg.friend, 'loved'),
+      liked: people(r.agg.friend, 'liked'),
+      saved: people(r.agg.friend, 'saved'),
+      circleCount: r.agg.circle.size >= SOCIAL.CIRCLE_MIN_PEOPLE ? r.agg.circle.size : null,
+    },
+    viewer: r.viewerState,
+    score: Math.round(r.score * 1000) / 1000,
+  }));
+
+  return { requestId: randomUUID(), items, candidateCount: candidates.length };
+}
+
+export type { ViewerGraph };

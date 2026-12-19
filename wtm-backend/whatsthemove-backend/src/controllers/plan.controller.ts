@@ -1,0 +1,154 @@
+// Plans: "I'm going here tonight." Explicit, shared with your friends,
+// expired at 5am New York time. One active plan per person: making a new one
+// replaces the old. Friends can say "I'm in".
+//
+// Who sees what: a plan is visible to the owner's accepted friends (no block
+// either way). Of the people who joined, a viewer sees names only for
+// themselves, the owner and their own friends; others are a count.
+
+import { Request, Response } from 'express';
+import prisma from '../utils/prisma.util';
+import { endOfNight } from '../utils/hours.util';
+import { bodyString, fail, handler, isUuid, paramId, requireUserId } from '../utils/http.util';
+import { getBlockedIds, getFriendIds } from '../services/social-graph.service';
+import { venueSummary, venueSummarySelect } from '../services/venue-view.service';
+import { hoursStatus } from '../utils/hours.util';
+import { logEvent } from './event.controller';
+
+const planSelect = {
+  id: true,
+  userId: true,
+  startsAt: true,
+  expiresAt: true,
+  note: true,
+  createdAt: true,
+  user: { select: { id: true, firstName: true, lastName: true, handle: true } },
+  venue: { select: venueSummarySelect },
+  joins: { select: { userId: true, createdAt: true, user: { select: { id: true, firstName: true } } } },
+} as const;
+
+type PlanRow = Awaited<ReturnType<typeof loadPlans>>[number];
+
+async function loadPlans(where: object) {
+  return prisma.plan.findMany({ where, select: planSelect, orderBy: { startsAt: 'asc' } });
+}
+
+export function serializePlan(p: PlanRow, viewerId: string, viewerFriends: Set<string>, now: Date) {
+  const named = p.joins.filter((j) => j.userId === viewerId || j.userId === p.userId || viewerFriends.has(j.userId));
+  return {
+    id: p.id,
+    owner: p.user,
+    isMine: p.userId === viewerId,
+    venue: venueSummary(p.venue),
+    hours: hoursStatus(p.venue.weeklyHours, now),
+    startsAt: p.startsAt,
+    expiresAt: p.expiresAt,
+    note: p.note,
+    joined: named.map((j) => j.user),
+    otherJoinCount: p.joins.length - named.length,
+    viewerJoined: p.joins.some((j) => j.userId === viewerId),
+  };
+}
+
+// Tonight's plans: mine, plus my friends'.
+export async function plansTonightFor(viewerId: string, now = new Date()) {
+  const blocked = await getBlockedIds(viewerId);
+  const friendIds = await getFriendIds(viewerId, blocked);
+  const plans = await loadPlans({ userId: { in: [viewerId, ...friendIds] }, expiresAt: { gt: now } });
+  const friends = new Set(friendIds);
+  return plans
+    .map((p) => serializePlan(p, viewerId, friends, now))
+    .sort((a, b) => Number(b.isMine) - Number(a.isMine) || +new Date(a.startsAt) - +new Date(b.startsAt));
+}
+
+export const getPlans = handler('Get plans', async (req: Request, res: Response) => {
+  res.json({ plans: await plansTonightFor(requireUserId(req)) });
+});
+
+export const createPlan = handler('Create plan', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const venueId = req.body?.venueId;
+  if (!isUuid(venueId)) fail(400, 'INVALID_VENUE', 'venueId is required');
+  const venue = await prisma.venue.findUnique({ where: { id: venueId }, select: { active: true } });
+  if (!venue?.active) fail(404, 'VENUE_NOT_FOUND', 'Place not found');
+
+  const now = new Date();
+  let startsAt = now;
+  if (req.body?.startsAt) {
+    startsAt = new Date(req.body.startsAt);
+    if (Number.isNaN(startsAt.getTime())) fail(400, 'INVALID_TIME', 'startsAt must be an ISO time');
+    // Tonight only: from an hour ago to the end of tonight.
+    if (startsAt.getTime() < now.getTime() - 3600_000 || startsAt > endOfNight(now)) {
+      fail(400, 'INVALID_TIME', 'Plans are for tonight');
+    }
+  }
+  const note = bodyString(req.body, 'note', { max: 140, optional: true });
+
+  const expiresAt = endOfNight(now);
+  const plan = await prisma.$transaction(async (tx) => {
+    await tx.plan.deleteMany({ where: { userId, expiresAt: { gt: now } } });
+    return tx.plan.create({ data: { userId, venueId, startsAt, expiresAt, note }, select: { id: true } });
+  });
+  logEvent(userId, { type: 'plan', venueId, surface: req.body?.surface ?? null, requestId: req.body?.requestId ?? null });
+  const [full] = await loadPlans({ id: plan.id });
+  res.status(201).json({ plan: serializePlan(full, userId, new Set(), now) });
+});
+
+export const deletePlan = handler('Delete plan', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const id = paramId(req);
+  const { count } = await prisma.plan.deleteMany({ where: { id, userId } });
+  if (!count) fail(404, 'PLAN_NOT_FOUND', 'Plan not found');
+  res.status(204).end();
+});
+
+// "I'm in": only on a live plan by a friend.
+export const joinPlan = handler('Join plan', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const id = paramId(req);
+  const plan = await prisma.plan.findUnique({ where: { id }, select: { userId: true, venueId: true, expiresAt: true } });
+  if (!plan || plan.expiresAt <= new Date()) fail(404, 'PLAN_NOT_FOUND', 'Plan not found');
+  if (plan!.userId === userId) fail(400, 'OWN_PLAN', "It's your plan");
+  const friends = await getFriendIds(userId);
+  if (!friends.includes(plan!.userId)) fail(404, 'PLAN_NOT_FOUND', 'Plan not found');
+  await prisma.planJoin.upsert({ where: { planId_userId: { planId: id, userId } }, create: { planId: id, userId }, update: {} });
+  logEvent(userId, { type: 'join', venueId: plan!.venueId });
+  res.status(204).end();
+});
+
+export const leavePlan = handler('Leave plan', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const id = paramId(req);
+  await prisma.planJoin.deleteMany({ where: { planId: id, userId } });
+  res.status(204).end();
+});
+
+// Plans and joins from last night that the person hasn't rated yet: the
+// next-day "How was it?" prompt. Only the most recent night.
+export const getCheckIns = handler('Get check-ins', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const now = new Date();
+  const since = new Date(now.getTime() - 36 * 3600_000);
+  const [own, joined] = await Promise.all([
+    prisma.plan.findMany({ where: { userId, expiresAt: { lte: now, gt: since } }, select: { venue: { select: venueSummarySelect }, expiresAt: true } }),
+    prisma.planJoin.findMany({
+      where: { userId, plan: { expiresAt: { lte: now, gt: since } } },
+      select: { plan: { select: { venue: { select: venueSummarySelect }, expiresAt: true } } },
+    }),
+  ]);
+  const candidates = [...own, ...joined.map((j) => j.plan)];
+  const venueIds = Array.from(new Set(candidates.map((c) => c.venue.id)));
+  const rated = await prisma.rating.findMany({
+    where: { userId, venueId: { in: venueIds }, updatedAt: { gt: since } },
+    select: { venueId: true },
+  });
+  const done = new Set(rated.map((r) => r.venueId));
+  const seen = new Set<string>();
+  res.json({
+    checkIns: candidates
+      .filter((c) => !done.has(c.venue.id) && !seen.has(c.venue.id) && seen.add(c.venue.id))
+      .map((c) => ({ venue: venueSummary(c.venue), night: c.expiresAt })),
+  });
+});
+
+export { planSelect };

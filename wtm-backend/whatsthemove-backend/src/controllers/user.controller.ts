@@ -1,404 +1,218 @@
+// You, other people, and blocking.
+
 import { Request, Response } from 'express';
 import prisma from '../utils/prisma.util';
-import { isValidIndustry, isValidNeighborhood } from '../constants/demographics';
+import { comparePassword } from '../utils/password.util';
+import { bodyString, fail, handler, paramId, queryString, requireUserId } from '../utils/http.util';
+import { isValidVibe } from '../constants/taste';
+import { getBlockedIds, getRelationship, isBlockedEitherWay, mutualFriends } from '../services/social-graph.service';
+import { venueSummary, venueSummarySelect } from '../services/venue-view.service';
+import { hoursStatus } from '../utils/hours.util';
 
-// ============================================================================
-// GET CURRENT USER PROFILE
-// ============================================================================
-export const getCurrentUser = async (req: Request, res: Response) => {
-  try {
-    const userId = req.userId!;
+export async function serializeMe(userId: string) {
+  const u = await prisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: {
+      id: true,
+      handle: true,
+      firstName: true,
+      lastName: true,
+      vibes: true,
+      activityVisibility: true,
+      onboardedAt: true,
+      createdAt: true,
+      _count: { select: { saves: true, ratings: true } },
+    },
+  });
+  return {
+    id: u.id,
+    handle: u.handle,
+    firstName: u.firstName,
+    lastName: u.lastName,
+    vibes: u.vibes,
+    activityVisibility: u.activityVisibility,
+    onboarded: u.onboardedAt !== null,
+    savedCount: u._count.saves,
+    beenCount: u._count.ratings,
+    createdAt: u.createdAt,
+  };
+}
 
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        phoneNumber: true,
-        handle: true,
-        firstName: true,
-        lastName: true,
-        age: true,
-        college: true,
-        industry: true,
-        neighborhood: true,
-        locationSharingEnabled: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
+// The minimum about another person: never phone, birth date or activity.
+export const personSelect = { id: true, handle: true, firstName: true, lastName: true } as const;
 
-    if (!user) {
-      return res.status(404).json({
-        error: {
-          message: 'User not found',
-          code: 'USER_NOT_FOUND',
-        },
-      });
+export const getMe = handler('Get me', async (req: Request, res: Response) => {
+  res.json({ user: await serializeMe(requireUserId(req)) });
+});
+
+export const updateMe = handler('Update me', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const body = req.body ?? {};
+  const data: Record<string, unknown> = {};
+  if (body.firstName !== undefined) data.firstName = bodyString(body, 'firstName', { min: 1, max: 40 });
+  if (body.lastName !== undefined) data.lastName = bodyString(body, 'lastName', { min: 1, max: 40 });
+  if (body.vibes !== undefined) {
+    if (!Array.isArray(body.vibes) || !body.vibes.every(isValidVibe) || body.vibes.length > 12) {
+      fail(400, 'INVALID_VIBES', 'vibes must be a list of known vibe keys');
     }
-
-    return res.json(user);
-  } catch (error) {
-    console.error('Get current user error:', error);
-    return res.status(500).json({
-      error: {
-        message: 'Failed to fetch user profile',
-        code: 'FETCH_FAILED',
-      },
-    });
+    data.vibes = Array.from(new Set(body.vibes as string[]));
   }
-};
-
-// ============================================================================
-// UPDATE CURRENT USER PROFILE
-// ============================================================================
-export const updateCurrentUser = async (req: Request, res: Response) => {
-  try {
-    const userId = req.userId!;
-    const { firstName, lastName, age, college, handle, industry, neighborhood, locationSharingEnabled } = req.body;
-
-    // Build update data object with only provided fields
-    const updateData: any = {};
-    if (firstName !== undefined) updateData.firstName = firstName;
-    if (lastName !== undefined) updateData.lastName = lastName;
-    if (age !== undefined) {
-      if (age < 18 || age > 120) {
-        return res.status(400).json({
-          error: {
-            message: 'Age must be between 18 and 120',
-            code: 'INVALID_AGE',
-          },
-        });
-      }
-      updateData.age = age;
+  if (body.activityVisibility !== undefined) {
+    if (!['friends', 'private'].includes(body.activityVisibility)) {
+      fail(400, 'INVALID_VISIBILITY', 'activityVisibility must be friends or private');
     }
-    if (college !== undefined) updateData.college = college;
-    if (industry !== undefined) {
-      if (industry !== null && !isValidIndustry(industry)) {
-        return res.status(400).json({
-          error: {
-            message: 'Invalid industry',
-            code: 'INVALID_INDUSTRY',
-          },
-        });
-      }
-      updateData.industry = industry;
-    }
-    if (neighborhood !== undefined) {
-      if (neighborhood !== null && !isValidNeighborhood(neighborhood)) {
-        return res.status(400).json({
-          error: {
-            message: 'Invalid neighborhood',
-            code: 'INVALID_NEIGHBORHOOD',
-          },
-        });
-      }
-      updateData.neighborhood = neighborhood;
-    }
-    if (handle !== undefined) {
-      // Validate handle format
-      const handleRegex = /^[a-zA-Z0-9_]{3,30}$/;
-      if (!handleRegex.test(handle)) {
-        return res.status(400).json({
-          error: {
-            message: 'Handle must be 3-30 characters and contain only letters, numbers, and underscores',
-            code: 'INVALID_HANDLE',
-          },
-        });
-      }
-
-      // Check if handle is taken by another user
-      const existingHandle = await prisma.user.findFirst({
-        where: {
-          handle: {
-            equals: handle,
-            mode: 'insensitive',
-          },
-          id: {
-            not: userId,
-          },
-        },
-      });
-
-      if (existingHandle) {
-        return res.status(400).json({
-          error: {
-            message: 'Handle already taken',
-            code: 'HANDLE_EXISTS',
-          },
-        });
-      }
-
-      updateData.handle = handle;
-    }
-    if (locationSharingEnabled !== undefined) {
-      if (typeof locationSharingEnabled !== 'boolean') {
-        return res.status(400).json({
-          error: {
-            message: 'locationSharingEnabled must be a boolean',
-            code: 'INVALID_LOCATION_SHARING',
-          },
-        });
-      }
-      updateData.locationSharingEnabled = locationSharingEnabled;
-    }
-
-    const user = await prisma.user.update({
-      where: { id: userId },
-      data: updateData,
-      select: {
-        id: true,
-        phoneNumber: true,
-        handle: true,
-        firstName: true,
-        lastName: true,
-        age: true,
-        college: true,
-        industry: true,
-        neighborhood: true,
-        locationSharingEnabled: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
-
-    // Close Friends Map: toggling sharing OFF cleans up the roaming
-    // UserLocation row so we don't leave stale coords at rest. `deleteMany`
-    // is idempotent — a no-op if the row doesn't exist, which covers users
-    // who never had sharing on in the first place. Presence (venue
-    // check-ins) is deliberately NOT touched here; it's a separate concept.
-    if (locationSharingEnabled === false) {
-      await prisma.userLocation.deleteMany({ where: { userId } });
-    }
-
-    return res.json(user);
-  } catch (error) {
-    console.error('Update user error:', error);
-    return res.status(500).json({
-      error: {
-        message: 'Failed to update profile',
-        code: 'UPDATE_FAILED',
-      },
-    });
+    data.activityVisibility = body.activityVisibility;
   }
-};
+  if (body.onboarded === true) data.onboardedAt = new Date();
+  await prisma.user.update({ where: { id: userId }, data });
+  res.json({ user: await serializeMe(userId) });
+});
 
-// ============================================================================
-// SEARCH USERS
-// ============================================================================
-export const searchUsers = async (req: Request, res: Response) => {
-  try {
-    const userId = req.userId!;
-    const query = req.query.q as string;
+// Deletes the account and, through cascades, everything that belongs to it:
+// friendships, saves, ratings, plans, votes, events. Requires the password.
+export const deleteMe = handler('Delete account', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const password = bodyString(req.body, 'password')!;
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true } });
+  if (!(await comparePassword(password, user.passwordHash))) fail(403, 'WRONG_PASSWORD', 'Wrong password');
+  await prisma.user.delete({ where: { id: userId } });
+  res.status(204).end();
+});
 
-    if (!query || query.length < 2) {
-      return res.status(400).json({
-        error: {
-          message: 'Search query must be at least 2 characters',
-          code: 'INVALID_QUERY',
-        },
-      });
-    }
+// Your saved and been lists, newest first.
+export const getMyLists = handler('Get lists', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const now = new Date();
+  const [saves, ratings] = await Promise.all([
+    prisma.save.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, select: { createdAt: true, venue: { select: venueSummarySelect } } }),
+    prisma.rating.findMany({ where: { userId }, orderBy: { updatedAt: 'desc' }, select: { value: true, updatedAt: true, venue: { select: venueSummarySelect } } }),
+  ]);
+  res.json({
+    saved: saves.map((s) => ({ venue: venueSummary(s.venue), hours: hoursStatus(s.venue.weeklyHours, now), savedAt: s.createdAt })),
+    been: ratings.map((r) => ({ venue: venueSummary(r.venue), hours: hoursStatus(r.venue.weeklyHours, now), rating: r.value, ratedAt: r.updatedAt })),
+  });
+});
 
-    // Search by handle, first name, or last name
-    const users = await prisma.user.findMany({
-      where: {
-        AND: [
-          {
-            id: {
-              not: userId, // Exclude current user from results
-            },
-          },
-          {
-            OR: [
-              {
-                handle: {
-                  contains: query,
-                  mode: 'insensitive',
-                },
-              },
-              {
-                firstName: {
-                  contains: query,
-                  mode: 'insensitive',
-                },
-              },
-              {
-                lastName: {
-                  contains: query,
-                  mode: 'insensitive',
-                },
-              },
-            ],
-          },
-        ],
-      },
-      select: {
-        id: true,
-        handle: true,
-        firstName: true,
-        lastName: true,
-        age: true,
-        college: true,
-      },
-      take: 20, // Limit results
-    });
-
-    // For each user, compute friendship status relative to current user
-    const usersWithStatus = await Promise.all(
-      users.map(async (user) => {
-        // Check friendship status
-        const friendship = await prisma.friendship.findFirst({
-          where: {
-            OR: [
-              { requesterId: userId, addresseeId: user.id },
-              { requesterId: user.id, addresseeId: userId },
-            ],
-          },
-        });
-
-        let friendshipStatus: string;
-        if (!friendship) {
-          friendshipStatus = 'none';
-        } else if (friendship.status === 'pending') {
-          friendshipStatus = friendship.requesterId === userId ? 'pending_outgoing' : 'pending_incoming';
-        } else {
-          friendshipStatus = 'friends';
-        }
-
-        // Check close friend status (only if friends)
-        let closeFriendStatus = 'none';
-        if (friendshipStatus === 'friends') {
-          const closeFriendship = await prisma.closeFriendship.findFirst({
-            where: {
-              OR: [
-                { requesterId: userId, addresseeId: user.id },
-                { requesterId: user.id, addresseeId: userId },
-              ],
-            },
-          });
-
-          if (closeFriendship) {
-            if (closeFriendship.status === 'pending') {
-              closeFriendStatus = closeFriendship.requesterId === userId ? 'pending_outgoing' : 'pending_incoming';
-            } else {
-              closeFriendStatus = 'close_friends';
-            }
-          }
-        }
-
-        return {
-          id: user.id,
-          handle: user.handle,
-          displayName: `${user.firstName} ${user.lastName}`,
-          age: user.age,
-          college: user.college,
-          friendshipStatus,
-          closeFriendStatus,
-        };
-      })
-    );
-
-    return res.json({ users: usersWithStatus });
-  } catch (error) {
-    console.error('Search users error:', error);
-    return res.status(500).json({
-      error: {
-        message: 'Failed to search users',
-        code: 'SEARCH_FAILED',
-      },
-    });
-  }
-};
-
-// ============================================================================
-// GET USER BY ID
-// ============================================================================
-export const getUserById = async (req: Request, res: Response) => {
-  try {
-    const userId = req.userId!;
-    const targetUserId = req.params.userId;
-
-    const user = await prisma.user.findUnique({
-      where: { id: targetUserId },
-      select: {
-        id: true,
-        handle: true,
-        firstName: true,
-        lastName: true,
-        age: true,
-        college: true,
-        industry: true,
-        neighborhood: true,
-      },
-    });
-
-    if (!user) {
-      return res.status(404).json({
-        error: {
-          message: 'User not found',
-          code: 'USER_NOT_FOUND',
-        },
-      });
-    }
-
-    // Check friendship status
-    const friendship = await prisma.friendship.findFirst({
+export const searchUsers = handler('Search users', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const q = queryString(req, 'q');
+  if (!q || q.length < 2) return res.json({ users: [] });
+  const term = q.replace(/^@/, '');
+  const blocked = await getBlockedIds(userId);
+  const users = await prisma.user.findMany({
+    where: {
+      id: { notIn: [userId, ...blocked] },
+      OR: [
+        { handle: { contains: term, mode: 'insensitive' } },
+        { firstName: { contains: term, mode: 'insensitive' } },
+        { lastName: { contains: term, mode: 'insensitive' } },
+      ],
+    },
+    select: personSelect,
+    take: 20,
+    orderBy: { handle: 'asc' },
+  });
+  const ids = users.map((u) => u.id);
+  const [mutuals, friendships] = await Promise.all([
+    mutualFriends(userId, ids),
+    prisma.friendship.findMany({
       where: {
         OR: [
-          { requesterId: userId, addresseeId: targetUserId },
-          { requesterId: targetUserId, addresseeId: userId },
+          { requesterId: userId, addresseeId: { in: ids } },
+          { addresseeId: userId, requesterId: { in: ids } },
         ],
       },
-    });
+    }),
+  ]);
+  const relation = (otherId: string) => {
+    const f = friendships.find((x) => x.requesterId === otherId || x.addresseeId === otherId);
+    if (!f) return { relationship: 'none', friendshipId: null };
+    if (f.status === 'accepted') return { relationship: 'friends', friendshipId: f.id };
+    return { relationship: f.requesterId === userId ? 'request_sent' : 'request_received', friendshipId: f.id };
+  };
+  res.json({
+    users: users.map((u) => ({ ...u, ...relation(u.id), mutualCount: mutuals.get(u.id)?.length ?? 0 })),
+  });
+});
 
-    let friendshipStatus: string;
-    if (!friendship) {
-      friendshipStatus = 'none';
-    } else if (friendship.status === 'pending') {
-      friendshipStatus = friendship.requesterId === userId ? 'pending_outgoing' : 'pending_incoming';
-    } else {
-      friendshipStatus = 'friends';
-    }
+// Someone's profile. Blocked either way reads as not found. Their activity
+// (loved and saved places) is shown only to friends, and only if they share it.
+export const getUser = handler('Get user', async (req: Request, res: Response) => {
+  const viewerId = requireUserId(req);
+  const otherId = paramId(req);
+  const { relationship, friendshipId } = await getRelationship(viewerId, otherId);
+  if (relationship === 'blocked') fail(404, 'NOT_FOUND', 'Not found');
+  const user = await prisma.user.findUnique({ where: { id: otherId }, select: { ...personSelect, activityVisibility: true } });
+  if (!user) fail(404, 'NOT_FOUND', 'Not found');
 
-    // Check close friend status
-    let closeFriendStatus = 'none';
-    if (friendshipStatus === 'friends') {
-      const closeFriendship = await prisma.closeFriendship.findFirst({
-        where: {
-          OR: [
-            { requesterId: userId, addresseeId: targetUserId },
-            { requesterId: targetUserId, addresseeId: userId },
-          ],
-        },
-      });
+  const mutual = (await mutualFriends(viewerId, [otherId])).get(otherId) ?? [];
+  const mutualPeople = mutual.length
+    ? await prisma.user.findMany({ where: { id: { in: mutual } }, select: { id: true, firstName: true }, take: 3 })
+    : [];
 
-      if (closeFriendship) {
-        if (closeFriendship.status === 'pending') {
-          closeFriendStatus = closeFriendship.requesterId === userId ? 'pending_outgoing' : 'pending_incoming';
-        } else {
-          closeFriendStatus = 'close_friends';
-        }
-      }
-    }
-
-    return res.json({
-      id: user.id,
-      handle: user.handle,
-      displayName: `${user.firstName} ${user.lastName}`,
-      age: user.age,
-      college: user.college,
-      industry: user.industry,
-      neighborhood: user.neighborhood,
-      friendshipStatus,
-      closeFriendStatus,
-    });
-  } catch (error) {
-    console.error('Get user by ID error:', error);
-    return res.status(500).json({
-      error: {
-        message: 'Failed to fetch user',
-        code: 'FETCH_FAILED',
-      },
-    });
+  let activity: unknown = null;
+  if (relationship === 'friends' && user!.activityVisibility === 'friends') {
+    const [loved, saved] = await Promise.all([
+      prisma.rating.findMany({ where: { userId: otherId, value: 'loved' }, orderBy: { updatedAt: 'desc' }, take: 30, select: { venue: { select: venueSummarySelect } } }),
+      prisma.save.findMany({ where: { userId: otherId }, orderBy: { createdAt: 'desc' }, take: 30, select: { venue: { select: venueSummarySelect } } }),
+    ]);
+    activity = { loved: loved.map((r) => venueSummary(r.venue)), saved: saved.map((s) => venueSummary(s.venue)) };
   }
-};
+
+  const { activityVisibility, ...person } = user!;
+  res.json({
+    user: person,
+    relationship,
+    friendshipId,
+    mutualCount: mutual.length,
+    mutualFriends: mutualPeople,
+    activity,
+    activityPrivate: relationship === 'friends' && activityVisibility === 'private',
+  });
+});
+
+// Blocking removes any friendship or request between the two of you, and
+// hides each of you from the other everywhere.
+export const blockUser = handler('Block user', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const otherId = paramId(req);
+  if (otherId === userId) fail(400, 'SELF_BLOCK', "You can't block yourself");
+  const exists = await prisma.user.findUnique({ where: { id: otherId }, select: { id: true } });
+  if (!exists) fail(404, 'NOT_FOUND', 'Not found');
+  await prisma.$transaction([
+    prisma.friendship.deleteMany({
+      where: {
+        OR: [
+          { requesterId: userId, addresseeId: otherId },
+          { requesterId: otherId, addresseeId: userId },
+        ],
+      },
+    }),
+    prisma.block.upsert({
+      where: { blockerId_blockedId: { blockerId: userId, blockedId: otherId } },
+      create: { blockerId: userId, blockedId: otherId },
+      update: {},
+    }),
+  ]);
+  res.status(204).end();
+});
+
+export const unblockUser = handler('Unblock user', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const otherId = paramId(req);
+  await prisma.block.deleteMany({ where: { blockerId: userId, blockedId: otherId } });
+  res.status(204).end();
+});
+
+// Only the people you blocked (not who blocked you).
+export const getBlocks = handler('Get blocks', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const rows = await prisma.block.findMany({
+    where: { blockerId: userId },
+    orderBy: { createdAt: 'desc' },
+    select: { blocked: { select: personSelect } },
+  });
+  res.json({ users: rows.map((r) => r.blocked) });
+});
+
+export { isBlockedEitherWay };

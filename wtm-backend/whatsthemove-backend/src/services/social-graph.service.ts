@@ -1,119 +1,141 @@
+// The social graph, with its privacy rules in one place.
+//
+// Connection semantics (see docs/ARCHITECTURE.md, "Social graph"):
+// - friend: an accepted Friendship in either direction, with no block either way.
+// - pending: a request in flight. Carries no signal and grants no visibility.
+// - friend of friend (circle): two hops away, not a friend, not blocked either
+//   way. Only ever used as anonymous counts above a threshold.
+// - blocked: a Block row in either direction. Hidden from each other everywhere.
+// - activity: a person's saves and ratings reach friends (and the circle
+//   counts) only while their activityVisibility is "friends".
+
 import prisma from '../utils/prisma.util';
-import { DEGREE_WEIGHTS, TAU } from '../constants/recommendation';
-import { getFriendTiers } from './friend-tier-cache';
 
-// ============================================================================
-// Friend-tier computation (spec §3.5)
-//
-// Three batched Prisma queries — one per tier — instead of per-user lookups.
-// Each tier is "the set of users exactly N edges away from userId via
-// accepted friendship edges", with closer tiers subtracted so a user only
-// belongs to their nearest tier.
-//
-// Worst case O(friends^3) by degree, but bounded in practice because social
-// graphs fan out quickly and we re-use cached results (see friend-tier-cache).
-// ============================================================================
+export type Relationship = 'self' | 'friends' | 'request_sent' | 'request_received' | 'none' | 'blocked';
 
-export interface FriendTiers {
-  tier1: Set<string>;
-  tier2: Set<string>;
-  tier3: Set<string>;
-  computedAt: Date;
+export async function getBlockedIds(userId: string): Promise<Set<string>> {
+  const rows = await prisma.block.findMany({
+    where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
+    select: { blockerId: true, blockedId: true },
+  });
+  return new Set(rows.map((r) => (r.blockerId === userId ? r.blockedId : r.blockerId)));
 }
 
-type FriendshipEdge = { requesterId: string; addresseeId: string };
+export async function isBlockedEitherWay(a: string, b: string): Promise<boolean> {
+  const row = await prisma.block.findFirst({
+    where: {
+      OR: [
+        { blockerId: a, blockedId: b },
+        { blockerId: b, blockedId: a },
+      ],
+    },
+    select: { blockerId: true },
+  });
+  return row !== null;
+}
 
-async function fetchAcceptedEdges(anchorIds: string[]): Promise<FriendshipEdge[]> {
-  if (anchorIds.length === 0) return [];
-  return prisma.friendship.findMany({
+export async function getFriendIds(userId: string, blocked?: Set<string>): Promise<string[]> {
+  const rows = await prisma.friendship.findMany({
+    where: { status: 'accepted', OR: [{ requesterId: userId }, { addresseeId: userId }] },
+    select: { requesterId: true, addresseeId: true },
+  });
+  const blockedIds = blocked ?? (await getBlockedIds(userId));
+  return rows
+    .map((r) => (r.requesterId === userId ? r.addresseeId : r.requesterId))
+    .filter((id) => !blockedIds.has(id));
+}
+
+// Accepted friends of many people at once: Map<personId, friendIds[]>.
+async function friendLists(userIds: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>(userIds.map((id) => [id, []]));
+  if (!userIds.length) return out;
+  const rows = await prisma.friendship.findMany({
     where: {
       status: 'accepted',
-      OR: [
-        { requesterId: { in: anchorIds } },
-        { addresseeId: { in: anchorIds } },
-      ],
+      OR: [{ requesterId: { in: userIds } }, { addresseeId: { in: userIds } }],
     },
     select: { requesterId: true, addresseeId: true },
   });
+  for (const r of rows) {
+    out.get(r.requesterId)?.push(r.addresseeId);
+    out.get(r.addresseeId)?.push(r.requesterId);
+  }
+  return out;
 }
 
-export async function computeFriendTiers(userId: string): Promise<FriendTiers> {
-  // ---- Tier 1: direct accepted friendships involving userId ----
-  const tier1Edges = await fetchAcceptedEdges([userId]);
-  const tier1 = new Set<string>();
-  for (const edge of tier1Edges) {
-    const peer = edge.requesterId === userId ? edge.addresseeId : edge.requesterId;
-    if (peer !== userId) tier1.add(peer);
-  }
-
-  // ---- Tier 2: friends of tier1, minus userId and tier1 ----
-  const tier2 = new Set<string>();
-  const tier2Edges = await fetchAcceptedEdges([...tier1]);
-  for (const edge of tier2Edges) {
-    // For each edge, the peer is whichever endpoint isn't already in tier1.
-    // If *both* endpoints are in tier1, neither side belongs in tier2 —
-    // they're just two tier1 users who happen to be friends with each other.
-    const aInTier1 = tier1.has(edge.requesterId);
-    const bInTier1 = tier1.has(edge.addresseeId);
-    let candidate: string | null = null;
-    if (aInTier1 && !bInTier1) candidate = edge.addresseeId;
-    else if (!aInTier1 && bInTier1) candidate = edge.requesterId;
-    if (candidate && candidate !== userId && !tier1.has(candidate)) {
-      tier2.add(candidate);
-    }
-  }
-
-  // ---- Tier 3: friends of tier2, minus userId, tier1, tier2 ----
-  const tier3 = new Set<string>();
-  const tier3Edges = await fetchAcceptedEdges([...tier2]);
-  for (const edge of tier3Edges) {
-    const aInTier2 = tier2.has(edge.requesterId);
-    const bInTier2 = tier2.has(edge.addresseeId);
-    let candidate: string | null = null;
-    if (aInTier2 && !bInTier2) candidate = edge.addresseeId;
-    else if (!aInTier2 && bInTier2) candidate = edge.requesterId;
-    if (
-      candidate &&
-      candidate !== userId &&
-      !tier1.has(candidate) &&
-      !tier2.has(candidate)
-    ) {
-      tier3.add(candidate);
-    }
-  }
-
-  return { tier1, tier2, tier3, computedAt: new Date() };
+// Of these people, the ones whose activity is visible to friends.
+export async function withVisibleActivity(userIds: string[]): Promise<Set<string>> {
+  if (!userIds.length) return new Set();
+  const rows = await prisma.user.findMany({
+    where: { id: { in: userIds }, activityVisibility: 'friends' },
+    select: { id: true },
+  });
+  return new Set(rows.map((r) => r.id));
 }
 
-// ============================================================================
-// Social score (spec §3.3 + §3.4)
-//
-//   raw_social(U, B) = Σ w(d(U, p))  for all p ∈ P(B), p ≠ U
-//   S_social(U, B)   = 1 − exp(−raw_social / TAU)
-//
-// Takes a venueId → userIds[] map (the "presence snapshot") and returns a
-// venueId → normalized score map.
-// ============================================================================
+export interface ViewerGraph {
+  friendIds: string[];
+  // Friends whose saves and ratings the viewer may see and be influenced by.
+  visibleFriendIds: Set<string>;
+  // Friends of friends with visible activity (never friends, self or blocked).
+  circleIds: Set<string>;
+  blocked: Set<string>;
+}
 
-export async function computeSocialScore(
-  userId: string,
-  barPresence: Map<string, string[]>
-): Promise<Map<string, number>> {
-  const tiers = await getFriendTiers(userId);
-  const [w1, w2, w3] = DEGREE_WEIGHTS;
-  const result = new Map<string, number>();
+export async function getViewerGraph(userId: string): Promise<ViewerGraph> {
+  const blocked = await getBlockedIds(userId);
+  const friendIds = await getFriendIds(userId, blocked);
+  const visibleFriendIds = await withVisibleActivity(friendIds);
 
-  for (const [venueId, presentUsers] of barPresence.entries()) {
-    let raw = 0;
-    for (const p of presentUsers) {
-      if (p === userId) continue;
-      if (tiers.tier1.has(p)) raw += w1;
-      else if (tiers.tier2.has(p)) raw += w2;
-      else if (tiers.tier3.has(p)) raw += w3;
-      // else distance > 3 → weight 0, skip
+  const friendSet = new Set(friendIds);
+  const lists = await friendLists(friendIds);
+  const twoHop = new Set<string>();
+  for (const ids of lists.values()) {
+    for (const id of ids) {
+      if (id !== userId && !friendSet.has(id) && !blocked.has(id)) twoHop.add(id);
     }
-    result.set(venueId, 1 - Math.exp(-raw / TAU));
   }
+  // Someone a friend has blocked (or who blocked a friend) is still two hops
+  // away through another friend, which is fine: the counts stay anonymous.
+  const circleIds = await withVisibleActivity(Array.from(twoHop));
+  return { friendIds, visibleFriendIds, circleIds, blocked };
+}
 
-  return result;
+export async function getRelationship(
+  viewerId: string,
+  otherId: string
+): Promise<{ relationship: Relationship; friendshipId: string | null }> {
+  if (viewerId === otherId) return { relationship: 'self', friendshipId: null };
+  if (await isBlockedEitherWay(viewerId, otherId)) return { relationship: 'blocked', friendshipId: null };
+  const f = await prisma.friendship.findFirst({
+    where: {
+      OR: [
+        { requesterId: viewerId, addresseeId: otherId },
+        { requesterId: otherId, addresseeId: viewerId },
+      ],
+    },
+  });
+  if (!f) return { relationship: 'none', friendshipId: null };
+  if (f.status === 'accepted') return { relationship: 'friends', friendshipId: f.id };
+  return {
+    relationship: f.requesterId === viewerId ? 'request_sent' : 'request_received',
+    friendshipId: f.id,
+  };
+}
+
+// Mutual friends between the viewer and each of `others`. Only names the
+// viewer's own friends, which the viewer already knows.
+export async function mutualFriends(
+  viewerId: string,
+  others: string[]
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>(others.map((id) => [id, []]));
+  if (!others.length) return out;
+  const blocked = await getBlockedIds(viewerId);
+  const mine = new Set(await getFriendIds(viewerId, blocked));
+  const lists = await friendLists(others);
+  for (const [other, ids] of lists) {
+    out.set(other, ids.filter((id) => mine.has(id) && id !== other));
+  }
+  return out;
 }

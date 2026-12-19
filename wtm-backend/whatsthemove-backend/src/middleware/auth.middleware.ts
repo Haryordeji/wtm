@@ -1,11 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import prisma from '../utils/prisma.util';
 
 interface JwtPayload {
   userId: string;
 }
 
-// Extend Express Request type to include userId
 declare global {
   namespace Express {
     interface Request {
@@ -14,34 +14,35 @@ declare global {
   }
 }
 
-export const authenticateToken = (req: Request, res: Response, next: NextFunction) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1]; // Bearer TOKEN
+const unauthorized = (res: Response, code: string, message: string) =>
+  res.status(401).json({ error: { message, code } });
 
-  if (!token) {
-    return res.status(401).json({
-      error: {
-        message: 'Authentication required',
-        code: 'UNAUTHORIZED',
-      },
-    });
+// Verifies the bearer token and that the account still exists, so a token
+// from a deleted account stops working immediately (the app logs out on 401).
+export const authenticateToken = async (req: Request, res: Response, next: NextFunction) => {
+  const header = req.headers['authorization'];
+  const token = header?.startsWith('Bearer ') ? header.slice(7) : null;
+  if (!token) return unauthorized(res, 'UNAUTHORIZED', 'Authentication required');
+
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    console.error('JWT_SECRET not configured');
+    return res.status(500).json({ error: { message: 'Something went wrong', code: 'INTERNAL_ERROR' } });
   }
 
+  let payload: JwtPayload;
   try {
-    const jwtSecret = process.env.JWT_SECRET;
-    if (!jwtSecret) {
-      throw new Error('JWT_SECRET not configured');
-    }
-
-    const decoded = jwt.verify(token, jwtSecret) as JwtPayload;
-    req.userId = decoded.userId;
-    next();
-  } catch (error) {
-    return res.status(401).json({
-      error: {
-        message: 'Invalid or expired token',
-        code: 'INVALID_TOKEN',
-      },
-    });
+    payload = jwt.verify(token, secret) as JwtPayload;
+  } catch {
+    return unauthorized(res, 'INVALID_TOKEN', 'Invalid or expired token');
   }
+  try {
+    const user = await prisma.user.findUnique({ where: { id: payload.userId }, select: { id: true } });
+    if (!user) return unauthorized(res, 'INVALID_TOKEN', 'Account no longer exists');
+  } catch (error) {
+    console.error('Auth lookup error:', error);
+    return res.status(500).json({ error: { message: 'Something went wrong', code: 'INTERNAL_ERROR' } });
+  }
+  req.userId = payload.userId;
+  next();
 };

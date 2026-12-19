@@ -49,12 +49,13 @@ No test runner, linter or CI exists yet.
 
 **Be autonomous.** Decide reversible things yourself: implementation, refactors, UI details, copy, backlog order. Don't ask what you can find out by reading or testing. Research unfamiliar APIs before using them. Use the specialist agents for independent research and review. When a task is done, update the docs and go on to the next backlog item, unless the user scoped the session.
 
+**The founder's mandate (2026-12-18):** own WTM end to end. Product direction, design, engineering and priorities are yours to decide, including substantial rethinks. Record big calls in `docs/DECISIONS.md` and flag them in the session handoff so the founder can veto. Work on the `revival` branch and commit each verified milestone there. `main` stays the April baseline.
+
 **Ask first**, in one clear batched message, before:
-- committing (unless the user asked, or said to commit as you go), pushing, force-pushing or rewriting history
+- pushing, merging into `main`, force-pushing or rewriting history
 - deploying, App Store or TestFlight actions, or anything touching a non-local environment
-- destructive data operations: `prisma migrate reset`, dropping columns or tables, deleting or rewriting data
-- spending money, creating accounts, or adding a runtime SDK or service that receives user data
-- changing what WTM is: target user, core loop, removing a core feature. Write these up as Proposed in `docs/DECISIONS.md`.
+- destructive operations on anything but local dev data
+- spending money, creating accounts, using credentials, or adding a runtime SDK or service that receives user data
 
 ## Keep the project continuous
 

@@ -1,0 +1,101 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { endOfNight, formatClock, hoursStatus, nyClock, WeeklyHours } from './hours.util';
+import { distanceMeters, isInServiceArea, walkMinutes } from './geo.util';
+import { ageOn, normalizePhone } from '../controllers/auth.controller';
+
+// 2026-04-17 is a Friday. New York is UTC-4 in April (EDT).
+const ny = (iso: string) => new Date(`${iso}-04:00`);
+
+// Mon-Thu 5pm-2am, Fri-Sat 5pm-4am, Sun closed.
+const bar: WeeklyHours = [
+  [[1020, 1560]],
+  [[1020, 1560]],
+  [[1020, 1560]],
+  [[1020, 1560]],
+  [[1020, 1680]],
+  [[1020, 1680]],
+  [],
+];
+
+test('nyClock reads New York wall-clock time', () => {
+  assert.deepEqual(nyClock(ny('2026-04-17T23:30:00')), { weekday: 4, minute: 23 * 60 + 30, hour: 23 });
+  assert.equal(nyClock(ny('2026-04-18T01:15:00')).weekday, 5); // Saturday, early hours
+});
+
+test('formatClock', () => {
+  assert.equal(formatClock(0), 'midnight');
+  assert.equal(formatClock(720), 'noon');
+  assert.equal(formatClock(1560), '2am');
+  assert.equal(formatClock(1050), '5:30pm');
+});
+
+test('open in the evening says when it closes', () => {
+  assert.deepEqual(hoursStatus(bar, ny('2026-04-17T22:00:00')), { state: 'open', label: 'Open till 4am', minutesUntilChange: 360 });
+});
+
+test('after midnight counts as the previous night', () => {
+  // Saturday 1:30am is still Friday night: open till 4am.
+  const s = hoursStatus(bar, ny('2026-04-18T01:30:00'));
+  assert.equal(s.state, 'open');
+  assert.equal(s.label, 'Open till 4am');
+});
+
+test('closing soon within the last hour', () => {
+  const s = hoursStatus(bar, ny('2026-04-16T01:20:00')); // Thursday 1:20am, Wednesday night closes 2am
+  assert.equal(s.state, 'closing_soon');
+  assert.equal(s.minutesUntilChange, 40);
+});
+
+test('opens later today', () => {
+  const s = hoursStatus(bar, ny('2026-04-17T15:00:00'));
+  assert.equal(s.state, 'opens_later');
+  assert.equal(s.label, 'Opens at 5pm');
+  assert.equal(s.minutesUntilChange, 120);
+});
+
+test('closed all Sunday: "Closed today" until tomorrow is close enough to mention', () => {
+  const evening = hoursStatus(bar, ny('2026-04-19T21:00:00')); // Sunday 9pm, opens Monday 5pm (20h)
+  assert.equal(evening.state, 'closed');
+  assert.equal(evening.label, 'Closed today');
+  const late = hoursStatus(bar, ny('2026-04-19T23:30:00')); // 17.5h away
+  assert.equal(late.state, 'opens_later');
+  assert.equal(late.label, 'Opens tomorrow 5pm');
+});
+
+test('unknown hours never claim open or closed', () => {
+  assert.equal(hoursStatus(null, new Date()).state, 'unknown');
+  assert.equal(hoursStatus([[1, 2]], new Date()).state, 'unknown'); // malformed
+});
+
+test('24 hours', () => {
+  const always: WeeklyHours = Array.from({ length: 7 }, () => [[0, 1440]] as Array<[number, number]>);
+  assert.equal(hoursStatus(always, ny('2026-04-17T03:00:00')).label, 'Open 24 hours');
+});
+
+test('endOfNight is the next 5am in New York', () => {
+  assert.equal(endOfNight(ny('2026-04-17T22:00:00')).toISOString(), ny('2026-04-18T05:00:00').toISOString());
+  assert.equal(endOfNight(ny('2026-04-18T02:00:00')).toISOString(), ny('2026-04-18T05:00:00').toISOString());
+  assert.equal(endOfNight(ny('2026-04-18T06:00:00')).toISOString(), ny('2026-04-19T05:00:00').toISOString());
+});
+
+test('distance and walking time', () => {
+  // About 1 km apart along a Manhattan avenue.
+  const d = distanceMeters({ lat: 40.7265, lng: -73.9815 }, { lat: 40.7355, lng: -73.9815 });
+  assert.ok(d > 990 && d < 1010, `got ${d}`);
+  assert.equal(walkMinutes(1000), 16);
+  assert.equal(isInServiceArea({ lat: 40.73, lng: -73.99 }), true);
+  assert.equal(isInServiceArea({ lat: 34.05, lng: -118.24 }), false); // Los Angeles
+});
+
+test('phone numbers normalize to +1 and reject junk', () => {
+  assert.equal(normalizePhone('(212) 555-0100'), '+12125550100');
+  assert.equal(normalizePhone('+1 212 555 0100'), '+12125550100');
+  assert.equal(normalizePhone('555-0100'), null);
+});
+
+test('age counts birthdays correctly', () => {
+  const on = new Date('2026-12-18T12:00:00Z');
+  assert.equal(ageOn(new Date('2005-12-18T00:00:00Z'), on), 21);
+  assert.equal(ageOn(new Date('2005-12-19T00:00:00Z'), on), 20);
+});

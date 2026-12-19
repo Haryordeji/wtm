@@ -1,184 +1,206 @@
+// Venues: search, detail, and what you do with a place (save, rate, dismiss,
+// tag after a night out, report bad data).
+
 import { Request, Response } from 'express';
+import { RatingValue } from '@prisma/client';
 import prisma from '../utils/prisma.util';
-import { getRecommendations as scoreRecommendations } from '../services/recommendation.service';
+import { fail, handler, paramId, queryNumber, queryString, requireUserId } from '../utils/http.util';
+import { distanceMeters, isValidLatLng, walkMinutes } from '../utils/geo.util';
+import { hoursStatus } from '../utils/hours.util';
+import { DISMISS_REASONS, isValidVenueTag, REPORT_KINDS, VENUE_TAGS } from '../constants/taste';
+import { recommend } from '../services/recommendation/engine';
+import { venueSummary, venueSummarySelect, weeklySchedule } from '../services/venue-view.service';
+import { logEvent } from './event.controller';
 
-// ============================================================================
-// HAVERSINE DISTANCE HELPER
-// Returns the great-circle distance between two coordinates in miles.
-// ============================================================================
-function haversineDistanceMiles(
-  lat1: number, lon1: number,
-  lat2: number, lon2: number
-): number {
-  const R = 3958.8; // Earth's radius in miles
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+async function requireVenue(id: string) {
+  const v = await prisma.venue.findUnique({ where: { id }, select: { id: true, active: true } });
+  if (!v || !v.active) fail(404, 'VENUE_NOT_FOUND', 'Place not found');
 }
 
-// ============================================================================
-// GET VENUE RECOMMENDATIONS
-//
-// Query params (all optional):
-//   lat    — user's current latitude  (float)
-//   lng    — user's current longitude (float)
-//   limit  — max venues to return (default 10, clamped [1, 50])
-//   legacy — if "true", return the pre-scoring-engine random placeholder
-//            output for comparison. Useful for A/B eyeballing while the
-//            new ranking beds in.
-//
-// Production path delegates to `recommendation.service.getRecommendations`,
-// which combines S_social + S_crowd + S_barfit per spec §6.
-// ============================================================================
-const LEGACY_RADIUS_MILES = 3;
-const LEGACY_COUNT = 4;
+function anchorFrom(req: Request) {
+  const lat = queryNumber(req, 'lat');
+  const lng = queryNumber(req, 'lng');
+  if (lat === null || lng === null) return null;
+  return isValidLatLng(lat, lng) ? { lat, lng } : fail(400, 'INVALID_LOCATION', 'lat/lng out of range');
+}
 
-export const getRecommendations = async (req: Request, res: Response) => {
-  try {
-    const userId = req.userId!;
-
-    const userLat = req.query.lat ? parseFloat(req.query.lat as string) : NaN;
-    const userLng = req.query.lng ? parseFloat(req.query.lng as string) : NaN;
-    const hasValidCoords = !isNaN(userLat) && !isNaN(userLng);
-
-    if (req.query.legacy === 'true') {
-      return getRecommendationsLegacy(
-        req,
-        res,
-        hasValidCoords ? userLat : null,
-        hasValidCoords ? userLng : null
-      );
-    }
-
-    const limitRaw = req.query.limit ? parseInt(req.query.limit as string, 10) : NaN;
-    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : undefined;
-
-    const venues = await scoreRecommendations(userId, {
-      lat: hasValidCoords ? userLat : undefined,
-      lng: hasValidCoords ? userLng : undefined,
-      limit,
-    });
-
-    return res.json({ venues });
-  } catch (error) {
-    console.error('Get recommendations error:', error);
-    return res.status(500).json({
-      error: {
-        message: 'Failed to fetch recommendations',
-        code: 'FETCH_FAILED',
-      },
-    });
-  }
-};
-
-// ---------------------------------------------------------------------------
-// Legacy random-shuffle path (`?legacy=true`). Kept intact so we can compare
-// old vs new side-by-side during the Phase 9 rollout. Delete once iOS has
-// switched to rendering the component breakdown and we trust the new engine
-// in production.
-// ---------------------------------------------------------------------------
-async function getRecommendationsLegacy(
-  req: Request,
-  res: Response,
-  userLat: number | null,
-  userLng: number | null
-) {
-  const allVenues = await prisma.venue.findMany({
-    where: { businessStatus: 'OPERATIONAL' },
-    select: {
-      id: true,
-      name: true,
-      address: true,
-      neighborhood: true,
-      latitude: true,
-      longitude: true,
-      rating: true,
-      totalRatings: true,
-      priceLevel: true,
-      types: true,
-      phoneNumber: true,
-      website: true,
-      openingHours: true,
-    },
+// Name search, nearest first when a location is given.
+export const searchVenues = handler('Search venues', async (req: Request, res: Response) => {
+  requireUserId(req);
+  const q = queryString(req, 'q');
+  if (!q || q.length < 2) return res.json({ venues: [] });
+  const anchor = anchorFrom(req);
+  const rows = await prisma.venue.findMany({
+    where: { active: true, name: { contains: q, mode: 'insensitive' } },
+    select: venueSummarySelect,
+    take: 60,
   });
+  const now = new Date();
+  const ranked = rows
+    .map((v) => {
+      const d = anchor ? distanceMeters(anchor, { lat: v.latitude, lng: v.longitude }) : null;
+      const starts = v.name.toLowerCase().startsWith(q.toLowerCase()) ? 0 : 1;
+      return { v, d, starts };
+    })
+    .sort((a, b) => a.starts - b.starts || (a.d ?? 0) - (b.d ?? 0) || a.v.name.localeCompare(b.v.name))
+    .slice(0, 25);
+  res.json({
+    venues: ranked.map(({ v, d }) => ({
+      venue: venueSummary(v),
+      distanceMeters: d === null ? null : Math.round(d),
+      walkMinutes: d === null ? null : walkMinutes(d),
+      hours: hoursStatus(v.weeklyHours, now),
+    })),
+  });
+});
 
-  let candidateVenues = allVenues;
-  if (userLat !== null && userLng !== null) {
-    const nearby = allVenues.filter(
-      (v) => haversineDistanceMiles(userLat, userLng, v.latitude, v.longitude) <= LEGACY_RADIUS_MILES
-    );
-    if (nearby.length >= LEGACY_COUNT) candidateVenues = nearby;
-  }
+export const getVenue = handler('Get venue', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const id = paramId(req);
+  const venue = await prisma.venue.findUnique({
+    where: { id },
+    select: { ...venueSummarySelect, borough: true, website: true, phone: true, active: true, features: true },
+  });
+  if (!venue || !venue.active) fail(404, 'VENUE_NOT_FOUND', 'Place not found');
+  const anchor = anchorFrom(req);
+  const now = new Date();
 
-  const shuffled = candidateVenues.sort(() => Math.random() - 0.5);
-  const selected = shuffled.slice(0, LEGACY_COUNT);
-  const venuesWithMatch = selected
-    .map((v) => ({ ...v, matchPercentage: Math.floor(Math.random() * 36) + 60 }))
-    .sort((a, b) => b.matchPercentage - a.matchPercentage);
+  // The engine explains this one place exactly as it would in a list.
+  const [{ items }, tagRows, dismissal, myPlan] = await Promise.all([
+    recommend({ userId, mode: 'explore', anchor, venueIds: [id], at: now }),
+    prisma.venueTag.groupBy({ by: ['tag'], where: { venueId: id }, _count: { _all: true } }),
+    prisma.dismissal.findUnique({ where: { userId_venueId: { userId, venueId: id } }, select: { reason: true } }),
+    prisma.plan.findFirst({ where: { userId, venueId: id, expiresAt: { gt: now } }, select: { id: true } }),
+  ]);
+  const item = items[0];
+  const v = venue!;
 
-  return res.json({ venues: venuesWithMatch });
+  logEvent(userId, { type: 'open', venueId: id, surface: queryString(req, 'surface'), requestId: queryString(req, 'requestId') });
+
+  res.json({
+    venue: { ...venueSummary(v), borough: v.borough, website: v.website, phone: v.phone, features: v.features },
+    hours: hoursStatus(v.weeklyHours, now),
+    schedule: weeklySchedule(v.weeklyHours),
+    distanceMeters: item?.distanceMeters ?? null,
+    walkMinutes: item?.walkMinutes ?? null,
+    reasons: item?.reasons ?? [],
+    social: item?.social ?? { going: [], loved: [], liked: [], saved: [], circleCount: null },
+    viewer: { ...(item?.viewer ?? { saved: false, rating: null, planned: false }), dismissed: dismissal !== null, planId: myPlan?.id ?? null },
+    tags: tagRows
+      .map((t) => ({ key: t.tag, label: VENUE_TAGS.find((x) => x.key === t.tag)?.label ?? t.tag, count: t._count._all }))
+      .sort((a, b) => b.count - a.count),
+    attribution: 'Place data © OpenStreetMap contributors',
+  });
+});
+
+function actionContext(body: unknown) {
+  const b = (body ?? {}) as Record<string, unknown>;
+  return {
+    surface: typeof b.surface === 'string' ? b.surface : null,
+    requestId: typeof b.requestId === 'string' ? b.requestId : null,
+    position: typeof b.position === 'number' ? b.position : null,
+  };
 }
 
-// ============================================================================
-// SEARCH VENUES
-// ============================================================================
-// Used by the iOS favorite-bar picker. Substring match on name or neighborhood,
-// case-insensitive, operational venues only, capped at 20 results.
-export const searchVenues = async (req: Request, res: Response) => {
-  try {
-    const query = ((req.query.q as string) || '').trim();
+export const saveVenue = handler('Save venue', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const venueId = paramId(req);
+  await requireVenue(venueId);
+  await prisma.save.upsert({ where: { userId_venueId: { userId, venueId } }, create: { userId, venueId }, update: {} });
+  logEvent(userId, { type: 'save', venueId, ...actionContext(req.body) });
+  res.status(204).end();
+});
 
-    if (query.length < 2) {
-      return res.status(400).json({
-        error: {
-          message: 'Search query must be at least 2 characters',
-          code: 'INVALID_QUERY',
-        },
-      });
-    }
+export const unsaveVenue = handler('Unsave venue', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const venueId = paramId(req);
+  await prisma.save.deleteMany({ where: { userId, venueId } });
+  logEvent(userId, { type: 'unsave', venueId, ...actionContext(req.body) });
+  res.status(204).end();
+});
 
-    const venues = await prisma.venue.findMany({
-      where: {
-        businessStatus: 'OPERATIONAL',
-        OR: [
-          { name:         { contains: query, mode: 'insensitive' } },
-          { neighborhood: { contains: query, mode: 'insensitive' } },
-        ],
-      },
-      select: {
-        id: true,
-        name: true,
-        address: true,
-        neighborhood: true,
-        latitude: true,
-        longitude: true,
-        rating: true,
-        totalRatings: true,
-        priceLevel: true,
-        types: true,
-        phoneNumber: true,
-        website: true,
-        openingHours: true,
-      },
-      take: 20,
-      orderBy: { name: 'asc' },
-    });
+// Rating a place means you've been: it leaves your want-to-go list.
+export const rateVenue = handler('Rate venue', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const venueId = paramId(req);
+  const value = req.body?.value;
+  if (!['loved', 'liked', 'meh'].includes(value)) fail(400, 'INVALID_RATING', 'value must be loved, liked or meh');
+  await requireVenue(venueId);
+  await prisma.$transaction([
+    prisma.rating.upsert({
+      where: { userId_venueId: { userId, venueId } },
+      create: { userId, venueId, value: value as RatingValue },
+      update: { value: value as RatingValue },
+    }),
+    prisma.save.deleteMany({ where: { userId, venueId } }),
+    prisma.dismissal.deleteMany({ where: { userId, venueId } }),
+  ]);
+  logEvent(userId, { type: 'rate', venueId, ...actionContext(req.body) });
+  res.status(204).end();
+});
 
-    return res.json({ venues });
-  } catch (error) {
-    console.error('Search venues error:', error);
-    return res.status(500).json({
-      error: {
-        message: 'Failed to search venues',
-        code: 'SEARCH_FAILED',
-      },
-    });
+export const unrateVenue = handler('Unrate venue', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const venueId = paramId(req);
+  await prisma.rating.deleteMany({ where: { userId, venueId } });
+  res.status(204).end();
+});
+
+// "Not for me": hidden from your picks. A "closed" reason also files a report.
+export const dismissVenue = handler('Dismiss venue', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const venueId = paramId(req);
+  const reason = req.body?.reason ?? null;
+  if (reason !== null && !(DISMISS_REASONS as readonly string[]).includes(reason)) {
+    fail(400, 'INVALID_REASON', `reason must be one of ${DISMISS_REASONS.join(', ')}`);
   }
-};
+  await requireVenue(venueId);
+  await prisma.$transaction([
+    prisma.dismissal.upsert({
+      where: { userId_venueId: { userId, venueId } },
+      create: { userId, venueId, reason },
+      update: { reason },
+    }),
+    prisma.save.deleteMany({ where: { userId, venueId } }),
+    ...(reason === 'closed' ? [prisma.venueReport.create({ data: { userId, venueId, kind: 'closed' } })] : []),
+  ]);
+  logEvent(userId, { type: 'dismiss', venueId, ...actionContext(req.body) });
+  res.status(204).end();
+});
+
+export const undismissVenue = handler('Undismiss venue', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const venueId = paramId(req);
+  await prisma.dismissal.deleteMany({ where: { userId, venueId } });
+  res.status(204).end();
+});
+
+// Next-day chips: replaces this person's tags for the place.
+export const tagVenue = handler('Tag venue', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const venueId = paramId(req);
+  const tags = req.body?.tags;
+  if (!Array.isArray(tags) || tags.length > VENUE_TAGS.length || !tags.every(isValidVenueTag)) {
+    fail(400, 'INVALID_TAGS', 'tags must be a list of known tag keys');
+  }
+  await requireVenue(venueId);
+  const unique = Array.from(new Set(tags as string[]));
+  await prisma.$transaction([
+    prisma.venueTag.deleteMany({ where: { userId, venueId } }),
+    prisma.venueTag.createMany({ data: unique.map((tag) => ({ userId, venueId, tag })) }),
+  ]);
+  res.status(204).end();
+});
+
+export const reportVenue = handler('Report venue', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const venueId = paramId(req);
+  const kind = req.body?.kind;
+  if (!(REPORT_KINDS as readonly string[]).includes(kind)) {
+    fail(400, 'INVALID_REPORT', `kind must be one of ${REPORT_KINDS.join(', ')}`);
+  }
+  const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) || null : null;
+  await requireVenue(venueId);
+  await prisma.venueReport.create({ data: { userId, venueId, kind, note } });
+  res.status(204).end();
+});

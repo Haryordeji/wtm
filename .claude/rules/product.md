@@ -35,7 +35,7 @@ Prefer finishing and polishing the core loop over adding surface area.
 
 - No feature stays just because it exists. For each one ask: does it serve the core loop, is it used, and is it worth its complexity?
 - Question the assumptions in the code too: the scoring weights, the 10 preference questions, the demographic matching, the NYC-only lists. Several were never justified in writing (see DECISIONS.md).
-- When you'd cut or reshape something user-facing and core, write it as a Proposed decision with reasoning and bring it to the user (see CLAUDE.md). Smaller cuts you can just make and record.
+- You have the founder's mandate to cut or reshape features, core ones included (CLAUDE.md). Make the call, record it in DECISIONS.md with the reasoning, and flag big ones in the session handoff.
 
 ## How to make a recommendation
 

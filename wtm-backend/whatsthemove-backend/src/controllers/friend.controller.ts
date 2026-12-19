@@ -1,346 +1,90 @@
+// Friend requests and the friend list.
+//
+// Semantics (docs/ARCHITECTURE.md, "Social graph"): one Friendship row per
+// pair; pending until the addressee accepts. Declining, cancelling and
+// removing all delete the row, so nobody is told they were declined. If you
+// request someone who already requested you, you become friends.
+
 import { Request, Response } from 'express';
 import prisma from '../utils/prisma.util';
-import { invalidateFriendTiers } from '../services/friend-tier-cache';
+import { fail, handler, isUuid, paramId, requireUserId } from '../utils/http.util';
+import { getBlockedIds, isBlockedEitherWay, mutualFriends } from '../services/social-graph.service';
+import { personSelect } from './user.controller';
 
-// ============================================================================
-// GET ALL FRIENDS AND REQUESTS
-// ============================================================================
-export const getFriends = async (req: Request, res: Response) => {
-  try {
-    const userId = req.userId!;
+export const getFriends = handler('Get friends', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const blocked = await getBlockedIds(userId);
+  const rows = await prisma.friendship.findMany({
+    where: { OR: [{ requesterId: userId }, { addresseeId: userId }] },
+    orderBy: { updatedAt: 'desc' },
+    select: {
+      id: true,
+      status: true,
+      requesterId: true,
+      createdAt: true,
+      requester: { select: personSelect },
+      addressee: { select: personSelect },
+    },
+  });
+  const visible = rows.filter((r) => !blocked.has(r.requester.id === userId ? r.addressee.id : r.requester.id));
+  const others = visible.map((r) => (r.requesterId === userId ? r.addressee : r.requester));
+  const mutuals = await mutualFriends(userId, others.map((o) => o.id));
 
-    // Get all friendships involving this user
-    const allFriendships = await prisma.friendship.findMany({
-      where: {
-        OR: [{ requesterId: userId }, { addresseeId: userId }],
-      },
-      include: {
-        requester: {
-          select: {
-            id: true,
-            handle: true,
-            firstName: true,
-            lastName: true,
-            age: true,
-            college: true,
-          },
-        },
-        addressee: {
-          select: {
-            id: true,
-            handle: true,
-            firstName: true,
-            lastName: true,
-            age: true,
-            college: true,
-          },
-        },
-      },
-    });
+  const entry = (r: (typeof visible)[number]) => {
+    const other = r.requesterId === userId ? r.addressee : r.requester;
+    return { friendshipId: r.id, user: other, mutualCount: mutuals.get(other.id)?.length ?? 0, since: r.createdAt };
+  };
+  res.json({
+    friends: visible.filter((r) => r.status === 'accepted').map(entry).sort((a, b) => a.user.firstName.localeCompare(b.user.firstName)),
+    incoming: visible.filter((r) => r.status === 'pending' && r.requesterId !== userId).map(entry),
+    outgoing: visible.filter((r) => r.status === 'pending' && r.requesterId === userId).map(entry),
+  });
+});
 
-    // Batch-fetch all close friendships to avoid N+1 queries
-    const allCloseFriendships = await prisma.closeFriendship.findMany({
-      where: { OR: [{ requesterId: userId }, { addresseeId: userId }] },
-    });
-    const closeFriendshipByPeer = new Map<string, typeof allCloseFriendships[0]>();
-    for (const cf of allCloseFriendships) {
-      const peer = cf.requesterId === userId ? cf.addresseeId : cf.requesterId;
-      closeFriendshipByPeer.set(peer, cf);
-    }
+export const sendFriendRequest = handler('Send friend request', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const otherId = req.body?.userId;
+  if (!isUuid(otherId)) fail(400, 'INVALID_USER', 'userId is required');
+  if (otherId === userId) fail(400, 'SELF_REQUEST', "You can't add yourself");
+  // A block either way looks like a missing user, so blocking can't be probed.
+  const other = await prisma.user.findUnique({ where: { id: otherId }, select: { id: true } });
+  if (!other || (await isBlockedEitherWay(userId, otherId))) fail(404, 'USER_NOT_FOUND', 'User not found');
 
-    // Separate into categories
-    const friends = [];
-    const incomingRequests = [];
-    const outgoingRequests = [];
-
-    for (const friendship of allFriendships) {
-      const otherUser = friendship.requesterId === userId ? friendship.addressee : friendship.requester;
-      const isRequester = friendship.requesterId === userId;
-
-      const userData = {
-        id: otherUser.id,
-        handle: otherUser.handle,
-        displayName: `${otherUser.firstName} ${otherUser.lastName}`,
-        age: otherUser.age,
-        college: otherUser.college,
-      };
-
-      if (friendship.status === 'accepted') {
-        const closeFriendship = closeFriendshipByPeer.get(otherUser.id);
-
-        let closeFriendStatus = 'none';
-        if (closeFriendship) {
-          if (closeFriendship.status === 'pending') {
-            closeFriendStatus = closeFriendship.requesterId === userId ? 'pending_outgoing' : 'pending_incoming';
-          } else {
-            closeFriendStatus = 'close_friends';
-          }
-        }
-
-        friends.push({
-          ...userData,
-          friendshipId: friendship.id,
-          friendshipStatus: 'friends',
-          closeFriendStatus,
-        });
-      } else {
-        // Pending request
-        if (isRequester) {
-          outgoingRequests.push({
-            ...userData,
-            friendshipId: friendship.id,
-            requestedAt: friendship.createdAt,
-          });
-        } else {
-          incomingRequests.push({
-            ...userData,
-            friendshipId: friendship.id,
-            requestedAt: friendship.createdAt,
-          });
-        }
-      }
-    }
-
-    return res.json({
-      friends,
-      incomingRequests,
-      outgoingRequests,
-    });
-  } catch (error) {
-    console.error('Get friends error:', error);
-    return res.status(500).json({
-      error: {
-        message: 'Failed to fetch friends',
-        code: 'FETCH_FAILED',
-      },
-    });
+  const existing = await prisma.friendship.findFirst({
+    where: {
+      OR: [
+        { requesterId: userId, addresseeId: otherId },
+        { requesterId: otherId, addresseeId: userId },
+      ],
+    },
+  });
+  if (existing?.status === 'accepted') return res.json({ friendshipId: existing.id, status: 'accepted' });
+  if (existing && existing.requesterId === userId) return res.json({ friendshipId: existing.id, status: 'pending' });
+  if (existing) {
+    // They asked first: requesting back accepts.
+    const f = await prisma.friendship.update({ where: { id: existing.id }, data: { status: 'accepted' } });
+    return res.json({ friendshipId: f.id, status: f.status });
   }
-};
+  const f = await prisma.friendship.create({ data: { requesterId: userId, addresseeId: otherId, status: 'pending' } });
+  res.status(201).json({ friendshipId: f.id, status: f.status });
+});
 
-// ============================================================================
-// SEND FRIEND REQUEST
-// ============================================================================
-export const sendFriendRequest = async (req: Request, res: Response) => {
-  try {
-    const userId = req.userId!;
-    const { userId: targetUserId } = req.body;
+export const acceptFriendRequest = handler('Accept friend request', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const id = paramId(req);
+  const f = await prisma.friendship.findUnique({ where: { id } });
+  if (!f || f.addresseeId !== userId) fail(404, 'REQUEST_NOT_FOUND', 'Request not found');
+  if (f!.status === 'accepted') return res.json({ friendshipId: f!.id, status: 'accepted' });
+  const updated = await prisma.friendship.update({ where: { id }, data: { status: 'accepted' } });
+  res.json({ friendshipId: updated.id, status: updated.status });
+});
 
-    // Validation
-    if (!targetUserId) {
-      return res.status(400).json({
-        error: {
-          message: 'Target user ID is required',
-          code: 'MISSING_USER_ID',
-        },
-      });
-    }
-
-    if (userId === targetUserId) {
-      return res.status(400).json({
-        error: {
-          message: 'Cannot send friend request to yourself',
-          code: 'SELF_REQUEST',
-        },
-      });
-    }
-
-    // Check if target user exists
-    const targetUser = await prisma.user.findUnique({
-      where: { id: targetUserId },
-    });
-
-    if (!targetUser) {
-      return res.status(404).json({
-        error: {
-          message: 'User not found',
-          code: 'USER_NOT_FOUND',
-        },
-      });
-    }
-
-    // Check if friendship already exists
-    const existingFriendship = await prisma.friendship.findFirst({
-      where: {
-        OR: [
-          { requesterId: userId, addresseeId: targetUserId },
-          { requesterId: targetUserId, addresseeId: userId },
-        ],
-      },
-    });
-
-    if (existingFriendship) {
-      return res.status(400).json({
-        error: {
-          message: existingFriendship.status === 'accepted' ? 'Already friends' : 'Friend request already exists',
-          code: 'FRIENDSHIP_EXISTS',
-        },
-      });
-    }
-
-    // Create friend request
-    const friendship = await prisma.friendship.create({
-      data: {
-        requesterId: userId,
-        addresseeId: targetUserId,
-        status: 'pending',
-      },
-    });
-
-    return res.status(201).json({
-      message: 'Friend request sent',
-      friendship: {
-        id: friendship.id,
-        requesterId: friendship.requesterId,
-        addresseeId: friendship.addresseeId,
-        status: friendship.status,
-        createdAt: friendship.createdAt,
-      },
-    });
-  } catch (error) {
-    console.error('Send friend request error:', error);
-    return res.status(500).json({
-      error: {
-        message: 'Failed to send friend request',
-        code: 'REQUEST_FAILED',
-      },
-    });
-  }
-};
-
-// ============================================================================
-// ACCEPT FRIEND REQUEST
-// ============================================================================
-export const acceptFriendRequest = async (req: Request, res: Response) => {
-  try {
-    const userId = req.userId!;
-    const { friendshipId } = req.params;
-
-    const friendship = await prisma.friendship.findUnique({
-      where: { id: friendshipId },
-    });
-
-    if (!friendship) {
-      return res.status(404).json({
-        error: {
-          message: 'Friendship not found',
-          code: 'FRIENDSHIP_NOT_FOUND',
-        },
-      });
-    }
-
-    // Only the addressee can accept
-    if (friendship.addresseeId !== userId) {
-      return res.status(403).json({
-        error: {
-          message: 'Not authorized to accept this request',
-          code: 'NOT_AUTHORIZED',
-        },
-      });
-    }
-
-    if (friendship.status === 'accepted') {
-      return res.status(400).json({
-        error: {
-          message: 'Friend request already accepted',
-          code: 'ALREADY_ACCEPTED',
-        },
-      });
-    }
-
-    // Accept the request
-    const updatedFriendship = await prisma.friendship.update({
-      where: { id: friendshipId },
-      data: { status: 'accepted' },
-    });
-
-    // New edge — both users' tier sets are now stale.
-    invalidateFriendTiers(friendship.requesterId);
-    invalidateFriendTiers(friendship.addresseeId);
-
-    return res.json({
-      message: 'Friend request accepted',
-      friendship: {
-        id: updatedFriendship.id,
-        status: updatedFriendship.status,
-        updatedAt: updatedFriendship.updatedAt,
-      },
-    });
-  } catch (error) {
-    console.error('Accept friend request error:', error);
-    return res.status(500).json({
-      error: {
-        message: 'Failed to accept friend request',
-        code: 'ACCEPT_FAILED',
-      },
-    });
-  }
-};
-
-// ============================================================================
-// DELETE FRIENDSHIP (Decline/Cancel/Remove)
-// ============================================================================
-export const deleteFriendship = async (req: Request, res: Response) => {
-  try {
-    const userId = req.userId!;
-    const { friendshipId } = req.params;
-
-    const friendship = await prisma.friendship.findUnique({
-      where: { id: friendshipId },
-    });
-
-    if (!friendship) {
-      return res.status(404).json({
-        error: {
-          message: 'Friendship not found',
-          code: 'FRIENDSHIP_NOT_FOUND',
-        },
-      });
-    }
-
-    // Only people involved in the friendship can delete it
-    if (friendship.requesterId !== userId && friendship.addresseeId !== userId) {
-      return res.status(403).json({
-        error: {
-          message: 'Not authorized to delete this friendship',
-          code: 'NOT_AUTHORIZED',
-        },
-      });
-    }
-
-    // If removing an accepted friendship, also remove close friendship if it exists
-    if (friendship.status === 'accepted') {
-      const otherUserId = friendship.requesterId === userId ? friendship.addresseeId : friendship.requesterId;
-
-      await prisma.closeFriendship.deleteMany({
-        where: {
-          OR: [
-            { requesterId: userId, addresseeId: otherUserId },
-            { requesterId: otherUserId, addresseeId: userId },
-          ],
-        },
-      });
-    }
-
-    // Delete the friendship
-    await prisma.friendship.delete({
-      where: { id: friendshipId },
-    });
-
-    // Edge removed — invalidate both sides. (Pending requests don't affect
-    // the graph but invalidating an empty-cache entry is a no-op anyway.)
-    invalidateFriendTiers(friendship.requesterId);
-    invalidateFriendTiers(friendship.addresseeId);
-
-    return res.json({
-      message: 'Friendship removed',
-    });
-  } catch (error) {
-    console.error('Delete friendship error:', error);
-    return res.status(500).json({
-      error: {
-        message: 'Failed to delete friendship',
-        code: 'DELETE_FAILED',
-      },
-    });
-  }
-};
+// Decline (addressee), cancel (requester) or unfriend (either).
+export const deleteFriendship = handler('Delete friendship', async (req: Request, res: Response) => {
+  const userId = requireUserId(req);
+  const id = paramId(req);
+  const f = await prisma.friendship.findUnique({ where: { id } });
+  if (!f || (f.requesterId !== userId && f.addresseeId !== userId)) fail(404, 'FRIENDSHIP_NOT_FOUND', 'Not found');
+  await prisma.friendship.delete({ where: { id } });
+  res.status(204).end();
+});

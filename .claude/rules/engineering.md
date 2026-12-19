@@ -27,7 +27,7 @@ Derived from the code as of 2026-12-18. When code and these rules disagree, foll
 - **Back-compat**: an installed iOS build decodes these responses. Add fields freely, but don't rename or remove one until the iOS code that reads it has shipped a replacement.
 - **Handlers**: async, with try/catch, `console.error('<Action> error:', error)`, and a 500 envelope. Never return stack traces or internal messages to clients outside development.
 - **Database**: Prisma models in camelCase with `@map` / `@@map` to snake_case columns and plural tables; uuid ids; `onDelete: Cascade` foreign keys; `createdAt` / `updatedAt`. Use `prisma.$transaction` when several writes must agree (see `favorite-bar.controller.ts`).
-- **Migrations**: every schema change goes through `npx prisma migrate dev --name <snake_case_name>` against the local DB, and the migration SQL gets committed. Never edit an applied migration. Dropping columns or tables, rewriting data, or running `prisma migrate reset` needs the user's OK and an entry in DECISIONS.md.
+- **Migrations**: every schema change goes through `npx prisma migrate dev --name <snake_case_name>` against the local DB, and the migration SQL gets committed. Never edit an applied migration. Destructive changes (dropping columns or tables, rewriting data, `prisma migrate reset`) are fine on local dev data; record schema removals in DECISIONS.md. On any other database they need the user's OK.
 - **Jobs and caches** are in-process (`setInterval`, `Map`) and assume a single server (DECISIONS D-002). Anything that must survive restarts or run on multiple instances needs a decision first.
 
 ## Security and privacy

@@ -1,82 +1,53 @@
 import express from 'express';
-import cors from 'cors';
 import dotenv from 'dotenv';
-import authRoutes from './routes/auth.routes';
-import userRoutes from './routes/user.routes';
-import friendRoutes from './routes/friend.routes';
-import closeFriendRoutes from './routes/close-friend.routes';
-import venueRoutes from './routes/venue.routes';
-import preferenceRoutes from './routes/preference.routes';
-import favoriteBarRoutes from './routes/favorite-bar.routes';
-import presenceRoutes from './routes/presence.routes';
-import debugRoutes from './routes/debug.routes';
+import apiRoutes from './routes/api.routes';
 import { convertRequestToCamelCase } from './middleware/case-converter.middleware';
-import { startPresenceCleanupJob } from './jobs/presence-cleanup';
-import { startAffinityMatrixJob } from './jobs/affinity-matrix.job';
-import { startBarProfileJob } from './jobs/bar-profile.job';
+import { pruneOldEvents } from './controllers/event.controller';
+import { pickPage } from './web/pick-page';
 
-// Load environment variables
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Middleware
-app.use(cors());
-app.use(express.json());
+// Behind a proxy in production, req.ip should be the client (rate limits).
+if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
+app.disable('x-powered-by');
+
+// No CORS: the iOS app isn't a browser, and the vote page is same-origin.
+app.use(express.json({ limit: '100kb' }));
 app.use(convertRequestToCamelCase);
 
-// Request logging middleware
-app.use((req, res, next) => {
-  console.log(`${new Date().toISOString()} - ${req.method} ${req.path}`);
+// Method and path only: never bodies, query strings (they can hold
+// coordinates) or headers (they hold tokens).
+app.use((req, _res, next) => {
+  console.log(`${new Date().toISOString()} ${req.method} ${req.path}`);
   next();
 });
 
-// Health check
-app.get('/health', (req, res) => {
+app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// API Routes
-app.use('/api/auth', authRoutes);
-app.use('/api/users', userRoutes);
-app.use('/api/friends', friendRoutes);
-app.use('/api/close-friends', closeFriendRoutes);
-app.use('/api/venues', venueRoutes);
-app.use('/api/preferences', preferenceRoutes);
-app.use('/api/favorite-bars', favoriteBarRoutes);
-app.use('/api/presence', presenceRoutes);
+app.get('/p/:token', pickPage);
+app.use('/api', apiRoutes);
 
-// Debug endpoints — gated inside the controllers to 404 in production, but
-// we mount them unconditionally so dev/staging don't need conditional wiring.
-app.use('/api/debug', debugRoutes);
-
-// 404 handler
-app.use((req, res) => {
-  res.status(404).json({
-    error: {
-      message: 'Route not found',
-      code: 'NOT_FOUND',
-    },
-  });
+app.use((_req, res) => {
+  res.status(404).json({ error: { message: 'Route not found', code: 'NOT_FOUND' } });
 });
 
-// Error handler
-app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
-  console.error('Error:', err);
-  res.status(err.status || 500).json({
-    error: {
-      message: err.message || 'Internal server error',
-      code: err.code || 'INTERNAL_ERROR',
-      ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
-    },
-  });
+// Malformed JSON and anything else that escaped a handler.
+app.use((err: { status?: number; type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: { message: 'Malformed JSON', code: 'BAD_JSON' } });
+  }
+  console.error('Unhandled error:', err);
+  res.status(err.status ?? 500).json({ error: { message: 'Something went wrong', code: 'INTERNAL_ERROR' } });
 });
 
 app.listen(PORT, () => {
-  console.log(`🚀 Server running on http://localhost:${PORT}`);
-  console.log(`📍 Environment: ${process.env.NODE_ENV || 'development'}`);
-  startPresenceCleanupJob();
-  startAffinityMatrixJob();
-  startBarProfileJob();
+  console.log(`WTM API on http://localhost:${PORT} (${process.env.NODE_ENV || 'development'})`);
+  // Housekeeping: interaction events are kept 90 days (D-016).
+  pruneOldEvents().catch((e) => console.error('Prune events error:', e));
+  setInterval(() => pruneOldEvents().catch((e) => console.error('Prune events error:', e)), 24 * 3600_000);
 });

@@ -41,7 +41,7 @@ Never call something working, fixed or done based on reading code alone.
 
 ## Git
 
-- Commit only when the user asks, or after they've told you to commit as you go. Use the existing message style: `[feat] - ...`, `[bugfix] - ...`, `[chore] - ...`.
+- Work on the `revival` branch and commit each verified milestone there (the founder's instruction, 2026-12-18). Use the existing message style: `[feat] - ...`, `[bugfix] - ...`, `[chore] - ...`.
 - One logical change per commit. Don't mix unrelated cleanup into a feature commit.
 - Never push, force-push, rewrite history or delete branches without asking.
 - Don't commit `.env`, `bars.csv`, tokens, build output or Xcode user state.

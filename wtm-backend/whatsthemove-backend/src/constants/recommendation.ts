@@ -1,48 +1,159 @@
-// Top-level component weights for the final score:
-//   Score(U, B) = W_SOCIAL·S_social + W_CROWD·S_crowd + W_BARFIT·S_barfit
-// Must sum to 1.0. Spec §1.
-export const W_SOCIAL = 0.60;
-export const W_CROWD = 0.30;
-export const W_BARFIT = 0.10;
+// Recommendation tunables. Every number here is a starting assumption, not a
+// measured optimum: docs/ARCHITECTURE.md explains each signal, and the events
+// table exists so these can be tuned against real behavior later.
 
-// Social saturation rate. S_social = 1 - exp(-raw_social / TAU).
-// Higher TAU flattens the curve; lower TAU rewards the first friend more.
-// Spec §3.4.
-export const TAU = 3.0;
+export type RecommendationMode = 'tonight' | 'explore';
+export const RECOMMENDATION_MODES: readonly RecommendationMode[] = ['tonight', 'explore'];
 
-// Friendship-graph degree weights for raw_social. Index 0 → 1st degree,
-// index 1 → 2nd, index 2 → 3rd. Spec §3.2.
-export const DEGREE_WEIGHTS: readonly [number, number, number] = [1.0, 0.4, 0.15];
+// Component weights per surface. Each component is 0..1 (friends can dip
+// slightly negative), and the weights sum to 1, so a score reads as "share of
+// a perfect match" before multipliers.
+//   tonight: "where should I go right now": convenience and time matter.
+//   explore: "what's good around here": discovery, less about the next hour.
+export const WEIGHTS: Record<RecommendationMode, Record<Component, number>> = {
+  tonight: {
+    friends: 0.26,
+    circle: 0.06,
+    taste: 0.16,
+    similar: 0.1,
+    popular: 0.06,
+    context: 0.1,
+    near: 0.22,
+    quality: 0.04,
+  },
+  explore: {
+    friends: 0.3,
+    circle: 0.1,
+    taste: 0.22,
+    similar: 0.12,
+    popular: 0.1,
+    context: 0.04,
+    near: 0.08,
+    quality: 0.04,
+  },
+};
 
-// Minimum friendship edges a demographic value needs before we trust its
-// affinity row. Below this, the row is served as a uniform prior so tiny
-// sample sizes don't dominate the score. Spec §4.5.
-export const MIN_EDGES_THRESHOLD = 10;
+export type Component =
+  | 'friends'
+  | 'circle'
+  | 'taste'
+  | 'similar'
+  | 'popular'
+  | 'context'
+  | 'near'
+  | 'quality';
 
-// Demographic fields used by the crowd-affinity matrices. Order matters only
-// for debug output — lookups are by name. `university` maps to User.college
-// in the current schema; `ageBucket` is derived from User.age at read time.
-// `industry` and `neighborhood` are closed-set ids (see constants/demographics).
-export const DEMO_FIELDS = [
-  'ageBucket',
-  'university',
-  'industry',
-  'neighborhood',
-] as const;
+// Candidate search. Tonight widens the radius when the first pass is thin.
+export const SEARCH = {
+  TONIGHT_RADIUS_M: 3000,
+  TONIGHT_WIDE_RADIUS_M: 6000,
+  EXPLORE_RADIUS_M: 2500,
+  MIN_CANDIDATES: 60,
+  // Distance at which "near" falls to ~37%: about a 20 min walk tonight.
+  NEAR_SCALE_M: { tonight: 1200, explore: 2500 } as Record<RecommendationMode, number>,
+  DEFAULT_LIMIT: 20,
+  MAX_LIMIT: 50,
+};
 
-export type DemoField = (typeof DEMO_FIELDS)[number];
+// What each kind of friend activity is worth, before taste affinity and age.
+export const FRIEND_SIGNAL_WEIGHTS = {
+  going: 1.0,
+  loved: 0.8,
+  liked: 0.45,
+  saved: 0.35,
+  meh: -0.3,
+} as const;
+export type FriendSignalKind = keyof typeof FRIEND_SIGNAL_WEIGHTS;
 
-// Favorite-bar rank weights for bar profile aggregation. Index 0 → rank 1,
-// index 4 → rank 5. Spec §5.2.
-export const RANK_WEIGHTS: readonly [number, number, number, number, number] = [
-  1.0, 0.8, 0.6, 0.4, 0.2,
-];
+export const SOCIAL = {
+  // Saturation: one love from an average-affinity friend ~0.55, three ~0.9.
+  FRIENDS_SATURATION: 1.0,
+  FRIENDS_FLOOR: -0.5,
+  // Friend affinity = 0.6 + 0.8 * taste similarity, so 0.6..1.4.
+  AFFINITY_BASE: 0.6,
+  AFFINITY_SPAN: 0.8,
+  // Older opinions count less. Ratings age slowly; saves are intent and fade.
+  RATING_HALF_LIFE_DAYS: 540,
+  SAVE_HALF_LIFE_DAYS: 240,
+  // Friends of friends are only ever shown as a count, and only from this many
+  // distinct people up, so no one person's activity can be inferred.
+  CIRCLE_MIN_PEOPLE: 3,
+  CIRCLE_SATURATION: 4,
+};
 
-// Sub-weights inside S_barfit = BARFIT_PREF_WEIGHT·pref_sim + BARFIT_DEMO_WEIGHT·demo_sim.
-// Must sum to 1.0. Spec §5.6.
-export const BARFIT_PREF_WEIGHT = 0.50;
-export const BARFIT_DEMO_WEIGHT = 0.50;
+export const TASTE = {
+  ONBOARDING_VIBE_WEIGHT: 1.0,
+  HISTORY_FEATURE_WEIGHT: 0.5,
+  INTERACTION_WEIGHTS: { loved: 1.0, liked: 0.6, saved: 0.5, meh: -0.4, dismissed: -0.3 },
+  // How much fans' vibes add to a venue's own features, and how fast that
+  // trusts the crowd (n / (n + FAN_SHRINKAGE)).
+  FAN_VIBE_WEIGHT: 0.6,
+  FAN_SHRINKAGE: 5,
+  EXPLAIN_MIN_USER_WEIGHT: 0.4,
+  EXPLAIN_MIN_VENUE_WEIGHT: 0.5,
+  EXPLAIN_MIN_SCORE: 0.35,
+};
 
-// Minimum distinct fans a bar needs before its profile is trusted. Below
-// this the bar is "cold" and S_barfit falls back to 0.5 neutral. Spec §5.7.
-export const MIN_FANS_THRESHOLD = 5;
+// "People who love X love this too": item-to-item co-engagement.
+export const SIMILAR = {
+  // Shrink small overlaps: n / (n + SHRINKAGE).
+  SHRINKAGE: 3,
+  MIN_SHARED_PEOPLE: 2,
+  EXPLAIN_MIN: 0.3,
+  MAX_ANCHORS: 30,
+};
+
+export const POPULAR = {
+  EXPLAIN_MIN_SCORE: 0.6,
+  EXPLAIN_MIN_PEOPLE: 3,
+};
+
+// Multipliers applied after the weighted sum.
+export const ADJUST = {
+  HOURS_UNKNOWN: 0.9,
+  CLOSING_SOON: 0.75,
+  OPENS_LATER: 0.6, // tonight only; within the next 18 hours
+  OPENS_LATER_MAX_WAIT_MIN: 180, // tonight hides places opening later than this
+  OWN_SAVED_BONUS: 0.08,
+  OWN_LOVED_BONUS: 0.05,
+  OWN_MEH: 0.4,
+  EXPLORE_ALREADY_BEEN: 0.7,
+  // Shown in the last 7 days without any action: gently rotate it out.
+  FATIGUE_PER_IMPRESSION: 0.96,
+  FATIGUE_FLOOR: 0.8,
+};
+
+// Vibe chips. Most source data is a plain "bar", so a chip can't demand an
+// explicit tag: any evidence counts (venue features or fans' vibes), and the
+// strength of that evidence scales the score.
+export const VIBE_FILTER = {
+  MIN_EVIDENCE: 0.12,
+  BASE: 0.7,
+};
+
+// Diversity re-rank (maximal marginal relevance): 1 = pure score order.
+// "bar" is the generic category (most of the data), so two plain bars don't
+// count as the same kind of night.
+export const DIVERSITY = {
+  LAMBDA: 0.85,
+  SAME_CATEGORY: 0.5,
+  SAME_NEIGHBORHOOD: 0.2,
+  VERY_CLOSE_M: 150,
+  VERY_CLOSE: 0.15,
+  GENERIC_CATEGORY: 'bar',
+};
+
+// A reason on most of a list says nothing about any one place: drop it from
+// cards that have something better to say.
+export const REASONS = {
+  COMMON_SHARE: 0.4,
+  MIN_LIST: 5,
+  PER_ITEM: 3,
+};
+
+export const EVENTS = {
+  TYPES: ['impression', 'open', 'save', 'unsave', 'rate', 'dismiss', 'plan', 'join', 'share', 'directions'] as const,
+  SURFACES: ['tonight', 'explore', 'friends', 'venue', 'search', 'profile', 'onboarding', 'lists'] as const,
+  MAX_BATCH: 100,
+  RETENTION_DAYS: 90,
+};
