@@ -77,7 +77,8 @@ export const getVenue = handler('Get venue', async (req: Request, res: Response)
   const item = items[0];
   const v = venue!;
 
-  logEvent(userId, { type: 'open', venueId: id, surface: queryString(req, 'surface'), requestId: queryString(req, 'requestId') });
+  const position = Number(queryString(req, 'position') ?? NaN); // validated by logEvent
+  logEvent(userId, { type: 'open', venueId: id, surface: queryString(req, 'surface'), requestId: queryString(req, 'requestId'), position });
 
   res.json({
     venue: { ...venueSummary(v), borough: v.borough, website: v.website, phone: v.phone, features: v.features },

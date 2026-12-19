@@ -90,7 +90,7 @@ export const createPlan = handler('Create plan', async (req: Request, res: Respo
     await releaseTonight(tx, userId, now);
     return tx.plan.create({ data: { userId, venueId, startsAt, expiresAt, note }, select: { id: true } });
   });
-  logEvent(userId, { type: 'plan', venueId, surface: req.body?.surface ?? null, requestId: req.body?.requestId ?? null });
+  logEvent(userId, { type: 'plan', venueId, surface: req.body?.surface ?? null, requestId: req.body?.requestId ?? null, position: req.body?.position ?? null });
   const [full] = await loadPlans({ id: plan.id });
   res.status(201).json({ plan: serializePlan(full, userId, new Set(), now) });
 });

@@ -16,15 +16,18 @@
 // Then per reason kind: of the picks shown with that reason, the share acted
 // on, next to the share for all picks. Counts are printed because small
 // numbers are noise. Every served pick counts, seen or not (impressions say
-// which were on screen).
+// which were on screen). Lists keep reasons by rank, not places (D-031), so
+// an action counts by the rank it carries; actions without one (older app
+// builds, or not from a list) are left out.
 
+import 'dotenv/config';
 import prisma from '../src/utils/prisma.util';
 
 const days = Number(process.argv[2] ?? 28);
 const ACTIONS = ['open', 'save', 'plan', 'dismiss'] as const;
 const ACTED = new Set<string>(['open', 'save', 'plan']);
 
-type Item = { venueId: string; reasons: string[] };
+type Item = { reasons: string[] };
 const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}%` : '-');
 
 async function main() {
@@ -40,9 +43,9 @@ async function main() {
   }
   const events = await prisma.event.findMany({
     where: { createdAt: { gte: since }, requestId: { not: null }, type: { in: [...ACTIONS] } },
-    select: { requestId: true, type: true, venueId: true },
+    select: { requestId: true, type: true, position: true },
   });
-  const byList = new Map<string, Array<{ type: string; venueId: string | null }>>();
+  const byList = new Map<string, Array<{ type: string; position: number | null }>>();
   for (const e of events) {
     const list = byList.get(e.requestId!) ?? [];
     list.push(e);
@@ -58,8 +61,7 @@ async function main() {
 
   for (const list of lists) {
     const items = (Array.isArray(list.items) ? list.items : []) as Item[];
-    const position = new Map(items.map((item, i) => [item.venueId, i]));
-    const did = (byList.get(list.id) ?? []).filter((e) => e.venueId && position.has(e.venueId));
+    const did = (byList.get(list.id) ?? []).filter((e) => e.position !== null && e.position < items.length);
     const key = list.mode === 'tonight' ? `tonight, ${list.phase === 'ahead' ? 'evening ahead' : 'night under way'}` : list.mode;
     const row = rows.get(key) ?? { lists: 0, opened: 0, saved: 0, planned: 0, hidden: 0, rr: 0, withAction: 0 };
     row.lists++;
@@ -67,15 +69,15 @@ async function main() {
     if (did.some((e) => e.type === 'save')) row.saved++;
     if (did.some((e) => e.type === 'plan')) row.planned++;
     if (did.some((e) => e.type === 'dismiss')) row.hidden++;
-    const actedOn = new Set(did.filter((e) => ACTED.has(e.type)).map((e) => e.venueId!));
+    const actedOn = new Set(did.filter((e) => ACTED.has(e.type)).map((e) => e.position!));
     if (actedOn.size) {
       row.withAction++;
-      row.rr += 1 / (1 + Math.min(...[...actedOn].map((id) => position.get(id)!)));
+      row.rr += 1 / (1 + Math.min(...actedOn));
     }
     rows.set(key, row);
 
-    for (const item of items) {
-      const hit = actedOn.has(item.venueId);
+    for (const [rank, item] of items.entries()) {
+      const hit = actedOn.has(rank);
       shown++;
       if (hit) acted++;
       // Venue facts ("Live music") are one kind of reason here.

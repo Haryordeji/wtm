@@ -185,4 +185,8 @@ export const EVENTS = {
   SURFACES: ['tonight', 'map', 'explore', 'friends', 'venue', 'search', 'profile', 'onboarding', 'lists', 'group'] as const,
   MAX_BATCH: 100,
   RETENTION_DAYS: 90,
+  // After a week an event forgets its place (D-031): the engine looks back 7
+  // days to stop repeating picks you skipped, and the places someone was
+  // shown say roughly where they were.
+  VENUE_DAYS: 7,
 };

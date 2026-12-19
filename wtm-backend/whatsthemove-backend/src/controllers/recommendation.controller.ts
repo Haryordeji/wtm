@@ -71,7 +71,9 @@ export const getRecommendations = handler('Get recommendations', async (req: Req
       areaSlug: areaSlug ?? null,
       vibe: vibe ?? null,
       candidateCount: result.candidateCount,
-      items: result.items.map((i) => ({ venueId: i.venue.id, reasons: i.reasons.map((r) => r.kind) })),
+      // Reasons by rank, not which places: a list served near you would say
+      // where you were (D-031). Actions carry their rank instead.
+      items: result.items.map((i) => ({ reasons: i.reasons.map((r) => r.kind) })),
     });
   }
   res.json({

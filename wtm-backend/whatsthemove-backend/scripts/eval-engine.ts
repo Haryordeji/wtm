@@ -19,6 +19,7 @@
 // These are proxies to watch while tuning weights, not targets. Real quality
 // comes from what people do next: open, save, plan, go (the events table).
 
+import 'dotenv/config';
 import prisma from '../src/utils/prisma.util';
 import { recommend } from '../src/services/recommendation/engine';
 import { VIBE_KEYS } from '../src/constants/taste';

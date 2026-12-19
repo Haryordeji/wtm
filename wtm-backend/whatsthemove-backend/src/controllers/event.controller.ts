@@ -1,11 +1,13 @@
 // Interaction events: how we'll know whether recommendations are any good.
 //
-// The server keeps each list it served (venue ids and reason kinds, keyed by
-// requestId). The app reports impressions (a pick was on screen) and light
-// actions (share, directions) with the requestId of the list they came from;
-// the server logs the actions it handles itself (save, rate, dismiss, plan,
-// open). `npm run quality` joins the two. No coordinates, ever. Rows older
-// than EVENTS.RETENTION_DAYS are deleted.
+// The server keeps each list it served: the reason kinds at each rank, keyed
+// by requestId, but not which places (D-031). The app reports impressions (a
+// pick was on screen) and light actions (share, directions) with the
+// requestId and rank they came from; the server logs the actions it handles
+// itself (save, rate, dismiss, plan, open) with the requestId and rank the
+// app sends. `npm run quality` joins the two. No coordinates, ever. After
+// EVENTS.VENUE_DAYS an event forgets its place; rows older than
+// EVENTS.RETENTION_DAYS are deleted.
 
 import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
@@ -60,7 +62,7 @@ export interface ServedListInput {
   areaSlug: string | null;
   vibe: string | null;
   candidateCount: number;
-  items: Array<{ venueId: string; reasons: string[] }>;
+  items: Array<{ reasons: string[] }>;
 }
 
 // The list as served, fire and forget like logEvent.
@@ -71,6 +73,8 @@ export function logServed(userId: string, requestId: string, list: ServedListInp
 }
 
 export async function pruneOldEvents() {
+  const forget = new Date(Date.now() - EVENTS.VENUE_DAYS * 86_400_000);
+  await prisma.event.updateMany({ where: { createdAt: { lt: forget }, venueId: { not: null } }, data: { venueId: null } });
   const cutoff = new Date(Date.now() - EVENTS.RETENTION_DAYS * 86_400_000);
   const { count } = await prisma.event.deleteMany({ where: { createdAt: { lt: cutoff } } });
   const lists = await prisma.servedList.deleteMany({ where: { createdAt: { lt: cutoff } } });
