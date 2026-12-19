@@ -36,6 +36,9 @@ struct TonightView: View {
     @State private var debugVenueId: String?
     /// The place just hidden from the list, for Undo.
     @State private var hidden: HiddenPick?
+    #if DEBUG
+    @State private var debugHid = false
+    #endif
     /// Undo didn't go through: the bar says so and offers it again.
     @State private var undoFailed = false
     /// Each pick's rank as served (0 is first), for the events that report
@@ -424,9 +427,16 @@ struct TonightView: View {
             response = result
             servedRanks = Dictionary(result.items.enumerated().map { ($1.venue.id, $0) }, uniquingKeysWith: { first, _ in first })
             #if DEBUG
-            if DebugLaunch.showsHidden, hidden == nil, let first = result.items.first {
-                removePick(first.venue.id)
-                hidden = HiddenPick(venue: first.venue, wasSaved: false)
+            // Hides a pick a moment after the list shows, as a real hide
+            // would: the map's selected pick with -wtmMapPick, else the first.
+            if DebugLaunch.showsHidden, !debugHid, result.items.indices.contains((DebugLaunch.mapPick ?? 1) - 1) {
+                debugHid = true
+                let pick = result.items[(DebugLaunch.mapPick ?? 1) - 1]
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    removePick(pick.venue.id)
+                    hidden = HiddenPick(venue: pick.venue, wasSaved: false)
+                }
             }
             #endif
             if vibe == nil { availableVibes = result.availableVibes }

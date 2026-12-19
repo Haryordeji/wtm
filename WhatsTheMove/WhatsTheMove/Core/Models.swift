@@ -529,17 +529,19 @@ enum ReportKind: String, CaseIterable, Identifiable {
 // MARK: - Formatting
 
 enum Format {
+    // Non-breaking spaces: at large text sizes "7 min walk" wraps as a whole,
+    // never "7" on one line and "min walk" on the next.
     static func walk(_ minutes: Int?) -> String? {
         guard let minutes else { return nil }
-        if minutes <= 1 { return "1 min walk" }
-        if minutes <= 40 { return "\(minutes) min walk" }
+        if minutes <= 1 { return "1\u{00A0}min\u{00A0}walk" }
+        if minutes <= 40 { return "\(minutes)\u{00A0}min\u{00A0}walk" }
         return nil
     }
 
     static func distance(_ meters: Int?) -> String? {
         guard let meters else { return nil }
         let measurement = Measurement(value: Double(meters), unit: UnitLength.meters)
-        return measurement.formatted(.measurement(width: .abbreviated, usage: .road))
+        return measurement.formatted(.measurement(width: .abbreviated, usage: .road)).replacingOccurrences(of: " ", with: "\u{00A0}")
     }
 
     /// "6 min walk", or the distance when it's too far to walk.

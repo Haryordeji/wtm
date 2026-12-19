@@ -373,6 +373,12 @@ private struct OptionCard: View {
         VStack(alignment: .leading, spacing: Space.m) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: Space.xs) {
+                    // In words, not only the outline and seal.
+                    if isWinner {
+                        Text("The pick")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.wtmAccent)
+                    }
                     Text(option.venue.name)
                         .font(.venueName(.title3))
                     Text(option.venue.kindAndPlace)
@@ -383,7 +389,7 @@ private struct OptionCard: View {
                 Spacer()
                 if isWinner {
                     Image(systemName: "checkmark.seal.fill").font(.title2).foregroundStyle(.tint)
-                        .accessibilityLabel("The pick")
+                        .accessibilityHidden(true)
                 }
             }
 

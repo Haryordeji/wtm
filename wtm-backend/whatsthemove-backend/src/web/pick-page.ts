@@ -25,7 +25,7 @@ const page = (token: string) => `<!doctype html>
     --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   }
   @media (prefers-color-scheme: light) {
-    :root { --bg: #f7f3ee; --card: #ffffff; --line: #e8e1d8; --text: #1a1715; --muted: #6b635b; --accent: #f29940; --on-accent: #1a1008; }
+    :root { --bg: #f7f3ee; --card: #ffffff; --line: #e8e1d8; --text: #1a1715; --muted: #6b635b; --accent: #f29940; --on-accent: #1a1008; --good: #2e7d3c; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.4 var(--sans); -webkit-font-smoothing: antialiased; }
@@ -38,6 +38,7 @@ const page = (token: string) => `<!doctype html>
   .opt:active { transform: scale(.99); }
   .opt.mine { border-color: var(--accent); }
   .opt.locked { border-color: var(--good); }
+  .picked { font: 700 13px/1 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--good); margin: 0 0 10px; }
   .opt[disabled] { cursor: default; }
   .name { font: 600 22px/1.2 var(--serif); margin: 0 0 4px; }
   .meta { color: var(--muted); font-size: 15px; margin: 0 0 10px; }
@@ -85,10 +86,16 @@ const page = (token: string) => `<!doctype html>
   const nameInput = $("name");
   nameInput.value = store("wtm-guest-name") || "";
 
+  // "Jess", "Jess and Sam", "Jess, Sam and 2 others"
+  function joinNames(list) {
+    return list.length < 2 ? list.join("") : list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+  }
+
   function render(p) {
-    $("title").textContent = p.title || "Where are we going tonight?";
     const total = p.options.reduce((s, o) => s + o.voteCount, 0);
     const status = p.status;
+    const over = status === "expired" || status === "cancelled";
+    $("title").textContent = p.title || (over ? p.creator.firstName + "'s group vote" : "Where are we going tonight?");
     $("sub").textContent = status === "locked" ? (p.planEnded ? p.creator.firstName + " changed plans, so this one's off." : p.creator.firstName + " locked it in.") :
       status === "expired" ? "This vote has ended." :
       p.creator.firstName + " is picking a spot near " + p.anchorLabel + ". " + total + (total === 1 ? " vote" : " votes") + " so far.";
@@ -112,9 +119,12 @@ const page = (token: string) => `<!doctype html>
     $("note").style.display = status === "voting" ? "" : "none";
     const list = $("options"); list.textContent = "";
     for (const o of p.options) {
-      const btn = el("button", "opt" + (p.myVoteOptionId === o.id ? " mine" : "") + (p.lockedVenueId === o.venue.id && !p.planEnded ? " locked" : ""));
+      const isPick = p.lockedVenueId === o.venue.id && !p.planEnded;
+      const btn = el("button", "opt" + (p.myVoteOptionId === o.id ? " mine" : "") + (isPick ? " locked" : ""));
       btn.disabled = status !== "voting";
       btn.setAttribute("aria-pressed", String(p.myVoteOptionId === o.id));
+      // In words, not only the green edge.
+      if (isPick) btn.append(el("div", "picked", "The pick"));
       btn.append(el("div", "name", o.venue.name));
       btn.append(el("div", "meta", [o.venue.categoryLabel, o.venue.neighborhood].filter(Boolean).join(" · ")));
       const ul = el("ul", "reasons");
@@ -125,9 +135,10 @@ const page = (token: string) => `<!doctype html>
       v.append(bar, el("span", null, o.voteCount + (o.voteCount === 1 ? " vote" : " votes")));
       btn.append(v);
       // Guests and the organizer by name; other WTM members only as a count,
-      // after a name ("Jess, 1 other"). With no names the vote count says it.
+      // after a name ("Jess and 1 other", as in the app). With no names the
+      // vote count says it.
       const others = o.otherVoterCount || 0;
-      if (o.voters.length) btn.append(el("div", "who", o.voters.concat(others ? [others + (others === 1 ? " other" : " others")] : []).join(", ")));
+      if (o.voters.length) btn.append(el("div", "who", joinNames(o.voters.concat(others ? [others + (others === 1 ? " other" : " others")] : []))));
       btn.addEventListener("click", () => vote(o.id));
       list.append(btn);
     }

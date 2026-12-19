@@ -43,6 +43,9 @@ struct TonightMap: View {
             if showsUser { MapUserLocationButton() }
             MapCompass()
         }
+        // Framing all pins allows for their normal size; the selected one is
+        // bigger, and would tuck under the area and vibe controls.
+        .safeAreaPadding(.top, Space.xl)
         .safeAreaInset(edge: .bottom) {
             if !shown.isEmpty { cards }
         }
@@ -57,9 +60,17 @@ struct TonightMap: View {
                 EventLogger.shared.impression(venueId: shown[index].venue.id, surface: .map, requestId: requestId, position: ranks[shown[index].venue.id] ?? index)
             }
         }
-        // A new area or vibe: frame the new picks and select the first.
-        .onChange(of: picks.map(\.id)) {
-            selection = picks.first?.id
+        .onChange(of: picks.map(\.id)) { old, new in
+            // One pick hidden: the map stays put, and if it was the selected
+            // one, the pick that moves into its place is selected, not #1.
+            if new.count == old.count - 1, Set(old).subtracting(new).count == 1, let current = selection {
+                if !new.contains(current), let index = old.firstIndex(of: current) {
+                    selection = new.indices.contains(index) ? new[index] : new.last
+                }
+                return
+            }
+            // A new area or vibe: frame the new picks and select the first.
+            selection = new.first
             position = .automatic
         }
     }

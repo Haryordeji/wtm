@@ -35,7 +35,7 @@ enum DebugLaunch {
     static var showsMap: Bool { defaults.bool(forKey: "wtmMap") }
     /// The map opens on this pick (1 is the first) instead of the first.
     static var mapPick: Int? { defaults.object(forKey: "wtmMapPick") == nil ? nil : defaults.integer(forKey: "wtmMapPick") }
-    /// Tonight shows its first pick as just hidden, with Undo (nothing is sent).
+    /// Tonight hides its first pick (or the map's -wtmMapPick) two seconds in, with Undo (nothing is sent).
     static var showsHidden: Bool { defaults.bool(forKey: "wtmHidden") }
     /// Signed out: "signUp" or "signIn" opens that screen.
     static var welcomeRoute: String? { defaults.string(forKey: "wtmWelcome") }
