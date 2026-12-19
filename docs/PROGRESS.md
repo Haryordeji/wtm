@@ -2,6 +2,17 @@
 
 Dated log, newest first. Write one entry for every session that changed anything: what changed, how it was verified, what wasn't verified, and what's next. Keep entries short and put the details in commits and docs. For work before 2026-12-18, the per-phase notes are in `docs/archive/WORKLOG.md`.
 
+## 2026-12-19 (later): Evening ahead, one plan per night, review fixes
+
+Half-done: the third review pass (UX and QA) was still running at handoff (B-20).
+
+- Tonight before 4pm plans the evening ahead, with a notice, and venue detail knows whether a place opens again tonight (D-030, B-36 closed). The server holds one commitment per night (D-026 update, B-26 closed). Each served list is kept with its reasons, and `npm run quality` reports what people did with them (D-031, B-28 closed).
+- Second QA review (FAIL) fixed: a "near me" vote stored the organizer's position, recoverable to about 40 m from the public page; votes now anchor to a neighborhood (D-012 update). Also: double taps no longer return 500, simultaneous swaps and locks are serialized, area browsing with a vibe keeps to the area (D-028 update), a stranger can't lock an owner out of sign-in, input limits, documented env keys.
+- Second UX review ("Fix first") fixed: locking a vote no longer signs voters up (they say "I'm in"), the locked banner says where you actually stand, no plans offered for places closed tonight, plans show hours, numbered map pins with contrast and the rank on the card, darker gray text, plus most should-fix items. Hiding with undo (B-38) and map controls (B-39) are open.
+- Verified: `npx tsc --noEmit`; `npm test` (64); `npm run smoke` (115) against a local server; the QA reviewer's location-recovery script on new votes; a TRUST_PROXY test server for the sign-in lockout; `npm run eval` before and after (and the earlier code on today's data, to show a drop in friend reasons came from smoke runs using up demo plans, not from the code); the iOS target build; simulator screenshots in light, dark and the largest text size.
+- Not verified: the new confirmation dialogs tapped through in the simulator, a real device, VoiceOver end to end, real users.
+- Next: the third review pass (B-20), then B-38 and B-39, then the founder decisions (B-21 to B-25).
+
 ## 2026-12-19: Revival rebuild
 
 Under the founder's "take ownership" brief: rethought the product, rebuilt the engine, the social graph and the iOS app, and had them reviewed independently. Branch `revival`, local commits from `b616bc7` on, nothing pushed.

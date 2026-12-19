@@ -24,10 +24,11 @@ on the vote page. (Combining the two looked compatible; not legal advice.)
 ## Snapshot
 
 OpenStreetMap fetched 2026-12-19 from the public Overpass API: 2,238 raw
-elements. 1,834 venues after dropping unnamed or closed places, a coffee shop
-tagged as a bar, 112 places Foursquare marks closed (unless an OSM mapper
-confirmed them since), and anything outside the five boroughs. 935 have parsed
-opening hours. Foursquare matched 1,620 of the venues with high confidence and
+elements. 1,831 venues after dropping unnamed or closed places, same-name
+duplicates within 50 m, a coffee shop tagged as a bar, 112 places Foursquare
+marks closed (unless an OSM mapper confirmed them since), and anything outside
+the five boroughs. 927 have parsed opening hours (a day open more than 20 hours
+counts as unknown). Foursquare matched 1,620 of the venues with high confidence and
 gave 554 a specific kind where OSM only said "bar".
 
 ## Rebuild
