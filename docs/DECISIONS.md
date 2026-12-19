@@ -15,12 +15,19 @@ Alternatives: what else was considered.
 Consequences: what this makes easier or harder; how to undo.
 ```
 
+## D-034 2026-12-19 Each night keeps the hours past midnight its own rule gives it (Accepted)
+Context: the opening_hours parser lets a later rule replace earlier ones for the days it names, including the hours after midnight carried over from the night before. "Mo-Fr 16:00-04:00; Sa-Su 14:00-04:00" closed Friday at midnight. 355 of the 927 venues with hours lost their hours past midnight on at least one night: 136 on Thursday, 172 on Friday, 190 on Saturday. So the app said "Closes at midnight" for bars open until 4am, and left them out after midnight.
+Decision: the venue build gives each night exactly the hours past midnight that the rule in force at 11:59pm gives it, parsed on its own. A day's own hours from midnight ("Fr-Su 00:00-05:00"), or running on from the night's, stay as written. `nyc-venues.json` was rebuilt from the same OpenStreetMap snapshot, so nothing else changed.
+Why: mappers write one rule per group of nights and mean each to run as written. Nobody writing "Sa-Su 14:00-04:00" means Friday closes at midnight. The parser's reading is consistent, but wrong for nearly every bar it touches.
+Alternatives: keep the parser's reading (wrong on the busiest nights); turn ";" into "," (breaks real exceptions such as "Mo-Su 17:00-02:00; Su 17:00-24:00"); hand-parse the syntax (D-021 rejected that).
+Consequences: 925 venues have hours (two more now count as unknown, with a day over 20 hours: one opens at 7:45am, one is a typo for 6:30pm); 439 count as late-night (was 405). Engine report on reseeded demo data: the account with friends gets friend reasons on more picks (Friday 10pm 70% to 90%, Saturday 3am 30% to 60%). A new account is unchanged except Saturday 3am, where reasons fell from 70% to 50% because more plain bars are now rightly open then. The demo seed's background activity follows the late-night tag, so part of the shift comes from the seed, not the engine. Tests: `prisma/build-venue-data.test.ts`. Undo: remove `keepNightsWhole` and rebuild.
+
 ## D-033 2026-12-19 The map's overlay text stops growing at the first accessibility size (Accepted)
 Context: at the largest text size, the map's header, chips and card covered almost all of the map (UX review, third pass).
-Decision: on the map only, the header, vibe chips and selected card follow Dynamic Type up to the first accessibility size (`.accessibility1`), and the card switches to its compact style at accessibility sizes. The list keeps full Dynamic Type.
+Decision: on the map only, the header, vibe chips, the row of cards and the Undo bar follow Dynamic Type up to the first accessibility size (`.accessibility1`), and the cards switch to their compact style at accessibility sizes. The list keeps full Dynamic Type. Scrolling screens always keep full Dynamic Type: don't copy this cap onto them.
 Why: a map with no map showing is useless, and the list is one tap away with the same picks in the same order, at any text size.
 Alternatives: hide the controls at large sizes (loses area and vibe, which the review asked to keep); a sheet over the map (more work, and it still covers the map).
-Consequences: at the largest sizes the map's overlays read a step smaller than the rest of the app. Undo: remove the `.dynamicTypeSize(...)` caps in `TonightMap.swift` and in the map header in `TonightView.swift`.
+Consequences: at the largest sizes the map's overlays read a step smaller than the rest of the app. Undo: remove the `.dynamicTypeSize(...)` caps in `TonightMap.swift` and in the map header and Undo bar in `TonightView.swift`.
 
 ## D-032 2026-12-19 Sign-in limits: per number and address, per number, per address (Accepted)
 Context: the second QA review found ten wrong passwords from anywhere locked the owner out, so the per-number limit became per number and address. The third review found that left guesses spread over many addresses unlimited.

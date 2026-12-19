@@ -217,11 +217,20 @@ const WEEK_START = new Date(2026, 3, 13, 0, 0, 0);
 const WEEK_END = new Date(2026, 3, 20, 0, 0, 0);
 const DAY_MS = 86_400_000;
 
-function parseHours(raw?: string): Array<Array<[number, number]>> | null {
+// The parts of the opening_hours parser used here.
+type ParsedHours = {
+  getOpenIntervals(from: Date, to: Date): Array<[Date, Date, boolean]>;
+  getMatchingRule(at: Date): number | undefined;
+  prettifyValue(options: { rule_index: number }): string;
+};
+
+export function parseHours(raw?: string): Array<Array<[number, number]>> | null {
   if (!raw) return null;
+  let hours: ParsedHours;
   let intervals: Array<[Date, Date, boolean]>;
   try {
-    intervals = new OpeningHours(raw, NOMINATIM).getOpenIntervals(WEEK_START, WEEK_END);
+    hours = new OpeningHours(raw, NOMINATIM);
+    intervals = hours.getOpenIntervals(WEEK_START, WEEK_END);
   } catch {
     return null;
   }
@@ -239,6 +248,7 @@ function parseHours(raw?: string): Array<Array<[number, number]>> | null {
       cursor = pieceEnd;
     }
   }
+  keepNightsWhole(hours, days);
   // Fold early-morning hours back into the night they belong to:
   // Fri [1020,1440] + Sat [0,120] -> Fri [1020,1560]. Sunday wraps to Monday.
   for (let d = 0; d < 7; d++) {
@@ -252,6 +262,55 @@ function parseHours(raw?: string): Array<Array<[number, number]>> | null {
     }
   }
   return days.map((d) => d.sort((a, b) => a[0] - b[0]));
+}
+
+// The parser lets a later rule replace earlier ones for the days it names,
+// including the hours after midnight that belong to the night before. So
+// "Mo-Fr 16:00-04:00; Sa-Su 14:00-04:00" closed Friday at midnight, and
+// "Mo-Su 17:00-02:00; Su 17:00-24:00" kept Sunday open until 2am. Mappers
+// mean each night to run as its own rule says (it cut a Thursday, Friday or
+// Saturday night short for over 300 bars), so each night gets exactly the
+// hours past midnight that its own rule gives it. A day's own hours from
+// midnight ("Fr-Su 00:00-05:00"), or running on from the night's, stay.
+function keepNightsWhole(hours: ParsedHours, days: Array<Array<[number, number]>>): void {
+  for (let d = 0; d < 7; d++) {
+    const midnight = WEEK_START.getTime() + (d + 1) * DAY_MS;
+    const next = days[(d + 1) % 7];
+    const head = next.find(([start]) => start === 0);
+    // How much of the early morning the parser carried over from a rule that
+    // was open the minute before. None: the day's own rule opens at midnight.
+    const carried = head ? minutesPast(ruleAt(hours, midnight), midnight) : 0;
+    if (head && carried === 0) continue;
+    const night = days[d].some(([, end]) => end === 1440) ? minutesPast(ruleAt(hours, midnight - 60_000), midnight) : 0;
+    const ownEnd = head && head[1] > carried ? head[1] : 0;
+    if (head) next.splice(next.indexOf(head), 1);
+    if (ownEnd > 0 && night >= carried) {
+      next.push([0, Math.max(night, ownEnd)]);
+    } else {
+      if (night > 0) next.push([0, night]);
+      if (ownEnd > 0) next.push([carried, ownEnd]);
+    }
+  }
+}
+
+// The rule in force at a moment, parsed on its own so no other rule can cut it.
+function ruleAt(hours: ParsedHours, at: number): ParsedHours | null {
+  const index = hours.getMatchingRule(new Date(at));
+  if (index === undefined) return null;
+  try {
+    return new OpeningHours(hours.prettifyValue({ rule_index: index }), NOMINATIM);
+  } catch {
+    return null;
+  }
+}
+
+// How far past this midnight the rule stays open, counting only a stretch
+// that began before it; 0 if the rule was closed the minute before.
+function minutesPast(rule: ParsedHours | null, midnight: number): number {
+  const stretch = rule
+    ?.getOpenIntervals(new Date(midnight - 60_000), new Date(midnight + DAY_MS))
+    .find(([from, to, unknown]) => !unknown && from.getTime() < midnight && to.getTime() > midnight);
+  return stretch ? Math.min(1440, Math.round((stretch[1].getTime() - midnight) / 60_000)) : 0;
 }
 
 // Still open at 2am (minute 1560 on the night's timeline, or 120 within a day).
@@ -505,4 +564,5 @@ function main() {
   console.log('with hours', out.filter((v) => v.weeklyHours).length, 'late_night', out.filter((v) => v.features.includes('late_night')).length);
 }
 
-main();
+// Run as a script; tests import parseHours without building anything.
+if (require.main === module) main();
