@@ -20,13 +20,17 @@ struct YouView: View {
     @State private var error: APIError?
     @State private var kind: ListKind = .saved
     @State private var showingSettings = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
             List {
                 if let me = session.me {
                     Section {
-                        HStack(spacing: Space.l) {
+                        // At accessibility sizes the avatar goes above the name, so
+                        // the handle isn't broken mid-word.
+                        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.m)) : AnyLayout(HStackLayout(spacing: Space.l))
+                        layout {
                             Avatar(name: me.firstName, size: 56)
                             VStack(alignment: .leading, spacing: Space.xs) {
                                 Text("\(me.firstName) \(me.lastName)").font(.title3.weight(.semibold))
