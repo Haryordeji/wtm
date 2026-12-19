@@ -65,6 +65,9 @@ struct PickCard: View {
                     ForEach(Array(pick.reasons.prefix(reasonLimit).enumerated()), id: \.offset) { index, reason in
                         HStack(spacing: Space.s) {
                             ReasonRow(reason: reason)
+                                // On the map a lone reason may take two lines:
+                                // the cards share the tallest one's height.
+                                .lineLimit(onMap ? (pick.reasons.prefix(reasonLimit).count == 1 ? 2 : 1) : nil)
                             // The faces of the people this reason names. At
                             // accessibility sizes the names in the text are enough.
                             if index == firstFriendReason, !typeSize.isAccessibilitySize {

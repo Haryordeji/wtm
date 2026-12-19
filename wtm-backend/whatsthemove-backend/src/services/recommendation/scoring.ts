@@ -295,8 +295,11 @@ export function netPeople(fans: Iterable<string>, mehs: ReadonlySet<string>): nu
 
 function tasteReason(keys: string[], score: number): Reason | null {
   if (!keys.length) return null;
-  const phrases = keys.map((k) => VIBE_PHRASES[k as Vibe] ?? k);
-  return { kind: 'taste', text: `Matches your taste for ${phrases.join(' and ')}`, strength: 0.6 + score * 0.3, vibe: keys[0] };
+  // The kind of place first: "late nights" fits most places after 10pm, and
+  // a map card's one line may stop before the second.
+  const ordered = [...keys.filter((k) => k !== 'late_night'), ...keys.filter((k) => k === 'late_night')];
+  const phrases = ordered.map((k) => VIBE_PHRASES[k as Vibe] ?? k);
+  return { kind: 'taste', text: `Matches your taste for ${phrases.join(' and ')}`, strength: 0.6 + score * 0.3, vibe: ordered[0] };
 }
 
 // Plain facts from the venue's data ("Live music"), weakest of all reasons:
