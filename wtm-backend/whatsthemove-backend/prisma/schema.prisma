@@ -31,9 +31,9 @@ model User {
   // private: visible to nobody and used only for the user's own picks.
   // Plans are shared explicitly and are not affected by this setting.
   activityVisibility ActivityVisibility @default(friends) @map("activity_visibility")
-  onboardedAt        DateTime?          @map("onboarded_at")
-  createdAt          DateTime           @default(now()) @map("created_at")
-  updatedAt          DateTime           @updatedAt @map("updated_at")
+  onboardedAt        DateTime?          @map("onboarded_at") @db.Timestamptz(3)
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   friendshipsRequested Friendship[]      @relation("Requester")
   friendshipsReceived  Friendship[]      @relation("Addressee")
@@ -66,8 +66,8 @@ model Friendship {
   requesterId String           @map("requester_id")
   addresseeId String           @map("addressee_id")
   status      FriendshipStatus
-  createdAt   DateTime         @default(now()) @map("created_at")
-  updatedAt   DateTime         @updatedAt @map("updated_at")
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   requester User @relation("Requester", fields: [requesterId], references: [id], onDelete: Cascade)
   addressee User @relation("Addressee", fields: [addresseeId], references: [id], onDelete: Cascade)
@@ -87,7 +87,7 @@ enum FriendshipStatus {
 model Block {
   blockerId String   @map("blocker_id")
   blockedId String   @map("blocked_id")
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   blocker User @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
   blocked User @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
@@ -131,8 +131,8 @@ model Venue {
   // 0..1: how complete the record is. A weak tie-breaker, not a quality claim.
   dataQuality  Float    @default(0) @map("data_quality")
   active       Boolean  @default(true)
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   saves       Save[]
   ratings     Rating[]
@@ -156,7 +156,7 @@ model Venue {
 model Save {
   userId    String   @map("user_id")
   venueId   String   @map("venue_id")
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   venue Venue @relation(fields: [venueId], references: [id], onDelete: Restrict)
@@ -171,8 +171,8 @@ model Rating {
   userId    String      @map("user_id")
   venueId   String      @map("venue_id")
   value     RatingValue
-  createdAt DateTime    @default(now()) @map("created_at")
-  updatedAt DateTime    @updatedAt @map("updated_at")
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   venue Venue @relation(fields: [venueId], references: [id], onDelete: Restrict)
@@ -193,7 +193,7 @@ model Dismissal {
   userId    String   @map("user_id")
   venueId   String   @map("venue_id")
   reason    String?
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   venue Venue @relation(fields: [venueId], references: [id], onDelete: Restrict)
@@ -207,10 +207,10 @@ model Plan {
   id        String   @id @default(uuid())
   userId    String   @map("user_id")
   venueId   String   @map("venue_id")
-  startsAt  DateTime @map("starts_at")
-  expiresAt DateTime @map("expires_at")
+  startsAt  DateTime @map("starts_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
   note      String?
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   venue Venue      @relation(fields: [venueId], references: [id], onDelete: Restrict)
@@ -225,7 +225,7 @@ model Plan {
 model PlanJoin {
   planId    String   @map("plan_id")
   userId    String   @map("user_id")
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   plan Plan @relation(fields: [planId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -242,7 +242,7 @@ model VenueTag {
   userId    String   @map("user_id")
   venueId   String   @map("venue_id")
   tag       String
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   venue Venue @relation(fields: [venueId], references: [id], onDelete: Restrict)
@@ -259,8 +259,8 @@ model VenueReport {
   venueId    String    @map("venue_id")
   kind       String
   note       String?
-  createdAt  DateTime  @default(now()) @map("created_at")
-  resolvedAt DateTime? @map("resolved_at")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  resolvedAt DateTime? @map("resolved_at") @db.Timestamptz(3)
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   venue Venue @relation(fields: [venueId], references: [id], onDelete: Restrict)
@@ -292,9 +292,9 @@ model GroupPick {
   lockedVenueId   String?         @map("locked_venue_id")
   // Venues swapped out by the organizer, so a re-roll never brings one back.
   swappedVenueIds String[]        @default([]) @map("swapped_venue_ids")
-  expiresAt       DateTime        @map("expires_at")
-  createdAt       DateTime        @default(now()) @map("created_at")
-  updatedAt       DateTime        @updatedAt @map("updated_at")
+  expiresAt       DateTime        @map("expires_at") @db.Timestamptz(3)
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   creator User              @relation(fields: [creatorId], references: [id], onDelete: Cascade)
   options GroupPickOption[]
@@ -335,8 +335,8 @@ model GroupPickMember {
   // Secret kept in the guest's browser so they can change their vote.
   guestKey     String?  @unique @map("guest_key")
   voteOptionId String?  @map("vote_option_id")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   groupPick GroupPick        @relation(fields: [groupPickId], references: [id], onDelete: Cascade)
   user      User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -363,7 +363,7 @@ model ServedList {
   candidateCount Int      @map("candidate_count")
   // [{ venueId, reasons: [kind] }] in the order served
   items          Json
-  createdAt      DateTime @default(now()) @map("created_at")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -379,7 +379,7 @@ model Event {
   surface   String?
   requestId String?  @map("request_id")
   position  Int?
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
