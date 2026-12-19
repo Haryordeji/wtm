@@ -44,6 +44,8 @@ const TIMES: Array<[string, string]> = [
   ['Sat 3pm', '2026-12-19T20:00:00Z'],
 ];
 const PERSONAL = /^(friends_|own_|similar|circle|taste)/;
+// "Popular with people into wine" is about other people, not you.
+const personal = (r: { kind: string; text: string }) => PERSONAL.test(r.kind) && !r.text.startsWith('Popular with people into');
 const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}%` : '-');
 const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : 0);
 
@@ -55,7 +57,7 @@ async function row(userId: string, label: string, at: Date, vibe: string | null 
     label.padEnd(18),
     String(n).padStart(3),
     pct(count((i) => i.reasons.length > 0), n).padStart(8),
-    pct(count((i) => i.reasons.some((r) => PERSONAL.test(r.kind))), n).padStart(9),
+    pct(count((i) => i.reasons.some(personal)), n).padStart(9),
     pct(count((i) => i.reasons.some((r) => r.kind.startsWith('friends_'))), n).padStart(8),
     pct(count((i) => i.hours.state !== 'unknown'), n).padStart(6),
     String(median(items.map((i) => i.walkMinutes ?? 0))).padStart(5),
