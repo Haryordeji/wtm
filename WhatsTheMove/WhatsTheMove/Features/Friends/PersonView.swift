@@ -163,7 +163,7 @@ struct PersonView: View {
             defer { working = false }
             do {
                 try await action()
-                session.noteChange()
+                session.noteListChange()
                 await load()
             } catch {
                 actionError = APIError.from(error).message
@@ -191,7 +191,7 @@ struct PersonView: View {
             defer { working = false }
             do {
                 try await APIClient.shared.send("POST", "users/\(userId)/block")
-                session.noteChange()
+                session.noteListChange()
                 dismiss()
             } catch {
                 actionError = APIError.from(error).message

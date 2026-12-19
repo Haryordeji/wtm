@@ -120,7 +120,7 @@ struct AddFriendsView: View {
                     results[index].relationship = result.status == "accepted" ? .friends : .requestSent
                     results[index].friendshipId = result.friendshipId
                 }
-                session.noteChange()
+                session.noteListChange()
             } catch {
                 errorMessage = APIError.from(error).message
             }

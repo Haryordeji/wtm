@@ -96,6 +96,7 @@ struct SettingsView: View {
 }
 
 struct BlockedPeopleView: View {
+    @Environment(Session.self) private var session
     @State private var people: [Person] = []
     @State private var loaded = false
     @State private var errorMessage: String?
@@ -136,6 +137,7 @@ struct BlockedPeopleView: View {
             do {
                 try await APIClient.shared.send("DELETE", "users/\(person.id)/block")
                 withAnimation { people.removeAll { $0.id == person.id } }
+                session.noteListChange()
             } catch {
                 errorMessage = APIError.from(error).message
             }

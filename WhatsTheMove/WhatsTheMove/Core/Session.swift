@@ -24,6 +24,10 @@ final class Session {
     private(set) var meta: Meta?
     /// Bumped when something changes that other tabs show (a plan, a save, a rating).
     private(set) var changeCounter = 0
+    /// Bumped when what Tonight ranks on, or who it names, changes elsewhere:
+    /// vibes, favorites, friends, blocks. Tonight reloads its list for these;
+    /// saves and hides it applies in place.
+    private(set) var listCounter = 0
 
     private let api = APIClient.shared
 
@@ -123,6 +127,12 @@ final class Session {
     /// Something changed that other screens may show.
     func noteChange() {
         changeCounter += 1
+    }
+
+    /// Something changed that Tonight's picks or reasons depend on.
+    func noteListChange() {
+        listCounter += 1
+        noteChange()
     }
 
     // MARK: - Helpers

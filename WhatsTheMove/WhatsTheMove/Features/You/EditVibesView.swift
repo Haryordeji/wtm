@@ -51,7 +51,7 @@ struct EditVibesView: View {
             defer { isWorking = false }
             do {
                 try await session.update(["vibes": Array(selected)])
-                session.noteChange()
+                session.noteListChange()
                 dismiss()
             } catch {
                 errorMessage = APIError.from(error).message

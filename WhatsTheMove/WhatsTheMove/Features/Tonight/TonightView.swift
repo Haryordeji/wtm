@@ -31,8 +31,9 @@ struct TonightView: View {
     @State private var myPlan: Plan?
     @State private var showingFavorites = false
     @State private var usedFallbackArea = false
-    /// List or map: the last one chosen.
-    @AppStorage("tonight.showsMap") private var showingMap = false
+    /// The list each launch: the map doesn't show your plan, the next day's
+    /// "How was it?" or the location notices yet (B-48).
+    @State private var showingMap = false
     @State private var showingAreaPicker = false
     @State private var showingGroupVote = false
     @State private var checkIns: [CheckIn] = []
@@ -54,7 +55,14 @@ struct TonightView: View {
     /// Where to look when location isn't available and no area was chosen.
     static let fallbackArea = "east-village"
 
-    private var loadKey: String { "\(areaSlug)|\(vibe ?? "")|\(location.access)" }
+    private var loadKey: String { "\(areaSlug)|\(vibe ?? "")|\(location.access)|\(session.listCounter)" }
+    /// Whether every pick's hours still say what they said when the list
+    /// loaded: "Closes in 15 min" doesn't, 15 minutes on.
+    private var hoursHold: Bool {
+        guard let response, let loadedAt else { return false }
+        let minutes = Int(Date().timeIntervalSince(loadedAt) / 60)
+        return !response.items.contains { ($0.hours.minutesUntilChange ?? .max) <= minutes }
+    }
     private var voiceOverOn: Bool {
         #if DEBUG
         if DebugLaunch.voiceOver { return true }
@@ -122,14 +130,17 @@ struct TonightView: View {
                     }
                 )
             }
-            // This also runs on coming back from a place: the list stays as
-            // it was, unless it's for another area or vibe, failed, or is
-            // over 15 minutes old. A new list there would move the map and
-            // lose a hidden pick's place.
+            // This also runs on coming back from a place or another tab: the
+            // list stays as it was, unless it's for another area or vibe, your
+            // vibes, favorites, friends or blocks changed, it failed, it's over
+            // 15 minutes old, or an hours label has passed. A new list there
+            // would move the map and lose a hidden pick's place.
             .task(id: loadKey) {
-                if loadedKey == loadKey, error == nil, let loadedAt, Date().timeIntervalSince(loadedAt) < 15 * 60 { return }
+                if loadedKey == loadKey, error == nil, let loadedAt, Date().timeIntervalSince(loadedAt) < 15 * 60, hoursHold { return }
                 await load()
             }
+            // A check-in reminder tapped: the card is in the list.
+            .onChange(of: CheckInRequests.shared.count) { showingMap = false }
             // Also when someone taps the "How was it?" reminder.
             .task(id: CheckInRequests.shared.count) { await loadCheckIns() }
             .task(id: session.changeCounter) { await loadPlan() }
@@ -151,8 +162,7 @@ struct TonightView: View {
                 guard !debugApplied else { return }
                 debugApplied = true
                 if DebugLaunch.tab == nil || DebugLaunch.tab == .tonight { debugVenueId = DebugLaunch.venueId }
-                // A scripted launch says list or map; a plain one keeps the last.
-                if DebugLaunch.showsMap || DebugLaunch.tab != nil { showingMap = DebugLaunch.showsMap }
+                showingMap = DebugLaunch.showsMap
                 showingGroupVote = DebugLaunch.sheet == "groupVote"
                 showingAreaPicker = DebugLaunch.sheet == "area"
                 if DebugLaunch.roundTrip {

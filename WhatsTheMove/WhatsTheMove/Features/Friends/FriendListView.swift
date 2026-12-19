@@ -128,7 +128,7 @@ struct FriendRequestsView: View {
                     try await APIClient.shared.send("DELETE", "friends/\(entry.friendshipId)")
                 }
                 withAnimation { incoming.removeAll { $0.id == entry.id } }
-                session.noteChange()
+                session.noteListChange()
             } catch {
                 errorMessage = APIError.from(error).message
             }

@@ -176,7 +176,7 @@ struct FavoritesPicker: View {
                 if purpose == .onboarding {
                     try await session.finishOnboarding()
                 } else {
-                    session.noteChange()
+                    session.noteListChange()
                     onDone()
                 }
             } catch {
