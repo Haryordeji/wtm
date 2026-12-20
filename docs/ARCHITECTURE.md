@@ -31,19 +31,19 @@ WhatsTheMove/WhatsTheMove/
     APIClient.swift        every request; /api/v1; location header; APIError; 401 signs out
     AppConfig.swift        API base URL, vote links, data attribution
     Models.swift           types decoded straight from the JSON (no DTO layer); reason icons
-    Session.swift          @Observable: user, reference data (vibes, areas, tags), changeCounter
+    Session.swift          @Observable: user, reference data (vibes, areas, tags), changeCounter, listCounter
     LocationService.swift  @Observable: When In Use, one fix at a time, about 100 m accuracy
     KeychainStore.swift    the auth token
     EventLogger.swift      impressions, shares and directions by rank, no places, for measurement (D-016, D-035)
     SeenPicks.swift        picks shown in the last 7 days with nothing done, kept on the phone and sent as X-WTM-Seen (D-035)
     CheckInReminder.swift  next-day local notification, offered before the system prompt
     PlanActions.swift      your commitment tonight, switch wording, leaving; the server holds one per night (D-026)
-    Directions.swift       walking directions in Apple Maps
+    Directions.swift       directions in Apple Maps: walking within about a 25-minute walk, Maps' choice beyond
   Design/
     Theme.swift            colors (light and dark), spacing, radii, venue-name font (D-024)
     Components.swift       button styles, Chip, Avatar, ReasonRow, HoursText, NoticeBar, state views
   Features/
-    Tonight/   TonightView, PickCard, TonightMap (numbered pins over a swipeable card row, one card per pin), AreaPicker, CheckInCard
+    Tonight/   TonightView, PickCard, TonightMap (numbered pins over a swipeable card row, one card per pin; crowded picks are numbered discs until there's room, each at the nearest spot within 48 points clear of pins, controls, your dot (where the phone draws it) and the other discs, and only the selected pin is named, where it fits, D-038; a swipe moves the map the least that clears the selected balloon of the controls showing; a map under 254 points tall frames every pick and moves only when the selected pin leaves it, D-037), AreaPicker, CheckInCard (and CheckInSheet, the card over the map)
     Venue/     VenueDetailView, RateSheet (rating, tags, reports)
     Friends/   FriendsView, AddFriendsView, FriendListView, PersonView
     Group/     NewGroupVoteView, GroupVoteView
@@ -56,14 +56,14 @@ WTMApp -> RootView
   signed out   WelcomeView -> SignUpView | SignInView
   not set up   OnboardingFlow: vibes -> location (explained first) -> FavoritesPicker
   signed in    MainTabView
-    Tonight    TonightView: after-hours notice, plan banner, check-ins, picks (group vote row after the first) or map
+    Tonight    TonightView: after-hours notice, plan banner, check-ins, picks (group vote row after the first) or map (the most urgent of those in one bar over it, and a group vote button, D-042; a map with a "Finding picks" note while the first picks load; the bar's text opens its plan or check-in); remembers which
                -> VenueDetailView -> RateSheet | report; AreaPicker; NewGroupVoteView -> GroupVoteView; FavoritesPicker
     Friends    FriendsView: requests, plans (join), group votes, friends' places
                -> VenueDetailView | GroupVoteView | FriendListView -> PersonView | AddFriendsView
     You        YouView: want to go, been, vibes -> EditVibesView | SettingsView (privacy, blocks, delete account)
 ```
 
-State: `Session` and `LocationService` are injected with `.environment(...)`. Screen data is `@State`, loaded from `.task(id:)`. After a write, a screen calls `session.noteChange()`, and other tabs reload on `changeCounter`.
+State: `Session` and `LocationService` are injected with `.environment(...)`. Screen data is `@State`, loaded from `.task(id:)`. After a write, a screen calls `session.noteChange()`, and other tabs reload on `changeCounter`. Tonight holds its list when you come back to it, so a change to what it ranks on or who it names (vibes, favorites, friends, blocks) calls `session.noteListChange()`, which also bumps `listCounter`, and Tonight reloads on that.
 
 ## Backend: `wtm-backend/whatsthemove-backend/`
 
@@ -81,7 +81,7 @@ src/
     venue-view.service.ts       the venue shape every endpoint returns, with hours
     recommendation/
       engine.ts                 gather candidates and signals, score, diversify, shape the response
-      scoring.ts                pure: components, hours and history adjustments, reasons
+      scoring.ts                pure: components, hours and history adjustments, reasons and their pruning
       group.ts                  group picks: fair to everyone, vetoes
       diversify.ts, taste.ts    MMR re-rank; vibe vectors
   constants/recommendation.ts   every weight and threshold
@@ -115,7 +115,7 @@ scripts/
 | Picks | `GET /recommendations?mode=tonight|explore&area=&vibe=&limit=`; returns `availableVibes`, `phase` (`live` or `ahead`, D-030) and `notice` |
 | Circle | `GET /circle`: friends' plans, group votes, friends' places ranked for you |
 | Venues | `GET /venues/search`, `GET /venues/:id` (with `openTonight`, and `viewer.tags`: your own tags only); `PUT`/`DELETE` save, rating, dismissal; `PUT /venues/:id/tags` (409 `NOT_RATED` without a rating: tags go with one, and `DELETE` rating removes them); `POST /venues/:id/reports`. From a list, the app sends the pick's rank as `position`: a query on `GET /venues/:id`, a body field on save, dismissal and `POST /plans` (D-031) |
-| Plans | `GET /plans`, `POST /plans`, `DELETE /plans/:id`, `POST` and `DELETE /plans/:id/join`, `GET /check-ins` |
+| Plans | `GET /plans`, `POST /plans`, `DELETE /plans/:id`, `POST` and `DELETE /plans/:id/join`, `GET /check-ins` (places from your plans, or ones you joined, whose night ended in the last 36 hours and that you haven't rated since, newest night first, each place once) |
 | Group votes | `POST /picks`, `GET /picks/:id`, `POST /picks/:id/vote`, `/reroll`, `/lock`, `DELETE /picks/:id`; public: `GET /public/picks/:token`, `POST /public/picks/:token/vote` (300 reads and 30 votes a minute per IP). `POST /picks` takes an `area`, or "near me" from the location header (the nearest area within 3 km, D-012). Voters you can't see by name come back as `otherVoterCount` / `otherWaitingCount` (D-027). A locked vote carries `plan: { id, viewerIn }` for members who can join the organizer's plan (D-026), and `planEnded` when the organizer no longer has a plan there (public responses carry `planEnded`, never the plan). `/reroll` allows 20 swaps per 5 min per person and answers 409 `BUSY` when another swap changed the options first |
 | Events | `POST /events`: impressions, shares and directions from the app |
 
@@ -134,7 +134,7 @@ Errors are `{ error: { message, code } }`. Codes the app may meet: `INVALID_INPU
 - `Event`: impressions and actions tied to a request id and the pick's rank, with no place and no coordinates; rows are deleted after 90 days (D-016, D-031, D-035). Undo right after a hide deletes that hide's event.
 - `ServedList`: each recommendation list as served (keyed by its request id): mode, night phase, anchor kind or area slug, vibe, candidate count, and each rank's reason kinds. No places and no coordinates; deleted after 90 days (D-031).
 - Foreign keys to users cascade; foreign keys to venues restrict, so a reseed can't delete people's activity.
-- Times are UTC in `timestamp without time zone` columns: Prisma writes them (checked: rows created at 12:56 UTC read 12:56). The database's own clock runs on New York time, so `now()`, `CURRENT_TIMESTAMP` and the columns' SQL defaults are 5 hours off from stored values. Raw SQL takes times as parameters from code and never inserts rows that rely on a default; no raw SQL today reads the clock or inserts (B-41). Switch the columns to `timestamptz` before any reporting in SQL.
+- Times are `timestamptz(3)` columns (D-041), except the birth date, a `date`. They hold exact instants, so raw SQL compares them with `now()` or a `Date` parameter correctly whatever the session's time zone (New York on this Mac). SQL that does day or hour math names its zone (`AT TIME ZONE 'America/New_York'`), and `prisma/schema.test.ts` fails on a new `DateTime` without `@db.Timestamptz(3)` or `@db.Date`, Prisma's default being a `timestamp` without one.
 
 ### Location (D-012, D-023)
 
@@ -143,17 +143,17 @@ The app sends `X-WTM-Location: lat,lng`, rounded to 3 decimals, only on requests
 ### Recommendation engine (D-013, D-025)
 
 1. **Candidates**: venues within a radius of the anchor (3 km for tonight, widened to 6 km when thin; 2.5 km for explore; 6 km when filtering by a vibe near you). Browsing an area keeps to its borough, within 1.5 km of its center with or without a vibe, widening to 3 km when the area is sparse (D-028). Tonight has two phases (D-030): from 4pm to 4am it drops closed places and ones opening more than 3 hours out; from 4am to 4pm it means the evening ahead, keeping places open at any time from 4pm to 4am and scoring them as at prime time.
-2. **Signals**: friends' loves, likes, saves and plans (weighted by taste affinity, aged); anonymous friends-of-friends (counted only from 3 people); the viewer's taste vector against the venue's (category, features and fans' vibes); co-engagement ("fans of X love it too"); city popularity; category by time of night; distance; data quality; how often the phone says it showed the pick lately with nothing done (Tonight only, D-035).
-3. **Score**: a weighted sum of eight components with weights per mode, then multipliers for hours (unknown hours cost more as the night gets later), the viewer's own history and fatigue.
+2. **Signals**: friends' loves, likes, saves and plans (weighted by taste affinity, aged); anonymous friends-of-friends (counted only from 3 people); in every anonymous count (friends of friends, popularity, fans' vibes, co-engagement, group votes), someone who rated a place meh is a meh there, even after saving it; the viewer's taste vector against the venue's (category, features and fans' vibes); co-engagement ("fans of X love it too"); city popularity; category by time of night; distance; data quality; how often the phone says it showed the pick lately with nothing done (Tonight only, D-035).
+3. **Score**: a weighted sum of eight components with weights per mode, then multipliers for hours (unknown hours cost more as the night gets later), reach (tonight only: past a 20-minute walk from the anchor the score shrinks, to half by 50 minutes, unless a friend is going there or it's your plan, D-040), the viewer's own history and fatigue.
 4. **Diversity**: an MMR re-rank so the list isn't ten of the same kind on one block (plain "bar" counts as a kind, D-029).
-5. **Reasons**: from the components that moved the score, strongest first. A reason shared by 40% or more of the list is dropped, except one fallback. Venue facts fill in when nothing personal applies. With a vibe chip, a place that's in the list on its crowd's word says so ("Popular with people into wine"), and, after the 40% rule, so does a tagged one left with nothing to say, when at least 3 people into that vibe loved, liked or saved it, net of those who rated it meh (`VIBE_FILTER.CROWD_REASON_MIN_PEOPLE`). When the first pick has no reason but one of the next two does, that one moves up. No scores leave the server.
+5. **Reasons**: from the components that moved the score, strongest first. A reason shared by 40% or more of the list is dropped, except one fallback; at most three stay. Venue facts fill in when nothing personal applies. A taste reason names at most two shared vibes, and "late nights" only when it's the only one (the card shows the hours). With a vibe chip, the crowd line ("Popular with people into wine", reason kind `crowd`) needs at least 3 people into that vibe who loved, liked or saved the place, net of those who rated it meh (`VIBE_FILTER.CROWD_REASON_MIN_PEOPLE`). A place that's in the list on its crowd's word always carries it, high: the 40% rule never drops it, and it comes right after tonight's plans (yours or a friend's), ahead of the rest, since the app shows a card's first one to three. A tagged place gets it only when nothing else is left to say. When the first pick has no reason but one of the next two does, that one moves up; on a vibe chip, a tagged place counts as having one (D-039). No scores leave the server.
 6. **Response**: picks with venue, hours, distance and walk, reasons, friends involved, and the viewer's state; plus `availableVibes` (chips with at least 3 places within 2.5 km tonight).
 
-Group picks search within 1 km of the meeting point (about 16 minutes on foot), widening to 1.8 and then 3.5 km only when fewer than 8 places there are open for the night (D-036). They score each member separately and blend half the average with half the worst fit, veto places anyone dismissed or rated meh, ignore people blocked by or blocking a member, keep to the borough of an area they're named for, and return three options, usually of different kinds (sharing a neighborhood doesn't count against them). Locks take a row lock on the vote. A swap searches first, then locks the vote only to check that the options haven't changed meanwhile, retrying once. Locking makes it the organizer's plan only; members say "I'm in" (D-026), and if the organizer later leaves that plan the vote reports `planEnded`.
+Group picks search within 1 km of the meeting point (about 16 minutes on foot), widening to 1.8 and then 3.5 km only when fewer than 8 places there are open for the night (D-036). They score each member separately and blend half the average with half the worst fit, veto places anyone dismissed or rated meh, ignore people blocked by or blocking a member, keep to the borough of an area they're named for, and return three options, usually of different kinds (sharing a neighborhood doesn't count against them). An option's taste line names at most two vibes most of the group shares, and "late nights" only when it's the only one. Locks take a row lock on the vote. A swap searches first, then locks the vote only to check that the options haven't changed meanwhile, retrying once. Locking makes it the organizer's plan only; members say "I'm in" (D-026), and if the organizer later leaves that plan the vote reports `planEnded`.
 
 ### Measurement (D-016)
 
-`events` holds impressions from the app and actions recorded server-side (open, save, rate, dismiss, plan, join), joined by `requestId`. `npm run eval` is the offline check: reason coverage, personal and friend reasons, known hours, walk times and variety, for demo users at fixed times of the week (including 4:30am, 11am and 3pm), plus how well area browsing stays in the area. `served_lists` keeps each list's reason kinds by rank, and actions carry the pick's rank, with no places or coordinates (D-031). `npm run quality` reports, per list kind, how often a pick was opened, saved, planned or hidden and the mean reciprocal rank of the first pick acted on, and per reason kind how often picks showing it were acted on.
+`events` holds impressions from the app and actions recorded server-side (open, save, rate, dismiss, plan, join), joined by `requestId`. `npm run eval` is the offline check: reason coverage, personal and friend reasons, known hours, walk times and variety, for demo users at fixed times of the week (including 4:30am, 11am and 3pm), plus how well area browsing stays in the area, how far group options are, and how far the top pick is in every neighborhood, near you and browsing (D-040). `served_lists` keeps each list's reason kinds by rank, and actions carry the pick's rank, with no places or coordinates (D-031). `npm run quality` reports, per list kind, how often a pick was opened, saved, planned or hidden and the mean reciprocal rank of the first pick acted on, and per reason kind how often picks showing it were acted on.
 
 ### Venue data (D-017)
 
