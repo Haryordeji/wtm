@@ -36,8 +36,10 @@ struct CheckInCard: View {
         VStack(alignment: .leading, spacing: Space.m) {
             if rating == nil {
                 // "Didn't go" beside the question, so it takes no row of its
-                // own; under the buttons at accessibility sizes.
-                if typeSize.isAccessibilitySize {
+                // own; under the buttons at accessibility sizes, and in the
+                // sheet, where the top corner is a close button's place and
+                // "Didn't go" can't be undone (UX twelfth pass).
+                if didntGoBelow {
                     question
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: Space.m) {
@@ -56,7 +58,7 @@ struct CheckInCard: View {
                         VStack(spacing: Space.s) { ratingButtons(across: false) }
                     }
                 }
-                if typeSize.isAccessibilitySize { didntGo }
+                if didntGoBelow { didntGo }
             } else if let venueTags = session.meta?.venueTags {
                 Text("Thanks. What was it like? (up to 5)")
                     .font(.headline)
@@ -91,12 +93,16 @@ struct CheckInCard: View {
             .accessibilitySortPriority(2)
     }
 
+    private var didntGoBelow: Bool { typeSize.isAccessibilitySize || !framed }
+
     private var didntGo: some View {
         Button("Didn't go") { skip() }
             .font(.footnote)
             .foregroundStyle(Color.wtmSecondary)
             .frame(minHeight: 44)
             .contentShape(.rect)
+            .accessibilityLabel("Didn't go to \(checkIn.venue.name)")
+            .accessibilityInputLabels(["Didn't go"])
     }
 
     @ViewBuilder
@@ -110,7 +116,9 @@ struct CheckInCard: View {
                         // Each as wide as the widest, so the row fits only
                         // where all three do at equal widths: measured by
                         // their sum, "Loved it" was cut short (QA eleventh pass).
-                        ZStack {
+                        // Bottoms aligned, so the words line up under icons
+                        // of different heights (the heart is shorter).
+                        ZStack(alignment: .bottom) {
                             ForEach(Rating.allCases) { stacked($0).hidden().accessibilityHidden(true) }
                             stacked(option)
                         }
@@ -140,7 +148,9 @@ struct CheckInCard: View {
     private func rate(_ value: Rating) {
         Task {
             do {
-                try await APIClient.shared.send("PUT", "venues/\(checkIn.venue.id)/rating", body: ["value": value.rawValue, "surface": "lists"])
+                // Where it was rated, so check-ins can be counted by surface: the
+                // list's card, or the map's sheet. "lists" is the You tab's.
+                try await APIClient.shared.send("PUT", "venues/\(checkIn.venue.id)/rating", body: ["value": value.rawValue, "surface": framed ? "tonight" : "map"])
                 rating = value
                 // Once the thanks is on screen: VoiceOver can't move to it before.
                 Task {

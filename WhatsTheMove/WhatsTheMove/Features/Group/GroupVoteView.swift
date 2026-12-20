@@ -466,6 +466,7 @@ private struct OptionCard: View {
 /// not yet (the organizer's plan with "I'm in"). Locking signs up only the
 /// organizer, so nobody is told they're going somewhere they didn't choose.
 private struct LockedBanner: View {
+    @Environment(LocationService.self) private var location
     let pick: GroupPick
     let option: GroupOption
     /// Your plan tonight somewhere else, if any.
@@ -484,7 +485,7 @@ private struct LockedBanner: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Directions") {
                     EventLogger.shared.directions(venueId: option.venue.id, surface: .group)
-                    option.venue.openWalkingDirections()
+                    option.venue.openDirections(from: location.lastFix)
                 }
                 .buttonStyle(.primary)
             } else if pick.planEnded == true {

@@ -324,11 +324,16 @@ struct CheckIn: Codable, Hashable, Identifiable {
     /// Which night: "last night", or "on Friday" for the one before (a
     /// check-in stays open 36 hours). Days run 5am to 5am, as nights do.
     var when: String {
-        let calendar = Calendar.current
+        // New York's days, wherever the phone's clock is set: on Pacific
+        // time a Friday plan read "last night" on Sunday (QA twelfth pass).
+        var calendar = Calendar.current
+        calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .current
         let evening = calendar.startOfDay(for: night.addingTimeInterval(-6 * 3600))
         let today = calendar.startOfDay(for: Date().addingTimeInterval(-5 * 3600))
         let days = calendar.dateComponents([.day], from: evening, to: today).day ?? 1
-        return days <= 1 ? "last night" : "on \(evening.formatted(.dateTime.weekday(.wide)))"
+        var weekday = Date.FormatStyle.dateTime.weekday(.wide)
+        weekday.timeZone = calendar.timeZone
+        return days <= 1 ? "last night" : "on \(evening.formatted(weekday))"
     }
 }
 

@@ -96,7 +96,7 @@ struct TonightView: View {
                 } else if mapShown {
                     // The map's first load: a map, so it doesn't open on the
                     // list's placeholders and then jump (UX eleventh pass).
-                    MapLoading(center: loadingCenter, showsUser: areaSlug.isEmpty && location.access == .allowed)
+                    MapLoading(center: loadingCenter, fallback: fallbackCenter, showsUser: areaSlug.isEmpty && location.access == .allowed)
                         .safeAreaInset(edge: .top) { mapHeader }
                 } else {
                     list
@@ -202,6 +202,12 @@ struct TonightView: View {
             }
             // Swiped away after rating, the card's done isn't called: the
             // server leaves rated check-ins out, so ask it again.
+            // A reminder can open it over the map's first load; if the
+            // picks then come back empty or fail, the list shows the card
+            // instead (QA twelfth pass).
+            .onChange(of: mapShown) { _, shown in
+                if !shown { ratingCheckIn = nil }
+            }
             .sheet(item: $ratingCheckIn, onDismiss: { Task { await loadCheckIns() } }) { checkIn in
                 CheckInSheet(checkIn: checkIn) {
                     checkIns.removeAll { $0.id == checkIn.id }
@@ -230,6 +236,10 @@ struct TonightView: View {
                 Button("Group vote") { showingGroupVote = true }
                     .accessibilityHint("Starts a vote friends answer from a link")
             }
+            // Its own glass, apart from the list button: they do different things.
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
@@ -237,7 +247,8 @@ struct TonightView: View {
             } label: {
                 Label(showingMap ? "Show list" : "Show map", systemImage: showingMap ? "list.bullet" : "map")
             }
-            .disabled(response?.items.isEmpty ?? true)
+            // While the picks load either view can wait for them.
+            .disabled(response?.items.isEmpty == true)
         }
     }
 
@@ -292,7 +303,11 @@ struct TonightView: View {
         }
         if let fix = location.lastFix { return fix.coordinate }
         if location.access == .allowed { return nil }
-        return session.meta?.area(Self.fallbackArea).map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        return fallbackCenter
+    }
+
+    private var fallbackCenter: CLLocationCoordinate2D? {
+        session.meta?.area(Self.fallbackArea).map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
     }
 
     private var header: some View {
@@ -358,7 +373,7 @@ struct TonightView: View {
             NoticeBar(systemImage: "clock", text: notice)
         }
         if let error, response != nil {
-            NoticeBar(systemImage: "exclamationmark.triangle", text: "Couldn't refresh. \(error.message)", actionTitle: "Retry") {
+            NoticeBar(systemImage: "exclamationmark.triangle", text: "Couldn't refresh. \(error.message)", actionTitle: "Retry", actionLabel: "Retry loading picks") {
                 Task { await load() }
             }
         }
@@ -382,11 +397,12 @@ struct TonightView: View {
     private func locationBar(_ note: LocationNote, overMap: Bool) -> some View {
         switch note {
         case .ask:
-            NoticeBar(systemImage: "location.slash", text: overMap ? "Showing the East Village" : "Showing the East Village. Allow location to see places near you.", actionTitle: "Allow", oneRow: overMap) {
+            NoticeBar(systemImage: "location.slash", text: overMap ? "Showing the East Village" : "Showing the East Village. Allow location to see places near you.", actionTitle: "Allow", actionLabel: "Allow location", oneRow: overMap) {
                 Task { await location.requestAccess() }
             }
         case .off:
-            NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", actionTitle: "Change", oneRow: overMap) {
+            // "Change" alone read as turning location on.
+            NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", actionTitle: "Change area", oneRow: overMap) {
                 showingAreaPicker = true
             }
         case .approximate:
@@ -421,20 +437,26 @@ struct TonightView: View {
         ForEach(mapBars.prefix(1), id: \.self) { bar in
             switch bar {
             case .refresh:
-                NoticeBar(systemImage: "exclamationmark.triangle", text: "Couldn't refresh. \(error?.message ?? "")", actionTitle: "Retry", oneRow: true) {
+                NoticeBar(systemImage: "exclamationmark.triangle", text: "Couldn't refresh. \(error?.message ?? "")", actionTitle: "Retry", actionLabel: "Retry loading picks", oneRow: true) {
                     Task { await load() }
                 }
             case .checkIn:
                 if let checkIn = checkIns.first {
-                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", oneRow: true) {
+                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", place: checkIn.venue.name, shortText: "How was \(checkIn.venue.name)?", actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", oneRow: true) {
                         ratingCheckIn = checkIn
                     }
                 }
             case .plan:
                 if let myPlan {
-                    NoticeBar(systemImage: "calendar.badge.checkmark", text: myPlan.isMine ? "Your plan: \(myPlan.venue.name)" : "In with \(myPlan.owner.firstName): \(myPlan.venue.name)", actionTitle: "Directions", actionLabel: "Directions to \(myPlan.venue.name)", oneRow: true) {
+                    // The list's words where they fit (`PlanBanner`).
+                    let name = myPlan.venue.name
+                    NoticeBar(systemImage: "calendar.badge.checkmark",
+                              text: myPlan.isMine ? "Your plan tonight: \(name)" : "You're in with \(myPlan.owner.firstName): \(name)",
+                              place: name,
+                              shortText: myPlan.isMine ? "Your plan: \(name)" : "In with \(myPlan.owner.firstName): \(name)",
+                              actionTitle: "Directions", actionLabel: "Directions to \(name)", oneRow: true) {
                         EventLogger.shared.directions(venueId: myPlan.venue.id, surface: .map)
-                        myPlan.venue.openWalkingDirections()
+                        myPlan.venue.openDirections(from: location.lastFix)
                     }
                 }
             case .location:
@@ -715,6 +737,8 @@ struct TonightView: View {
 /// moves to where you are when the first fix comes after it appears.
 private struct MapLoading: View {
     let center: CLLocationCoordinate2D?
+    /// Until your location's first fix, not a blank grid (QA twelfth pass).
+    let fallback: CLLocationCoordinate2D?
     let showsUser: Bool
     @State private var position: MapCameraPosition = .automatic
 
@@ -726,16 +750,25 @@ private struct MapLoading: View {
             if let center {
                 position = .region(MKCoordinateRegion(center: center, latitudinalMeters: 2000, longitudinalMeters: 2000))
             } else if showsUser {
-                position = .userLocation(fallback: .automatic)
+                position = .userLocation(fallback: fallback.map { .region(MKCoordinateRegion(center: $0, latitudinalMeters: 2000, longitudinalMeters: 2000)) } ?? .automatic)
             }
         }
         .mapStyle(.standard(pointsOfInterest: .excludingAll))
-        .overlay {
-            ProgressView()
-                .controlSize(.large)
-                .padding(Space.l)
-                .background(.regularMaterial, in: .rect(cornerRadius: Radius.control, style: .continuous))
-                .accessibilityLabel("Loading picks")
+        // Where "Show all" goes, so it doesn't cover your location.
+        .overlay(alignment: .top) {
+            HStack(spacing: Space.s) {
+                ProgressView()
+                Text("Finding picks")
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, Space.l)
+            .frame(minHeight: 44)
+            .background(.regularMaterial, in: .capsule)
+            .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+            .padding(.top, Space.s)
+            // Over a map, text stops growing where the map's other text does (D-033).
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .accessibilityElement(children: .combine)
         }
     }
 }
@@ -808,6 +841,7 @@ private struct MakeItYoursCard: View {
 /// Your plan for tonight, pinned above the picks with directions one tap away.
 private struct PlanBanner: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(LocationService.self) private var location
     let plan: Plan
     let open: () -> Void
 
@@ -852,7 +886,7 @@ private struct PlanBanner: View {
 
             Button {
                 EventLogger.shared.directions(venueId: plan.venue.id, surface: .tonight)
-                plan.venue.openWalkingDirections()
+                plan.venue.openDirections(from: location.lastFix)
             } label: {
                 Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
             }

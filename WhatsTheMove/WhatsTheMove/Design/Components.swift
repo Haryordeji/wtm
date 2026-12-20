@@ -297,6 +297,11 @@ struct ErrorStateView: View {
 struct NoticeBar: View {
     let systemImage: String
     let text: String
+    /// The place it's about: named in semibold, and the text reads as
+    /// yours (your plan, your check-in), not as a notice.
+    var place: String?
+    /// For one row, where the text would be cut short.
+    var shortText: String?
     var actionTitle: String?
     /// What VoiceOver hears for the action, where its title alone doesn't
     /// say what it acts on ("Rate", "Directions"). Voice Control still
@@ -320,11 +325,19 @@ struct NoticeBar: View {
         layout {
             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                 Image(systemName: systemImage).foregroundStyle(Color.wtmSecondary).accessibilityHidden(true)
-                Text(text)
-                    .font(prominent ? .subheadline : .footnote)
-                    .foregroundStyle(prominent ? Color.primary : Color.wtmSecondary)
-                    .lineLimit(oneRow ? 1 : nil)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if oneRow, let shortText {
+                        ViewThatFits(in: .horizontal) {
+                            message(text).lineLimit(1)
+                            message(shortText).lineLimit(1)
+                        }
+                    } else {
+                        message(text).lineLimit(oneRow ? 1 : nil)
+                    }
+                }
+                .font(prominent ? .subheadline : .footnote)
+                .foregroundStyle(prominent || place != nil ? Color.primary : Color.wtmSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
@@ -340,6 +353,12 @@ struct NoticeBar: View {
         // over the map takes no more of it than it must.
         .padding(.vertical, oneRow && actionTitle != nil ? 0 : Space.m)
         .background(Color.wtmCard, in: .rect(cornerRadius: Radius.control, style: .continuous))
+    }
+
+    /// The text, with the place's name set apart.
+    private func message(_ text: String) -> Text {
+        guard let place, let range = text.range(of: place) else { return Text(text) }
+        return Text(text[..<range.lowerBound]) + Text(place).fontWeight(.semibold) + Text(text[range.upperBound...])
     }
 }
 

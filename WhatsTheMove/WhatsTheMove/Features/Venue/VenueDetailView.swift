@@ -608,7 +608,7 @@ struct VenueDetailView: View {
 
     private func openDirections(_ venue: Venue) {
         EventLogger.shared.directions(venueId: venue.id, surface: surface)
-        venue.openWalkingDirections()
+        venue.openDirections(from: location.lastFix)
     }
 
     static func mapsURL(for venue: Venue) -> URL {
