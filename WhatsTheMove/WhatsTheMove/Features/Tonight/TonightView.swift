@@ -526,7 +526,7 @@ struct TonightView: View {
             let text = undoFailed ? "Couldn't bring back \(hidden.venue.name)." : "Hidden \(hidden.venue.name)"
             let floating = at != .mapTop
             // One row over the map, so it doesn't take more of it (D-042).
-            NoticeBar(systemImage: undoFailed ? "exclamationmark.triangle" : "eye.slash", text: text, shortText: undoFailed ? "Couldn't bring it back" : "Hidden", actionTitle: undoFailed ? "Try again" : "Undo", prominent: true, oneRow: at != .screenBottom) { undoHide(hidden) }
+            NoticeBar(systemImage: undoFailed ? "exclamationmark.triangle" : "eye.slash", text: text, shortText: undoFailed ? "Couldn't bring it back" : "Hidden", actionTitle: undoFailed ? "Try again" : "Undo", actionLabel: undoFailed ? "Try again to bring back \(hidden.venue.name)" : "Undo hiding \(hidden.venue.name)", prominent: true, oneRow: at != .screenBottom) { undoHide(hidden) }
                 // An edge, so it reads as floating over the cards in dark mode too.
                 .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Color(.separator), lineWidth: floating ? 0.5 : 0))
                 .shadow(color: .black.opacity(floating ? 0.15 : 0), radius: 12, y: 4)
