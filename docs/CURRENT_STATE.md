@@ -7,7 +7,7 @@ Last verified: 2026-12-20.
 ## Snapshot
 
 - WTM was rebuilt on 2026-12-19 around D-010: Tonight (picks with reasons), Group pick (three fair options, voted by link) and Friends (plans and friends' places). New backend engine and social graph, new iOS app (D-022).
-- Git: branch `revival`, committed locally, **not pushed**. `main` is still the April baseline (`837091c`). `b36-tonight-ahead` and `chore/claude-code-setup` are merged working branches, safe to delete.
+- Git: branch `revival`, pushed to GitHub (`origin/revival`) on 2026-12-20, not merged. `main` is still the April baseline (`837091c`); its last 24 commits never reached `origin/main` and are on GitHub only inside `revival`'s history. The merged working branches `b36-tonight-ahead` and `chore/claude-code-setup` were deleted the same day.
 - Not deployed. Everything runs on this Mac: Postgres database `whatsthemove`, API on localhost, the app in the iPhone 17 Pro simulator (iOS 26.2).
 - No real users. All activity is the demo world from `npm run db:seed -- --demo` plus test accounts.
 
