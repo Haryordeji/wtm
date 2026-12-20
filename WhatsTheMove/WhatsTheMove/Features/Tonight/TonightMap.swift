@@ -140,12 +140,14 @@ struct TonightMap<Notice: View>: View {
         }
         .onMapCameraChange(frequency: .continuous) { live.camera = $0.camera }
         .onMapCameraChange(frequency: .onEnd) { context in
-            // A framed view, once landed, is held as the camera it landed
-            // on: MapKit refits a rect whenever the map's height changes,
-            // which widened a view you'd moved by 17 to 36% when a bar loaded
-            // late (QA seventeenth pass). An untouched first view is framed
-            // again for the new height instead (below).
-            if position.rect != nil { position = .camera(context.camera) }
+            // A framed view is held as the camera it landed on, once it has:
+            // MapKit refits a rect whenever the map's height changes, which
+            // widened a view you'd moved by 17 to 36% when a bar loaded late
+            // (QA seventeenth pass). Only once landed: an end event can come
+            // just after a new rect is set (the move a bar's room set off,
+            // say), still showing the old view, and holding that undid a late
+            // bar's framing (QA and UX eighteenth passes).
+            if let target = position.rect, landed(context.rect, on: target) { position = .camera(context.camera) }
             countOutOfView(proxy)
             declutter(selected: selection) { proxy.convert($0, to: .local) }
             // After Undo's bar came: the pick selected after a hide
@@ -175,6 +177,14 @@ struct TonightMap<Notice: View>: View {
             // holds the view (below).
             if untouched, old.height > 0, abs(new.height - old.height) > 20, !moved, shown.map(\.id) == framedIds {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { frameStart(showing: selection) }
+            } else if !untouched, !moved, old.height - new.height > 20 {
+                // A held view keeps its center as a bar takes room at the
+                // top, so what was near the top goes under it: the selected
+                // balloon went 41 points under a plan bar that loaded after a
+                // swipe on an iPhone SE (QA eighteenth pass). Follow it once
+                // the map has settled. Only as the map loses height: more
+                // room hides no pin.
+                refollow = true
             }
         }
         .mapStyle(.standard(pointsOfInterest: .excludingAll))
@@ -462,13 +472,19 @@ struct TonightMap<Notice: View>: View {
         framedIds = shown.map(\.id)
         framedBlind = mapSize.width == 0
         self.leftOut = leftOut
-        // Where the pins will land, so none shows only to vanish once the map settles.
+        // Where the pins will land, so none shows only to vanish once the map
+        // settles, and how many will be out of view, as `countOutOfView` will
+        // count them: picks left out of the framing can still be in view, and
+        // "Show all" came and went as the map landed (QA eighteenth pass).
         if mapSize.width > 0 {
             let scale = rect.width / mapSize.width
-            declutter(selected: id) { coordinate in
+            func screen(_ coordinate: CLLocationCoordinate2D) -> CGPoint {
                 let point = MKMapPoint(coordinate)
                 return CGPoint(x: (point.x - rect.minX) / scale, y: (point.y - rect.minY) / scale)
             }
+            let open = CGRect(origin: .zero, size: mapSize)
+            self.leftOut = shown.filter { !open.contains(screen($0.venue.coordinate)) }.count
+            declutter(selected: id) { screen($0) }
         }
     }
 
@@ -758,15 +774,20 @@ struct TonightMap<Notice: View>: View {
             func inView(_ coordinate: CLLocationCoordinate2D) -> Bool {
                 proxy.convert(coordinate, to: .local).map(open.contains) ?? false
             }
-            // On a short map only the pick and you: with every pick in view
-            // too, a far card in Harlem opened 35 km across on an iPhone SE
-            // (QA seventeenth pass). "Show all" says the rest are out of view.
+            // On a short map only the pick and you, in view or not, or
+            // browsing, where you were looking: with every pick in view too,
+            // a far card in Harlem opened 35 km across on an iPhone SE (QA
+            // seventeenth pass), and with the pick alone, zoomed in, it
+            // opened at street level with nothing else (UX eighteenth pass).
+            // "Show all" says the rest are out of view.
             var points = (isRoomy ? shown.filter { $0.id != pick.id && inView($0.venue.coordinate) } : []).map { (point: MKMapPoint($0.venue.coordinate), rise: PinRoom.balloon) }
             points.append((MKMapPoint(pick.venue.coordinate), PinRoom.selectedBalloon))
             var keep: [CLLocationCoordinate2D] = []
-            if showsUser, let here, inView(here) {
+            if showsUser, let here, inView(here) || !isRoomy {
                 points.append((MKMapPoint(here), PinRoom.dot))
                 keep.append(here)
+            } else if !isRoomy {
+                points.append((MKMapPoint(camera.centerCoordinate), 0))
             }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) {
                 position = .rect(clearing(framing(points, least: widthNow(proxy, open: open), top: topRoom), pin: pick.venue.coordinate, keep: keep))
@@ -778,10 +799,18 @@ struct TonightMap<Notice: View>: View {
         // with no move that fits, zoom out to show the pin and where you
         // were looking instead.
         guard let move = leastMove(point, in: open) else {
-            let from = MKMapPoint(camera.centerCoordinate), to = MKMapPoint(pick.venue.coordinate)
+            var points: [(point: MKMapPoint, rise: Double)] = [(MKMapPoint(camera.centerCoordinate), 0), (MKMapPoint(pick.venue.coordinate), PinRoom.selectedBalloon)]
+            // And you, where you're in view: without, a 117-point map moved
+            // to the pick alone and left you and nine picks out of view (QA
+            // eighteenth pass).
+            var keep: [CLLocationCoordinate2D] = []
+            if showsUser, let here, proxy.convert(here, to: .local).map(open.contains) ?? false {
+                points.append((MKMapPoint(here), PinRoom.dot))
+                keep.append(here)
+            }
             // Out, never in: at least as wide as the view now.
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) {
-                position = .rect(clearing(framing([(from, 0), (to, PinRoom.selectedBalloon)], least: widthNow(proxy, open: open), top: topRoom), pin: pick.venue.coordinate, keep: []))
+                position = .rect(clearing(framing(points, least: widthNow(proxy, open: open), top: topRoom), pin: pick.venue.coordinate, keep: keep))
             }
             return
         }
@@ -856,16 +885,31 @@ struct TonightMap<Notice: View>: View {
     /// a swipe would move it: on a short map framing gives up the balloon's
     /// room, and a far pick zoomed out to on an iPhone SE kept its balloon
     /// under the location button (UX seventeenth pass). Picks this moves out
-    /// of view, "Show all" brings in. Unmoved where nothing that small fits.
+    /// of view, "Show all" brings in. Where no move that small fits, zoomed
+    /// out a step at a time: keeping your dot in view, none fitted Red
+    /// Hook's #8 on an iPhone SE, and its balloon stayed under the location
+    /// button (UX eighteenth pass) or the header (QA eighteenth pass).
+    /// Unmoved where none fits even twice as wide.
     private func clearing(_ rect: MKMapRect, pin: CLLocationCoordinate2D, keep: [CLLocationCoordinate2D]) -> MKMapRect {
         guard mapSize.width > 0, rect.width > 0 else { return rect }
-        let scale = rect.width / mapSize.width
-        func screen(_ coordinate: CLLocationCoordinate2D) -> CGPoint {
-            let point = MKMapPoint(coordinate)
-            return CGPoint(x: (point.x - rect.minX) / scale, y: (point.y - rect.minY) / scale)
+        for zoom in [1.0, 1.2, 1.4, 2.0] {
+            let step = rect.insetBy(dx: -rect.width * (zoom - 1) / 2, dy: -rect.height * (zoom - 1) / 2)
+            let scale = step.width / mapSize.width
+            func screen(_ coordinate: CLLocationCoordinate2D) -> CGPoint {
+                let point = MKMapPoint(coordinate)
+                return CGPoint(x: (point.x - step.minX) / scale, y: (point.y - step.minY) / scale)
+            }
+            guard let move = leastMove(screen(pin), in: CGRect(origin: .zero, size: mapSize), keep: keep.map(screen)) else { continue }
+            return step.offsetBy(dx: -move.width * scale, dy: -move.height * scale)
         }
-        guard let move = leastMove(screen(pin), in: CGRect(origin: .zero, size: mapSize), keep: keep.map(screen)), move != .zero else { return rect }
-        return rect.offsetBy(dx: -move.width * scale, dy: -move.height * scale)
+        return rect
+    }
+
+    /// Whether the map shows `target`: as wide, over the same span across.
+    /// What MapKit reports runs under the controls and cards too, so its
+    /// height isn't compared.
+    private func landed(_ shown: MKMapRect, on target: MKMapRect) -> Bool {
+        target.width > 0 && abs(shown.width - target.width) <= target.width * 0.02 && abs(shown.midX - target.midX) <= target.width * 0.05
     }
 
     /// How wide the map shows now, in map points across the screen, which on
