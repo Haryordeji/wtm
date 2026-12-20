@@ -159,12 +159,17 @@ struct TonightMap<Notice: View>: View {
             // end up on the Maps logo (UX thirteenth pass).
             if refollow, let id = selection, let pick = shown.first(where: { $0.id == id }) {
                 refollow = false
-                // Moved only where the balloon has gone under the header, not
-                // into the room kept below it: a balloon still whole 15
-                // points below a bar that had just landed was panned 25 more,
-                // and your dot and most picks went under the bar (QA
-                // nineteenth pass).
-                follow(pick, proxy: proxy, slack: Space.xl - Space.s)
+                // Only where its balloon no longer shows whole. Moving it
+                // into the room the framing keeps took your dot and most
+                // picks under a bar that had just landed, with the balloon
+                // still whole 15 points below it (QA nineteenth and twentieth
+                // passes), and on a sliver it took all but two picks away.
+                let open = CGRect(origin: .zero, size: mapSize)
+                if let point = proxy.convert(pick.venue.coordinate, to: .local), shows(balloonAt: point, in: open) {
+                    // Stays.
+                } else {
+                    follow(pick, proxy: proxy)
+                }
             }
         }
         // The open map: the size excludes what the controls and cards cover,
@@ -765,7 +770,7 @@ struct TonightMap<Notice: View>: View {
     /// and its big balloon clear of the controls, or zoom out when that would
     /// be a long way (`leastMove`). Works from the camera as it is mid-move,
     /// so quick swipes in a row each land on their pin.
-    private func follow(_ pick: Pick, proxy: MapProxy, tries: Int = 8, slack: CGFloat = 0) {
+    private func follow(_ pick: Pick, proxy: MapProxy, tries: Int = 8) {
         guard let camera = live.camera, mapSize.width > 0 else { return }
         // A map with no room to show a pin: fitting one into it zoomed out
         // to the continent (UX sixteenth pass). Follow once it has room.
@@ -783,7 +788,7 @@ struct TonightMap<Notice: View>: View {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard selection == pick.id else { return }
                 declutter(selected: pick.id) { proxy.convert($0, to: .local) }
-                follow(pick, proxy: proxy, tries: tries - 1, slack: slack)
+                follow(pick, proxy: proxy, tries: tries - 1)
             }
             return
         }
@@ -839,7 +844,7 @@ struct TonightMap<Notice: View>: View {
         // (from the first view, the next pick across the canal, say), and
         // with no move that fits, zoom out to show the pin and where you
         // were looking instead.
-        guard let move = leastMove(point, in: open, keep: you, slack: slack) else {
+        guard let move = leastMove(point, in: open, keep: you) else {
             var points: [(point: MKMapPoint, rise: Double)] = [(MKMapPoint(camera.centerCoordinate), 0), (MKMapPoint(pick.venue.coordinate), PinRoom.selectedBalloon)]
             // And you, where you're in view: without, a 117-point map moved
             // to the pick alone and left you and nine picks out of view (QA
@@ -872,13 +877,12 @@ struct TonightMap<Notice: View>: View {
     /// balloon whole with its pin at `point`: inside the map's sides and top,
     /// clear of the controls and above the cards (and Undo's bar where it
     /// floats over the map), and on a sliver just above the cards. Points in
-    /// `keep` stay on the map. `slack`: how far above the open map the
-    /// balloon may rise, into the room kept below the header. Nil where every such move is more than half
+    /// `keep` stay on the map. Nil where every such move is more than half
     /// the map. A short map once moved only for a pin off it, since the
     /// balloon couldn't clear "Show all" there (UX thirteenth pass); with
     /// that in the area row, checking only the pin left a far pick's balloon
     /// half off the screen or under the location button (UX seventeenth pass).
-    private func leastMove(_ point: CGPoint, in open: CGRect, keep: [CGPoint] = [], slack: CGFloat = 0) -> CGSize? {
+    private func leastMove(_ point: CGPoint, in open: CGRect, keep: [CGPoint] = []) -> CGSize? {
         // Above Undo's bar where it floats over the map.
         let floating = noticeHeight - noticePad + noticeLift
         let margin = 8.0, gap = 4.0
@@ -901,7 +905,7 @@ struct TonightMap<Notice: View>: View {
             // there, but keeps off the sides and the location button.
             if low, at.y < lowest - margin { return false }
             let shape = balloon(at)
-            guard shape.minX >= margin, shape.maxX <= open.maxX - margin, low || shape.minY >= -slack, !controls.contains(where: { $0.intersects(shape) }) else { return false }
+            guard shape.minX >= margin, shape.maxX <= open.maxX - margin, low || shape.minY >= 0, !controls.contains(where: { $0.intersects(shape) }) else { return false }
             let inside = open.insetBy(dx: margin, dy: margin)
             return keep.allSatisfy { inside.contains(CGPoint(x: $0.x + move.width, y: $0.y + move.height)) }
         }
@@ -909,7 +913,7 @@ struct TonightMap<Notice: View>: View {
         // Moves that each just clear one limit, alone or two together.
         let shape = balloon(point)
         var xs = [0, margin - point.x, open.maxX - margin - point.x, margin - shape.minX, open.maxX - margin - shape.maxX]
-        var ys = [0, margin - point.y, lowest - point.y, -shape.minY, -slack - shape.minY]
+        var ys = [0, margin - point.y, lowest - point.y, -shape.minY]
         // Every control showing, not only those over the balloon now: a move
         // clear of one could end under another, and the least move was
         // missed (QA fourteenth pass).
@@ -920,6 +924,19 @@ struct TonightMap<Notice: View>: View {
         return xs.flatMap { x in ys.map { CGSize(width: x, height: $0) } }
             .filter { abs($0.width) <= open.width / 2 && abs($0.height) <= open.height / 2 && fits($0) }
             .min { hypot($0.width, $0.height) < hypot($1.width, $1.height) }
+    }
+
+    /// Whether the selected balloon shows whole with its pin at `point`: up
+    /// to the header (the open map starts `PinRoom.underHeader` below it),
+    /// above the cards and Undo's bar where it floats, inside the sides and
+    /// clear of the controls. Looser than `leastMove`, which keeps room the
+    /// framing wants, for a view that should stay where it is.
+    private func shows(balloonAt point: CGPoint, in open: CGRect) -> Bool {
+        let floating = noticeHeight - noticePad + noticeLift
+        let lowest = open.maxY - (floating > 0 ? floating : 0) - PinRoom.bare
+        let drawn = CGRect(x: point.x - PinRoom.selectedWidth / 2, y: point.y - PinRoom.selectedDrawn, width: PinRoom.selectedWidth, height: PinRoom.selectedDrawn)
+        return point.y <= lowest && drawn.minY >= -PinRoom.underHeader && drawn.minX >= 0 && drawn.maxX <= open.maxX
+            && !controls(in: open).contains(where: { $0.intersects(drawn) })
     }
 
     /// `rect` moved the least that shows the selected balloon whole at `pin`,
@@ -1077,9 +1094,16 @@ private struct CrowdedPin: View {
 /// Measured in the simulator, default text size.
 private enum PinRoom {
     static let top = 76.0, side = 36.0, bottom = 28.0, bare = 8.0
+    /// Between the header and the open map: the map's top padding (24) and
+    /// the inset's own spacing (8), measured on an iPhone SE (QA twentieth
+    /// pass).
+    static let underHeader = 32.0
     static let locationButton = 72.0
     static let logo = CGSize(width: 108, height: 36)
     static let balloon = 36.0, selectedBalloon = 90.0, dot = 12.0
+    /// What's drawn of the selected balloon above its pin, measured (QA
+    /// twentieth pass): `selectedBalloon` keeps 9 more as room.
+    static let selectedDrawn = 81.0
     static let balloonWidth = 32.0, selectedWidth = 68.0
     static let ring = 20.0, clear = 6.0, you = 28.0
     static let spread = 60.0
