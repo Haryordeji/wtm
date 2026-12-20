@@ -40,7 +40,8 @@ export const VIBE_PHRASES: Record<Vibe, string> = {
   outdoor: 'outdoor drinks',
   sports: 'sports',
   karaoke: 'karaoke',
-  games: 'pool and darts',
+  // Not "pool and darts": "cocktails and pool and darts" (UX eleventh pass).
+  games: 'bar games',
   lgbtq: 'LGBTQ+ spots',
   late_night: 'late nights',
 };

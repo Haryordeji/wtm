@@ -73,7 +73,9 @@ export interface RecommendInput {
 
 // ---------------------------------------------------------------------------
 // City-wide popularity scale, cached briefly. Normalizing by the city maximum
-// (not the current list's) keeps "popular" honest in quiet areas.
+// (not the current list's) keeps "popular" honest in quiet areas. Counted as
+// each place's popularity is: each person once, at their best (a love, a
+// like, or a save), and a save beside a meh not at all.
 // ---------------------------------------------------------------------------
 
 let popularityScale: { value: number; at: number } | null = null;
@@ -84,12 +86,15 @@ export async function cityPopularityMax(): Promise<number> {
   const rows = await prisma.$queryRaw<Array<{ max: number | null }>>(Prisma.sql`
     SELECT MAX(score)::float AS max FROM (
       SELECT venue_id, SUM(w) AS score FROM (
-        SELECT r.venue_id, CASE r.value WHEN 'loved' THEN 1.0 WHEN 'liked' THEN 0.5 ELSE 0 END AS w
-          FROM ratings r JOIN users u ON u.id = r.user_id WHERE u.activity_visibility = 'friends'
-        UNION ALL
-        SELECT s.venue_id, 0.4 AS w
-          FROM saves s JOIN users u ON u.id = s.user_id WHERE u.activity_visibility = 'friends'
-      ) e GROUP BY venue_id
+        SELECT venue_id, user_id, MAX(w) AS w FROM (
+          SELECT r.venue_id, r.user_id, CASE r.value WHEN 'loved' THEN 1.0 WHEN 'liked' THEN 0.5 ELSE 0 END AS w
+            FROM ratings r JOIN users u ON u.id = r.user_id WHERE u.activity_visibility = 'friends'
+          UNION ALL
+          SELECT s.venue_id, s.user_id, 0.4 AS w
+            FROM saves s JOIN users u ON u.id = s.user_id WHERE u.activity_visibility = 'friends'
+              AND NOT EXISTS (SELECT 1 FROM ratings m WHERE m.venue_id = s.venue_id AND m.user_id = s.user_id AND m.value = 'meh')
+        ) e GROUP BY venue_id, user_id
+      ) p GROUP BY venue_id
     ) t`);
   const value = Math.max(1, rows[0]?.max ?? 1);
   popularityScale = { value, at: Date.now() };

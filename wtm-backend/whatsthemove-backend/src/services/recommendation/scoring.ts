@@ -270,8 +270,10 @@ export function pruneCommonReasons(items: Array<{ reasons: Reason[] }>) {
     const specific = it.reasons.filter((r) => r.kind === 'crowd' || (!common.has(r.text) && r.kind !== 'context'));
     const fallback = it.reasons.filter((r) => common.has(r.text) || r.kind === 'context').slice(0, 1);
     const kept = specific.length ? specific : fallback;
-    const crowd = kept.findIndex((r) => r.kind === 'crowd');
-    it.reasons = crowd >= REASONS.PER_ITEM ? [...kept.slice(0, REASONS.PER_ITEM - 1), kept[crowd]] : kept.slice(0, REASONS.PER_ITEM);
+    // The crowd line leads: on a chip's list it's why the place is there,
+    // and most cards show only their first line or two (QA eleventh pass).
+    const crowd = kept.find((r) => r.kind === 'crowd');
+    it.reasons = (crowd ? [crowd, ...kept.filter((r) => r !== crowd)] : kept).slice(0, REASONS.PER_ITEM);
   }
 }
 
@@ -295,11 +297,16 @@ export function netPeople(fans: Iterable<string>, mehs: ReadonlySet<string>): nu
 
 function tasteReason(keys: string[], score: number): Reason | null {
   if (!keys.length) return null;
-  // The kind of place first: "late nights" fits most places after 10pm, and
-  // a map card's one line may stop before the second.
-  const ordered = [...keys.filter((k) => k !== 'late_night'), ...keys.filter((k) => k === 'late_night')];
-  const phrases = ordered.map((k) => VIBE_PHRASES[k as Vibe] ?? k);
-  return { kind: 'taste', text: `Matches your taste for ${phrases.join(' and ')}`, strength: 0.6 + score * 0.3, vibe: ordered[0] };
+  const phrases = keys.map((k) => VIBE_PHRASES[k as Vibe] ?? k);
+  return { kind: 'taste', text: `Matches your taste for ${phrases.join(' and ')}`, strength: 0.6 + score * 0.3, vibe: keys[0] };
+}
+
+// What a taste reason names: the two strongest shared vibes, but "late
+// nights" only when nothing else matched. The card shows the hours, so
+// beside "dive bars" it repeats "Open till 4am" (UX eleventh pass); the next
+// vibe is named instead.
+function tasteSaid(shared: string[]): string[] {
+  return (shared.length > 1 ? shared.filter((k) => k !== 'late_night') : shared).slice(0, 2);
 }
 
 // Plain facts from the venue's data ("Live music"), weakest of all reasons:
@@ -380,7 +387,7 @@ export function scoreCandidate(ctx: ScoringContext, c: CandidateInput): Scored {
       strength: 0.7 + components.circle * 0.2,
     });
   }
-  const tasteKeys = tasteScore >= TASTE.EXPLAIN_MIN_SCORE ? sharedTasteKeys(ctx.userTaste, c.venueTaste) : [];
+  const tasteKeys = tasteScore >= TASTE.EXPLAIN_MIN_SCORE ? tasteSaid(sharedTasteKeys(ctx.userTaste, c.venueTaste, 3)) : [];
   const taste = tasteReason(tasteKeys, tasteScore);
   if (taste) reasons.push(taste);
   reasons.push(...featureReasons(c.features, ctx.vibe ? [...tasteKeys, ctx.vibe] : tasteKeys));

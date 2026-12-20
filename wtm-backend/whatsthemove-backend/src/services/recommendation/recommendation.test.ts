@@ -85,6 +85,13 @@ test('taste: explanation keys are the strongest overlap', () => {
   assert.deepEqual(sharedTasteKeys(user, venue).sort(), ['cocktails', 'dancing']);
 });
 
+test('taste: "late nights" is named only when nothing else matched, since the card shows the hours', () => {
+  const texts = (c: ScoringContext) => scoreCandidate(c, candidate()).reasons.map((r) => r.text);
+  assert.ok(texts(ctx()).includes('Matches your taste for cocktails'), texts(ctx()).join(' | '));
+  const lateOnly = ctx({ userTaste: userTasteVector(['late_night'], []) });
+  assert.ok(texts(lateOnly).includes('Matches your taste for late nights'), texts(lateOnly).join(' | '));
+});
+
 test('taste affinity is neutral when a person has no data', () => {
   assert.equal(tasteAffinity({}, { cocktails: 1 }), 0.5);
 });
@@ -310,7 +317,7 @@ test('crowd: people vouching for a place, net of mehs', () => {
   assert.equal(netPeople([], new Set(['d', 'e'])), -2);
 });
 
-test('pruning: a line on most of the list goes, but the crowd line stays, within the cap too', () => {
+test('pruning: a line on most of the list goes, but the crowd line stays and leads, within the cap too', () => {
   const late = { kind: 'taste', text: 'Matches your taste for late nights', strength: 0.7 } as const;
   const crowd = crowdReason('beer');
   assert.equal(crowd.kind, 'crowd');
@@ -321,8 +328,9 @@ test('pruning: a line on most of the list goes, but the crowd line stays, within
   pruneCommonReasons(items);
   // Six of ten share each line: the taste line goes, the crowd line stays.
   assert.deepEqual(items[0].reasons.map((r) => r.text), ['Popular with people into craft beer']);
-  // A card with three stronger reasons keeps the crowd line as its third.
-  assert.deepEqual(items[6].reasons.map((r) => r.text), ['Maya loved it', 'Sam loved it', 'Popular with people into craft beer']);
+  // A card with three stronger reasons still leads with it: it's why the
+  // place is on the chip's list, and a card may show only its first line.
+  assert.deepEqual(items[6].reasons.map((r) => r.text), ['Popular with people into craft beer', 'Maya loved it', 'Sam loved it']);
   assert.deepEqual(items[7].reasons.map((r) => r.text), ['Friend 7 loved it']);
 });
 
