@@ -15,6 +15,7 @@ import {
   reachFactor,
   scoreCandidate,
   ScoringContext,
+  tasteSaid,
 } from './scoring';
 import { ADJUST } from '../../constants/recommendation';
 import { cosine, sharedTasteKeys, tasteAffinity, userTasteVector, venueTasteVector } from './taste';
@@ -90,6 +91,11 @@ test('taste: "late nights" is named only when nothing else matched, since the ca
   assert.ok(texts(ctx()).includes('Matches your taste for cocktails'), texts(ctx()).join(' | '));
   const lateOnly = ctx({ userTaste: userTasteVector(['late_night'], []) });
   assert.ok(texts(lateOnly).includes('Matches your taste for late nights'), texts(lateOnly).join(' | '));
+  // The same rule names a group's shared vibes ("Good for ..."): late nights
+  // only alone, and never more than two.
+  assert.deepEqual(tasteSaid(['late_night', 'lgbtq']), ['lgbtq']);
+  assert.deepEqual(tasteSaid(['cocktails', 'late_night', 'dancing']), ['cocktails', 'dancing']);
+  assert.deepEqual(tasteSaid(['late_night']), ['late_night']);
 });
 
 test('taste affinity is neutral when a person has no data', () => {
@@ -317,7 +323,7 @@ test('crowd: people vouching for a place, net of mehs', () => {
   assert.equal(netPeople([], new Set(['d', 'e'])), -2);
 });
 
-test('pruning: a line on most of the list goes, but the crowd line stays and leads, within the cap too', () => {
+test('pruning: a line on most of the list goes, but the crowd line stays and leads after tonight\'s plans, within the cap too', () => {
   const late = { kind: 'taste', text: 'Matches your taste for late nights', strength: 0.7 } as const;
   const crowd = crowdReason('beer');
   assert.equal(crowd.kind, 'crowd');
@@ -332,6 +338,13 @@ test('pruning: a line on most of the list goes, but the crowd line stays and lea
   // place is on the chip's list, and a card may show only its first line.
   assert.deepEqual(items[6].reasons.map((r) => r.text), ['Popular with people into craft beer', 'Maya loved it', 'Sam loved it']);
   assert.deepEqual(items[7].reasons.map((r) => r.text), ['Friend 7 loved it']);
+  // Tonight's plans, yours and friends', stay ahead of it: a card showing
+  // one line says you're going, not who likes the place.
+  const plans = [{ reasons: [{ kind: 'own_planned', text: "You're going tonight", strength: 3 } as const, strong('Maya loved it'), crowd] },
+    { reasons: [{ kind: 'friends_going', text: 'Maya is going tonight', strength: 2.5 } as const, strong('Sam loved it'), strong('Jo loved it'), crowd] }];
+  pruneCommonReasons(plans);
+  assert.deepEqual(plans[0].reasons.map((r) => r.text), ["You're going tonight", 'Popular with people into craft beer', 'Maya loved it']);
+  assert.deepEqual(plans[1].reasons.map((r) => r.text), ['Maya is going tonight', 'Popular with people into craft beer', 'Sam loved it']);
 });
 
 test('top pick: the best of the next two that says why moves up', () => {

@@ -270,10 +270,13 @@ export function pruneCommonReasons(items: Array<{ reasons: Reason[] }>) {
     const specific = it.reasons.filter((r) => r.kind === 'crowd' || (!common.has(r.text) && r.kind !== 'context'));
     const fallback = it.reasons.filter((r) => common.has(r.text) || r.kind === 'context').slice(0, 1);
     const kept = specific.length ? specific : fallback;
-    // The crowd line leads: on a chip's list it's why the place is there,
-    // and most cards show only their first line or two (QA eleventh pass).
+    // The crowd line comes right after tonight's plans, yours and friends':
+    // on a chip's list it's why the place is there, and most cards show
+    // only their first line or two (QA eleventh pass), but a plan tonight
+    // says more (UX twelfth pass).
     const crowd = kept.find((r) => r.kind === 'crowd');
-    it.reasons = (crowd ? [crowd, ...kept.filter((r) => r !== crowd)] : kept).slice(0, REASONS.PER_ITEM);
+    const tonight = crowd ? kept.filter((r) => r.kind === 'own_planned' || r.kind === 'friends_going') : [];
+    it.reasons = (crowd ? [...tonight, crowd, ...kept.filter((r) => r !== crowd && !tonight.includes(r))] : kept).slice(0, REASONS.PER_ITEM);
   }
 }
 
@@ -305,7 +308,7 @@ function tasteReason(keys: string[], score: number): Reason | null {
 // nights" only when nothing else matched. The card shows the hours, so
 // beside "dive bars" it repeats "Open till 4am" (UX eleventh pass); the next
 // vibe is named instead.
-function tasteSaid(shared: string[]): string[] {
+export function tasteSaid(shared: string[]): string[] {
   return (shared.length > 1 ? shared.filter((k) => k !== 'late_night') : shared).slice(0, 2);
 }
 

@@ -14,7 +14,7 @@ import { hoursStatus } from '../../utils/hours.util';
 import { isValidCategory, TAG_MIN_PEOPLE, VenueCategory, VIBE_PHRASES, Vibe } from '../../constants/taste';
 import { TASTE } from '../../constants/recommendation';
 import { cityPopularityMax } from './engine';
-import { contextComponent, hoursFit, nightContext, openThisEvening } from './scoring';
+import { contextComponent, hoursFit, nightContext, openThisEvening, tasteSaid } from './scoring';
 import { cosine, TasteVector, userTasteVector, venueTasteVector, WeightedVenue } from './taste';
 import { diversify } from './diversify';
 
@@ -68,7 +68,7 @@ function sharedGroupKeys(tastes: TasteVector[], venue: TasteVector): string[] {
   return Array.from(keys)
     .filter((k) => (venue[k] ?? 0) >= 0.5 && tastes.filter((t) => (t[k] ?? 0) >= 0.4).length * 2 >= tastes.length)
     .sort((a, b) => tastes.reduce((s, t) => s + (t[b] ?? 0), 0) - tastes.reduce((s, t) => s + (t[a] ?? 0), 0))
-    .slice(0, 2);
+    .slice(0, 3);
 }
 
 export async function groupOptions(input: {
@@ -193,7 +193,8 @@ export async function groupOptions(input: {
 
       // Reasons, best first, all about the place and the group.
       const reasons: Array<{ kind: string; text: string; vibe?: string }> = [];
-      const shared = sharedGroupKeys(tastes, venueTaste);
+      // "late nights" only when nothing else is shared, as for one person.
+      const shared = tasteSaid(sharedGroupKeys(tastes, venueTaste));
       // Only claim it fits everyone when everyone's taste is known.
       const allKnown = tastes.every((t) => Object.keys(t).length > 0);
       if (tastes.length > 1 && allKnown && min >= 0.45) reasons.push({ kind: 'fits_everyone', text: 'Fits everyone’s taste' });

@@ -149,7 +149,9 @@ export const getCheckIns = handler('Get check-ins', async (req: Request, res: Re
       select: { plan: { select: { venue: { select: venueSummarySelect }, expiresAt: true } } },
     }),
   ]);
-  const candidates = [...own, ...joined.map((j) => j.plan)];
+  // Newest night first: the bar asks about it first, and a place planned on
+  // two nights is asked about once, for the later one.
+  const candidates = [...own, ...joined.map((j) => j.plan)].sort((a, b) => b.expiresAt.getTime() - a.expiresAt.getTime());
   const venueIds = Array.from(new Set(candidates.map((c) => c.venue.id)));
   const rated = await prisma.rating.findMany({
     where: { userId, venueId: { in: venueIds }, updatedAt: { gt: since } },

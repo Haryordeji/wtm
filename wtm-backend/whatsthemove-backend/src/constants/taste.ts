@@ -40,8 +40,9 @@ export const VIBE_PHRASES: Record<Vibe, string> = {
   outdoor: 'outdoor drinks',
   sports: 'sports',
   karaoke: 'karaoke',
-  // Not "pool and darts": "cocktails and pool and darts" (UX eleventh pass).
-  games: 'bar games',
+  // The chip's own words, so one vibe has one name; "and" would read
+  // "cocktails and pool and darts".
+  games: 'pool & darts',
   lgbtq: 'LGBTQ+ spots',
   late_night: 'late nights',
 };
