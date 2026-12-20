@@ -411,7 +411,7 @@ struct TonightView: View {
     private func locationBar(_ note: LocationNote, overMap: Bool) -> some View {
         switch note {
         case .ask:
-            NoticeBar(systemImage: "location.slash", text: overMap ? "Showing the East Village" : "Showing the East Village. Allow location to see places near you.", shortText: "Location isn't on", actionTitle: "Allow", actionLabel: "Allow location", oneRow: overMap) {
+            NoticeBar(systemImage: "location.slash", text: overMap ? "Location isn't on: East Village" : "Showing the East Village. Allow location to see places near you.", shortText: "Location isn't on", actionTitle: "Allow", actionLabel: "Allow location", oneRow: overMap) {
                 Task { await location.requestAccess() }
             }
         case .off:
@@ -464,7 +464,7 @@ struct TonightView: View {
                 }
             case .checkIn:
                 if let checkIn = checkIns.first {
-                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", place: checkIn.venue.name, shortText: "How was \(checkIn.venue.name)?", textAction: { openCheckIn(checkIn) }, textHint: "Opens the rating", actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", oneRow: true) {
+                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", place: checkIn.venue.name, shortText: "How was \(checkIn.venue.name)?", textAction: { openCheckIn(checkIn) }, textRepeatsAction: true, actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", actionImage: "star", oneRow: true) {
                         openCheckIn(checkIn)
                     }
                 }
@@ -477,7 +477,7 @@ struct TonightView: View {
                               place: name,
                               shortText: myPlan.isMine ? "Your plan: \(name)" : "In with \(myPlan.owner.firstName): \(name)",
                               textAction: { path.append(myPlan.venue) }, textHint: "Opens the place",
-                              actionTitle: "Directions", actionLabel: "Directions to \(name)", oneRow: true) {
+                              actionTitle: "Directions", actionLabel: "Directions to \(name)", actionImage: "arrow.triangle.turn.up.right.diamond.fill", oneRow: true) {
                         EventLogger.shared.directions(venueId: myPlan.venue.id, surface: .map)
                         myPlan.venue.openDirections(from: location.lastFix)
                     }
@@ -504,7 +504,8 @@ struct TonightView: View {
     private func undoBar(overMap: Bool) -> some View {
         if let hidden {
             let text = undoFailed ? "Couldn't bring back \(hidden.venue.name)." : "Hidden \(hidden.venue.name)"
-            NoticeBar(systemImage: undoFailed ? "exclamationmark.triangle" : "eye.slash", text: text, actionTitle: undoFailed ? "Try again" : "Undo", prominent: true, oneRow: overMap) { undoHide(hidden) }
+            // One row over the map, so it doesn't take more of it (D-042).
+            NoticeBar(systemImage: undoFailed ? "exclamationmark.triangle" : "eye.slash", text: text, shortText: undoFailed ? "Couldn't bring it back" : "Hidden", actionTitle: undoFailed ? "Try again" : "Undo", prominent: true, oneRow: overMap) { undoHide(hidden) }
                 // An edge, so it reads as floating over the cards in dark mode too.
                 .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Color(.separator), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.15), radius: 12, y: 4)

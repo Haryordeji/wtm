@@ -309,50 +309,74 @@ struct NoticeBar: View {
     /// do nothing (QA fourteenth pass).
     var textAction: (() -> Void)?
     var textHint: String?
+    /// The text does what the action does (the check-in's question opens
+    /// the rating): VoiceOver and Voice Control get one button, the action,
+    /// which answers to the place's name too (UX fifteenth pass).
+    var textRepeatsAction = false
     var actionTitle: String?
     /// What VoiceOver hears for the action, where its title alone doesn't
     /// say what it acts on ("Rate", "Directions"). Voice Control still
     /// answers to the title.
     var actionLabel: String?
+    /// Over a map from the largest standard size up, the action as this
+    /// symbol, so the place's name has the row: titled, it cut 6 names at
+    /// xxxLarge on an iPhone SE (measured with the system font).
+    var actionImage: String?
     /// Floating on its own (Undo): readable text, not fine print.
     var prominent = false
-    /// Over a map: one row, with the short text where the whole doesn't fit,
-    /// wrapped at the largest sizes rather than cut short. VoiceOver hears
-    /// the whole text.
+    /// Over a map: one row where it fits, the short text where the whole
+    /// doesn't, and never more than two lines: the place's name alone, and
+    /// cut in the middle as a last resort. Wrapping to three or four lines
+    /// left an iPhone SE at accessibility sizes a map 10 to 40 points tall
+    /// (UX fifteenth pass). VoiceOver hears the whole text.
     var oneRow = false
     var action: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        // At accessibility sizes the action goes under the text, so neither
-        // is squeezed into breaking words.
-        let layout = typeSize.isAccessibilitySize && !oneRow
+        // Over a map, centered: on the first line's baseline, wrapped text's
+        // button started below the action's, and the strip above it took no
+        // tap (QA fifteenth pass).
+        let layout = stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.s))
+            : AnyLayout(HStackLayout(alignment: oneRow ? .center : .firstTextBaseline, spacing: Space.s))
         layout {
             if let textAction {
                 // As tall as the bar, so the row beside the action takes the
                 // tap, not just the line of text (UX fourteenth pass).
-                Button(action: textAction) { content.frame(minHeight: oneRow && actionTitle != nil ? 44 : nil).contentShape(.rect) }
+                // The bar's leading margin inside the button, so a tap there
+                // isn't lost (UX fifteenth pass).
+                Button(action: textAction) { content.frame(minHeight: oneRow && actionTitle != nil ? 44 : nil).padding(.leading, Space.l).contentShape(.rect) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(text)
-                    .accessibilityHint(textHint ?? "")
-                    // Voice Control answers to the place's name too.
-                    .accessibilityInputLabels(place.map { [$0, text] } ?? [text])
+                    .accessibilityHint(textRepeatsAction ? "" : textHint ?? "")
+                    .accessibilityRemoveTraits(textRepeatsAction ? .isButton : [])
+                    .accessibilityAddTraits(textRepeatsAction ? .isStaticText : [])
+                    // Voice Control answers to the place's name too, on the
+                    // action where the two do the same.
+                    .accessibilityInputLabels(textRepeatsAction ? [text] : place.map { [$0, text] } ?? [text])
             } else {
-                content
+                content.padding(.leading, Space.l)
             }
             if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .font((prominent ? Font.subheadline : .footnote).weight(.semibold))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(.rect)
-                    .accessibilityLabel(actionLabel ?? actionTitle)
-                    .accessibilityInputLabels([actionTitle])
+                let symbol = oneRow && typeSize >= .xxxLarge ? actionImage : nil
+                Button(action: action) {
+                    if let symbol { Image(systemName: symbol) } else { Text(actionTitle) }
+                }
+                .font((prominent ? Font.subheadline : .footnote).weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+                .padding(.leading, stacked ? Space.l : 0)
+                .accessibilityLabel(actionLabel ?? actionTitle)
+                .accessibilityInputLabels([actionTitle] + (textRepeatsAction ? place.map { [$0] } ?? [] : []))
+                // A symbol alone: held, the title shows large.
+                .accessibilityShowsLargeContentViewer {
+                    Label { Text(actionTitle) } icon: { if let symbol { Image(systemName: symbol) } }
+                }
             }
         }
-        .padding(.horizontal, Space.l)
+        .padding(.trailing, Space.l)
         // In one row the action's 44 points are the bar's height, so a bar
         // over the map takes no more of it than it must.
         .padding(.vertical, oneRow && actionTitle != nil ? 0 : Space.m)
@@ -363,16 +387,23 @@ struct NoticeBar: View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
             Image(systemName: systemImage).foregroundStyle(Color.wtmSecondary).accessibilityHidden(true)
             Group {
-                if oneRow, let shortText {
+                if oneRow {
                     ViewThatFits(in: .horizontal) {
                         message(text).lineLimit(1)
-                        message(shortText).lineLimit(1)
-                        // Wrapped, at its full height even where the header
-                        // is offered less: "Your plan: Brooklyn Ice..." on an
-                        // SE at accessibility sizes (QA thirteenth and
-                        // fourteenth passes).
-                        message(shortText).fixedSize(horizontal: false, vertical: true)
+                        if let shortText { message(shortText).lineLimit(1) }
+                        // Two lines at most, in full where they hold it (QA
+                        // thirteenth and fourteenth passes: "Your plan:
+                        // Brooklyn Ice..." cut short), shortest last.
+                        AtMost(height: lineHeight * 2.5) {
+                            ViewThatFits(in: .vertical) {
+                                if let shortText { message(shortText).fixedSize(horizontal: false, vertical: true) }
+                                if let place { message(place).fixedSize(horizontal: false, vertical: true) }
+                                message(place ?? shortText ?? text).lineLimit(2).truncationMode(.middle)
+                            }
+                        }
                     }
+                    // Wrapped text off the bar's edges; one line stays 44.
+                    .padding(.vertical, Space.xs)
                     // The short form is all VoiceOver would hear.
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(text)
@@ -387,11 +418,37 @@ struct NoticeBar: View {
         }
     }
 
+    /// At accessibility sizes the action goes under the text, so neither is
+    /// squeezed into breaking words; over a map it stays beside it.
+    private var stacked: Bool { typeSize.isAccessibilitySize && !oneRow }
+
+    /// One line of the bar's text at the size it's shown (capped where the
+    /// bar is), for the two-line limit.
+    private var lineHeight: CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        return UIFont.preferredFont(forTextStyle: prominent ? .subheadline : .footnote, compatibleWith: traits).lineHeight
+    }
+
     /// The text, with the place's name set apart: its last mention, where
     /// the texts put it, so a friend who shares its name stays plain.
     private func message(_ text: String) -> Text {
         guard let place, let range = text.range(of: place, options: .backwards) else { return Text(text) }
         return Text(text[..<range.lowerBound]) + Text(place).fontWeight(.semibold) + Text(text[range.upperBound...])
+    }
+}
+
+/// Offers its one view the width it's offered and at most `height`, so a
+/// `ViewThatFits(in: .vertical)` inside takes the first form that wraps
+/// within it.
+private struct AtMost: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: height))
     }
 }
 
