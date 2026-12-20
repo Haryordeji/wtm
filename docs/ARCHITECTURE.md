@@ -99,7 +99,8 @@ prisma/
 scripts/
   smoke.ts                      end-to-end and privacy checks against a running server
   eval-engine.ts                offline recommendation quality report
-  quality-report.ts             what people did with served lists, by list and reason kind (npm run quality)
+  quality-report.ts             what people did with served lists, by list and reason kind, and check-ins by week (npm run quality)
+  check-ins.ts                  the check-in tally, pure and tested: nights ended, rated within 36 hours, from where
 ```
 
 ### Endpoints (`/api/v1`, Bearer JWT unless marked public)
@@ -153,7 +154,7 @@ Group picks search within 1 km of the meeting point (about 16 minutes on foot), 
 
 ### Measurement (D-016)
 
-`events` holds impressions from the app and actions recorded server-side (open, save, rate, dismiss, plan, join), joined by `requestId`. `npm run eval` is the offline check: reason coverage, personal and friend reasons, known hours, walk times and variety, for demo users at fixed times of the week (including 4:30am, 11am and 3pm), plus how well area browsing stays in the area, how far group options are, and how far the top pick is in every neighborhood, near you and browsing (D-040). `served_lists` keeps each list's reason kinds by rank, and actions carry the pick's rank, with no places or coordinates (D-031). `npm run quality` reports, per list kind, how often a pick was opened, saved, planned or hidden and the mean reciprocal rank of the first pick acted on, and per reason kind how often picks showing it were acted on.
+`events` holds impressions from the app and actions recorded server-side (open, save, rate, dismiss, plan, join), joined by `requestId`. `npm run eval` is the offline check: reason coverage, personal and friend reasons, known hours, walk times and variety, for demo users at fixed times of the week (including 4:30am, 11am and 3pm), plus how well area browsing stays in the area, how far group options are, and how far the top pick is in every neighborhood, near you and browsing (D-040). `served_lists` keeps each list's reason kinds by rank, and actions carry the pick's rank, with no places or coordinates (D-031). `npm run quality` reports, per list kind, how often a pick was opened, saved, planned or hidden and the mean reciprocal rank of the first pick acted on, and per reason kind how often picks showing it were acted on. Then the next-day check-ins by week: plans and joins whose night ended, the share whose place the person rated within 36 hours, and where (`rate` events' surface: the map's sheet `map`, the list's card `tonight`, after a reminder tap `reminder`, the place's page `venue`; B-51).
 
 ### Venue data (D-017)
 
