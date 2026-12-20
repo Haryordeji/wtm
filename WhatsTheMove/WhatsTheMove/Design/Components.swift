@@ -302,6 +302,10 @@ struct NoticeBar: View {
     var place: String?
     /// For one row, where the text would be cut short.
     var shortText: String?
+    /// Over a map, where even the short text needs more than two lines: this
+    /// instead of the place's name alone (the check-in's question, which the
+    /// name alone dropped: UX sixteenth pass).
+    var fallback: String?
     /// Tapping the text opens what it's about (the plan's place), as the
     /// list's banner does; the hint says what happens. Before the other
     /// optional parameters, so a trailing closure is always `action`: after
@@ -325,8 +329,9 @@ struct NoticeBar: View {
     /// Floating on its own (Undo): readable text, not fine print.
     var prominent = false
     /// Over a map: one row where it fits, the short text where the whole
-    /// doesn't, and never more than two lines: the place's name alone, and
-    /// cut in the middle as a last resort. Wrapping to three or four lines
+    /// doesn't, and never more than two lines: the fallback or the place's
+    /// name alone, and cut at the end as a last resort (cut in the middle,
+    /// names read as fragments: UX sixteenth pass). Wrapping to three or four lines
     /// left an iPhone SE at accessibility sizes a map 10 to 40 points tall
     /// (UX fifteenth pass). VoiceOver hears the whole text.
     var oneRow = false
@@ -340,14 +345,16 @@ struct NoticeBar: View {
         // tap (QA fifteenth pass).
         let layout = stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-            : AnyLayout(HStackLayout(alignment: oneRow ? .center : .firstTextBaseline, spacing: Space.s))
+            // The gap before the action inside the text's button, so it takes
+            // the tap too (QA sixteenth pass).
+            : AnyLayout(HStackLayout(alignment: oneRow ? .center : .firstTextBaseline, spacing: textAction == nil ? Space.s : 0))
         layout {
             if let textAction {
                 // As tall as the bar, so the row beside the action takes the
                 // tap, not just the line of text (UX fourteenth pass).
                 // The bar's leading margin inside the button, so a tap there
                 // isn't lost (UX fifteenth pass).
-                Button(action: textAction) { content.frame(minHeight: oneRow && actionTitle != nil ? 44 : nil).padding(.leading, Space.l).contentShape(.rect) }
+                Button(action: textAction) { content.frame(minHeight: oneRow && actionTitle != nil ? 44 : nil).padding(.leading, Space.l).padding(.trailing, actionTitle == nil ? 0 : Space.s).contentShape(.rect) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(text)
                     .accessibilityHint(textRepeatsAction ? "" : textHint ?? "")
@@ -397,8 +404,8 @@ struct NoticeBar: View {
                         AtMost(height: lineHeight * 2.5) {
                             ViewThatFits(in: .vertical) {
                                 if let shortText { message(shortText).fixedSize(horizontal: false, vertical: true) }
-                                if let place { message(place).fixedSize(horizontal: false, vertical: true) }
-                                message(place ?? shortText ?? text).lineLimit(2).truncationMode(.middle)
+                                if let last = fallback ?? place { message(last).fixedSize(horizontal: false, vertical: true) }
+                                message(fallback ?? place ?? shortText ?? text).lineLimit(2).truncationMode(.tail)
                             }
                         }
                     }

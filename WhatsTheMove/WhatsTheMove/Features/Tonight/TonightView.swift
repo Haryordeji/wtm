@@ -406,12 +406,14 @@ struct TonightView: View {
         }
     }
 
-    /// Over the map, one row and the words that fit it.
+    /// Over the map, one row and the words that fit it. The header names the
+    /// area there: "Location isn't on: East Village" read as if the East
+    /// Village's location were off (UX sixteenth pass).
     @ViewBuilder
     private func locationBar(_ note: LocationNote, overMap: Bool) -> some View {
         switch note {
         case .ask:
-            NoticeBar(systemImage: "location.slash", text: overMap ? "Location isn't on: East Village" : "Showing the East Village. Allow location to see places near you.", shortText: "Location isn't on", actionTitle: "Allow", actionLabel: "Allow location", oneRow: overMap) {
+            NoticeBar(systemImage: "location.slash", text: overMap ? "Location isn't on" : "Showing the East Village. Allow location to see places near you.", shortText: "Location isn't on", actionTitle: "Allow", actionLabel: "Allow location", oneRow: overMap) {
                 Task { await location.requestAccess() }
             }
         case .off:
@@ -419,11 +421,11 @@ struct TonightView: View {
             // changes the area (UX thirteenth pass). Under parental controls
             // Settings can't, so there it's the area.
             if location.access == .denied {
-                NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", shortText: "Location is off", actionTitle: "Settings", actionLabel: "Open Settings to turn on location", oneRow: overMap) {
+                NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off" : "Location is off, so these are in the East Village.", shortText: "Location is off", actionTitle: "Settings", actionLabel: "Open Settings to turn on location", oneRow: overMap) {
                     location.openSettings()
                 }
             } else {
-                NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", shortText: "Location is off", actionTitle: "Change area", oneRow: overMap) {
+                NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off" : "Location is off, so these are in the East Village.", shortText: "Location is off", actionTitle: "Change area", oneRow: overMap) {
                     showingAreaPicker = true
                 }
             }
@@ -464,7 +466,10 @@ struct TonightView: View {
                 }
             case .checkIn:
                 if let checkIn = checkIns.first {
-                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", place: checkIn.venue.name, shortText: "How was \(checkIn.venue.name)?", textAction: { openCheckIn(checkIn) }, textRepeatsAction: true, actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", actionImage: "star", oneRow: true) {
+                    // Where the name doesn't fit two lines, the question without it, and
+                    // Rate in words: the name and a star read as a favorite, not
+                    // "rate last night" (UX sixteenth pass). The sheet names the place.
+                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", place: checkIn.venue.name, shortText: "How was \(checkIn.venue.name)?", fallback: "How was it \(checkIn.when)?", textAction: { openCheckIn(checkIn) }, textRepeatsAction: true, actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", oneRow: true) {
                         openCheckIn(checkIn)
                     }
                 }
