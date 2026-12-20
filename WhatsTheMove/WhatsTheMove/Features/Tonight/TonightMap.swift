@@ -6,8 +6,8 @@
 //  in a row along the bottom. Tapping a pin and swiping the cards select the
 //  same pick, so a pin hidden under its neighbors is still a swipe away. Tap a
 //  card to open the place. It opens on the picks within a walk, with "Show
-//  all" while pins are out of view, and keeps its view when the same list
-//  is refreshed. A pick with no room for its pin is a ring until there is.
+//  all" while pins are out of view where the map has room for it, and keeps
+//  its view when the same list is refreshed. A pick with no room for its pin is a ring until there is.
 //  Zoomed in, the map follows the cards to pins off screen. A
 //  notice (Undo after a hide, where no bar is on top) floats just above the
 //  cards, and the map keeps the selected pin clear of it. For VoiceOver the cards come before the map: they
@@ -31,7 +31,7 @@ struct TonightMap<Notice: View>: View {
     /// Where walk times are measured from (you, or the area's center).
     var anchor: CLLocationCoordinate2D?
     /// Undo shows after a hide, over the cards (`notice`) or in place of the
-    /// bar on top: a short map frames every pick again once it goes.
+    /// bar on top: a short map frames its first view again once it goes.
     var undoShowing = false
     let open: (Pick) -> Void
     let notice: Notice
@@ -228,10 +228,9 @@ struct TonightMap<Notice: View>: View {
             #endif
         }
         // A hide holds the view while Undo shows. On a short map the held
-        // view may now leave a pick out (the one that moved into the top ten,
-        // whose card can also be taller), and "Show all" came back over the
-        // selected balloon as Undo went (UX sixteenth pass): frame every
-        // pick again, unless someone has moved the map since.
+        // view was framed for the map as it was, and the pick that moves into
+        // the top ten can bring a taller card (UX sixteenth pass): frame the
+        // first view again, unless someone has moved the map since.
         // Coming back from a place keeps the view as it was: a bar that
         // changes later doesn't frame it again.
         .onDisappear { untouched = false }
@@ -271,9 +270,8 @@ struct TonightMap<Notice: View>: View {
                 // Hold the view as it is: Undo's bar pads the map's bottom, and
                 // MapKit would refit a framed rect into what's left. Framing
                 // every pick again in what the bar leaves threw a short map out
-                // to 30 km (UX fifteenth pass); on one, "Show all" waits for
-                // Undo to go (`showsShowAll`), and then every pick is framed
-                // again in the whole map.
+                // to 30 km (UX fifteenth pass); there Undo floats over the map
+                // instead, and the first view is framed again once it goes.
                 if let camera = live.camera { position = .camera(camera) }
                 countOutOfView(proxy)
                 declutter(selected: selection) { proxy.convert($0, to: .local) }
@@ -316,26 +314,18 @@ struct TonightMap<Notice: View>: View {
     /// (outer neighborhoods), so at least three show. "Show all" brings in
     /// the rest, and swiping to one zooms out to show it (`follow`). All of
     /// them when they're all that near. Browsing an area measures from its
-    /// center, so its own picks get the room, not the ones beyond it.
+    /// center, so its own picks get the room, not the ones beyond it. A
+    /// short map opens the same way, with no "Show all" (`showsShowAll`):
+    /// every pick fitted into it opened 13 to 28 km across on an iPhone SE
+    /// at the default size, from Red Hook or Harlem (QA sixteenth pass).
     private func frameStart(showing id: String?) {
         let walks = shown.compactMap(\.walkMinutes).sorted()
         let reach = walks.count >= 3 ? max(20, walks[2] * 3 / 2) : 20
         let near = shown.filter { $0.id == id || ($0.walkMinutes ?? .max) <= reach }
-        // Only on a roomy map: a shorter one (an iPhone SE, or a bar and
-        // large text) shows them all, so nothing covers the selected pin
-        // (QA twelfth pass: 145 points tall on an SE with a bar).
-        guard isRoomy else {
-            frameAll(selected: id)
-            // A first view too, which a late bar frames again: never set
-            // here, so an iPhone SE kept a view framed without its bar
-            // (UX sixteenth pass).
-            untouched = true
-            return
-        }
-        func rect(_ picks: [Pick], least: Double) -> MKMapRect {
+        func rect(_ picks: [Pick], least: Double, top: Double? = nil) -> MKMapRect {
             var points = picks.map { (point: MKMapPoint($0.venue.coordinate), rise: $0.id == id ? PinRoom.selectedBalloon : PinRoom.balloon) }
             if let here { points.append((MKMapPoint(here), PinRoom.dot)) }
-            return framing(points, least: least, top: picks.count < shown.count || showsUser ? PinRoom.top : PinRoom.bare)
+            return framing(points, least: least, top: top ?? ((picks.count < shown.count && isRoomy) || showsUser ? PinRoom.top : PinRoom.bare))
         }
         var framed = near.count >= 3 ? near : shown
         var best = rect(framed, least: leastWidth)
@@ -350,15 +340,19 @@ struct TonightMap<Notice: View>: View {
         // picks on both sides of you, three couldn't come to 500 (Sunnyside,
         // UX sixteenth pass). Where even that doesn't (a pick about a minute
         // due south), the pin is about where you are anyway, and the view
-        // keeps the most picks. Not on a short map: "Show all" would cover
-        // the selected pin there (B-52).
-        if showsUser, let here, let pin = shown.first(where: { $0.id == id })?.venue.coordinate, covers(best, pin: pin, dot: here) {
+        // keeps the most picks. Not on a sliver, which centers the selected
+        // pick whatever the rest, and can leave your dot out of view. A short
+        // map keeps no room across the top here: with "Show all" gone only
+        // the location button is there, in a corner, and the room kept for
+        // it stopped the map coming close enough (a pick 190 m south of you
+        // in Sunnyside on an iPhone SE).
+        if !isSliver, showsUser, let here, let pin = shown.first(where: { $0.id == id })?.venue.coordinate, covers(best, pin: pin, dot: here) {
             let nearest = framed.sorted { ($0.walkMinutes ?? .max) < ($1.walkMinutes ?? .max) }
             search: for floor in [3, 1] {
                 for least in [leastWidth * 0.75, leastWidth * 0.5] {
                     var fewer = nearest
                     while true {
-                        let tighter = rect(fewer, least: least)
+                        let tighter = rect(fewer, least: least, top: isRoomy ? nil : PinRoom.bare)
                         if !covers(tighter, pin: pin, dot: here) {
                             (framed, best) = (fewer, tighter)
                             break search
@@ -399,7 +393,7 @@ struct TonightMap<Notice: View>: View {
     }
 
     /// Tall enough for "Show all", the selected balloon and the picks' own
-    /// room at once (254 points; `frameStart`, `follow`). An iPhone SE
+    /// room at once (254 points; `showsShowAll`, `follow`). An iPhone SE
     /// usually isn't (197 points), but with cards that have no reason line
     /// it is exactly that, and frames like a bigger phone (QA fifteenth pass).
     private var isRoomy: Bool { roomy(mapSize.height) }
@@ -422,12 +416,12 @@ struct TonightMap<Notice: View>: View {
         mapSize.height > 0 && mapSize.height < PinRoom.sliver
     }
 
-    /// "Show all" while pins are out of view, where it can show them: not on
-    /// a sliver of map, and on a short one not while Undo shows, where it
-    /// covered the new selection's balloon (UX fourteenth pass); the map
-    /// frames every pick again as Undo goes.
+    /// "Show all" while pins are out of view, where the map has room for it:
+    /// on a short one it covered the selected balloon (UX fourteenth pass),
+    /// and showing every pick there meant a view many kilometers across. The
+    /// cards have them all, and swiping to one out of view zooms out to it.
     private var showsShowAll: Bool {
-        leftOut > 0 && !isSliver && (isRoomy || !undoShowing)
+        leftOut > 0 && isRoomy
     }
 
     /// Where the dot is drawn: near you, the phone's own fix, since the
@@ -965,7 +959,7 @@ private struct CrowdedPin: View {
 /// tall) gave up the selected balloon's room, and the balloon reached under
 /// "Show all". A map too short for "Show all" and the selected balloon
 /// together (under 254: an iPhone SE, unless its cards have no reasons)
-/// frames every pick (`frameStart`).
+/// has no "Show all" (`showsShowAll`).
 /// Measured in the simulator, default text size.
 private enum PinRoom {
     static let top = 76.0, side = 36.0, bottom = 28.0, bare = 8.0
