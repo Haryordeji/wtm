@@ -202,10 +202,13 @@ struct AvatarStack: View {
 
 struct ReasonRow: View {
     let reason: Reason
+    /// Fewer words than the reason's own, where a line can't hold them (a
+    /// map card's).
+    var text: String? = nil
 
     var body: some View {
         Label {
-            Text(reason.text)
+            Text(text ?? reason.text)
                 .font(.subheadline)
                 .foregroundStyle(.primary)
         } icon: {

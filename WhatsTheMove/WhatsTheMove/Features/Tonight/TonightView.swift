@@ -98,7 +98,13 @@ struct TonightView: View {
                     } notice: {
                         // With a bar on top, Undo takes its place (`mapNotices`).
                         // Over a map, text stops growing where the map's other text does (D-033).
-                        if mapBars.isEmpty { undoBar(.overCards).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                        // It fades: the header's height mustn't animate over
+                        // the map (below), but with no animation at all, Undo
+                        // blinked out (UX eighteenth pass).
+                        VStack(spacing: 0) {
+                            if mapBars.isEmpty { undoBar(.overCards).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                        }
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: hidden?.venue.id)
                     }
                     .safeAreaInset(edge: .top) { mapHeader }
                 } else if mapShown {
@@ -319,19 +325,61 @@ struct TonightView: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
+    /// The area control, and at the end of its row the map's "Show all" in
+    /// one form (`showAll`), or the spinner while a new list loads.
+    private func areaRow(_ form: ShowAllForm) -> some View {
+        HStack(spacing: Space.s) {
+            Button {
+                showingAreaPicker = true
+            } label: {
+                HStack(spacing: Space.xs) {
+                    Image(systemName: areaSlug.isEmpty && !usedFallbackArea ? "location.fill" : "mappin.and.ellipse")
+                        .imageScale(.small)
+                    Text(anchorLabel)
+                        .font(.headline)
+                        // One line over the map: a long name wrapped as
+                        // "Show all" came, which took 23 points of an iPhone
+                        // SE's map at AX1, and the map framed again, counted
+                        // none out of view and bounced (QA eighteenth pass).
+                        // The label has it whole.
+                        .lineLimit(mapShown ? 1 : nil)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.bold))
+                }
+                .foregroundStyle(.tint)
+                .frame(minHeight: 44)
+            }
+            .accessibilityLabel("Area: \(anchorLabel)")
+            .accessibilityHint("Choose where to look")
+            .layoutPriority(form == .words ? 0 : 1)
+            Spacer(minLength: 0)
+            if showsUpdating, response != nil {
+                ProgressView().accessibilityLabel("Updating picks")
+            } else if mapShown, mapOutOfView > 0 {
+                showAll(form).fixedSize()
+            }
+        }
+    }
+
+    private enum ShowAllForm { case label, count, words }
+
     /// The map's "Show all", at the end of the area row while picks are out
     /// of the map's view: on the map it covered the selected balloon on a
     /// small phone, and without it there a short map's numbers with gaps
     /// read as missing picks (UX seventeenth pass). Here it takes none of
-    /// the map's height. Only the symbol where the row is tight.
-    private var showAll: some View {
+    /// the map's height. Always in words, shorter where the row is tight
+    /// (`header`).
+    private func showAll(_ form: ShowAllForm) -> some View {
         let count = min(response?.items.count ?? 0, 10)
         return Button {
             showAllRequest += 1
         } label: {
-            ViewThatFits(in: .horizontal) {
-                Label("Show all \(count)", systemImage: "arrow.up.left.and.arrow.down.right")
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
+            Group {
+                switch form {
+                case .label: Label("Show all \(count)", systemImage: "arrow.up.left.and.arrow.down.right")
+                case .count: Text("Show all \(count)")
+                case .words: Text("Show all")
+                }
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.tint)
@@ -341,6 +389,10 @@ struct TonightView: View {
         }
         .accessibilityLabel("Show all \(count)")
         .accessibilityHint(mapOutOfView == 1 ? "Zooms the map out to the one out of view" : "Zooms the map out to the \(mapOutOfView) out of view")
+        // Held, it shows large: the text over the map stops growing at AX1.
+        .accessibilityShowsLargeContentViewer {
+            Label("Show all \(count)", systemImage: "arrow.up.left.and.arrow.down.right")
+        }
     }
 
     /// Where the map waits for its first picks: the area chosen, or where
@@ -360,30 +412,14 @@ struct TonightView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: Space.m) {
-            HStack(spacing: Space.s) {
-                Button {
-                    showingAreaPicker = true
-                } label: {
-                    HStack(spacing: Space.xs) {
-                        Image(systemName: areaSlug.isEmpty && !usedFallbackArea ? "location.fill" : "mappin.and.ellipse")
-                            .imageScale(.small)
-                        Text(anchorLabel)
-                            .font(.headline)
-                        Image(systemName: "chevron.down")
-                            .font(.caption.weight(.bold))
-                    }
-                    .foregroundStyle(.tint)
-                    .frame(minHeight: 44)
-                }
-                .accessibilityLabel("Area: \(anchorLabel)")
-                .accessibilityHint("Choose where to look")
-                .layoutPriority(1)
-                Spacer(minLength: 0)
-                if showsUpdating, response != nil {
-                    ProgressView().accessibilityLabel("Updating picks")
-                } else if mapShown, mapOutOfView > 0 {
-                    showAll
-                }
+            // The fullest "Show all" that leaves the area's name whole, or
+            // else its words alone with the name cut at its end: the name
+            // took the row first, and "Show all" was a symbol that read as
+            // full screen (UX eighteenth pass).
+            ViewThatFits(in: .horizontal) {
+                areaRow(.label)
+                areaRow(.count)
+                areaRow(.words)
             }
 
             // Only chips with enough places nearby tonight, so none is a dead end.
@@ -568,7 +604,7 @@ struct TonightView: View {
                 .shadow(color: .black.opacity(floating ? 0.15 : 0), radius: 12, y: 4)
                 .padding(.horizontal, at == .overCards ? Space.xl : at == .screenBottom ? Space.l : 0)
                 .padding(.bottom, floating ? Space.s : 0)
-                .transition(floating ? .move(edge: .bottom).combined(with: .opacity) : .opacity)
+                .transition(at == .screenBottom ? .move(edge: .bottom).combined(with: .opacity) : .opacity)
                 .task(id: hidden.venue.id) {
                     let place = switch at {
                     case .screenBottom: "at the bottom of the screen"

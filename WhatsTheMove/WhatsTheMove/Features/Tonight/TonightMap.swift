@@ -949,8 +949,11 @@ struct TonightMap<Notice: View>: View {
                         untouched = false
                         open(pick)
                     } label: {
-                        // Compact at accessibility sizes, so the cards leave room for the map.
-                        PickCard(pick: pick, style: typeSize.isAccessibilitySize ? .compact : .standard, showsWalk: showsWalk, rank: index + 1)
+                        // Compact from the largest standard size up, so the
+                        // cards leave room for the map: at xxxLarge they were
+                        // taller than at AX1, and an iPhone SE's map with a
+                        // two-line bar a sliver (UX eighteenth pass).
+                        PickCard(pick: pick, style: typeSize >= .xxxLarge ? .compact : .standard, showsWalk: showsWalk, rank: index + 1)
                     }
                     .buttonStyle(.plain)
                     .accessibilityInputLabels([pick.venue.name])
