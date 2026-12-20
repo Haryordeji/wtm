@@ -407,7 +407,7 @@ struct TonightView: View {
     private func locationBar(_ note: LocationNote, overMap: Bool) -> some View {
         switch note {
         case .ask:
-            NoticeBar(systemImage: "location.slash", text: overMap ? "Showing the East Village" : "Showing the East Village. Allow location to see places near you.", actionTitle: "Allow", actionLabel: "Allow location", oneRow: overMap) {
+            NoticeBar(systemImage: "location.slash", text: overMap ? "Showing the East Village" : "Showing the East Village. Allow location to see places near you.", shortText: "Location isn't on", actionTitle: "Allow", actionLabel: "Allow location", oneRow: overMap) {
                 Task { await location.requestAccess() }
             }
         case .off:
@@ -415,16 +415,16 @@ struct TonightView: View {
             // changes the area (UX thirteenth pass). Under parental controls
             // Settings can't, so there it's the area.
             if location.access == .denied {
-                NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", actionTitle: "Settings", actionLabel: "Open Settings to turn on location", oneRow: overMap) {
+                NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", shortText: "Location is off", actionTitle: "Settings", actionLabel: "Open Settings to turn on location", oneRow: overMap) {
                     location.openSettings()
                 }
             } else {
-                NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", actionTitle: "Change area", oneRow: overMap) {
+                NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", shortText: "Location is off", actionTitle: "Change area", oneRow: overMap) {
                     showingAreaPicker = true
                 }
             }
         case .approximate:
-            NoticeBar(systemImage: "location.circle", text: overMap ? "Your location is approximate" : "Your location is approximate, so distances may be off.", actionTitle: "Pick an area", oneRow: overMap) {
+            NoticeBar(systemImage: "location.circle", text: overMap ? "Your location is approximate" : "Your location is approximate, so distances may be off.", shortText: "Location is approximate", actionTitle: "Pick an area", oneRow: overMap) {
                 showingAreaPicker = true
             }
         }
@@ -455,12 +455,12 @@ struct TonightView: View {
         ForEach(mapBars.prefix(1), id: \.self) { bar in
             switch bar {
             case .refresh:
-                NoticeBar(systemImage: "exclamationmark.triangle", text: "Couldn't refresh. \(error?.message ?? "")", actionTitle: "Retry", actionLabel: "Retry loading picks", oneRow: true) {
+                NoticeBar(systemImage: "exclamationmark.triangle", text: "Couldn't refresh. \(error?.message ?? "")", shortText: "Couldn't refresh", actionTitle: "Retry", actionLabel: "Retry loading picks", oneRow: true) {
                     Task { await load() }
                 }
             case .checkIn:
                 if let checkIn = checkIns.first {
-                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", place: checkIn.venue.name, shortText: "How was \(checkIn.venue.name)?", actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", oneRow: true, textAction: { openCheckIn(checkIn) }, textHint: "Opens the check-in") {
+                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", place: checkIn.venue.name, shortText: "How was \(checkIn.venue.name)?", textAction: { openCheckIn(checkIn) }, textHint: "Opens the rating", actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", oneRow: true) {
                         openCheckIn(checkIn)
                     }
                 }
@@ -472,8 +472,8 @@ struct TonightView: View {
                               text: myPlan.isMine ? "Your plan tonight: \(name)" : "You're in with \(myPlan.owner.firstName): \(name)",
                               place: name,
                               shortText: myPlan.isMine ? "Your plan: \(name)" : "In with \(myPlan.owner.firstName): \(name)",
-                              actionTitle: "Directions", actionLabel: "Directions to \(name)", oneRow: true,
-                              textAction: { path.append(myPlan.venue) }, textHint: "Opens the place") {
+                              textAction: { path.append(myPlan.venue) }, textHint: "Opens the place",
+                              actionTitle: "Directions", actionLabel: "Directions to \(name)", oneRow: true) {
                         EventLogger.shared.directions(venueId: myPlan.venue.id, surface: .map)
                         myPlan.venue.openDirections(from: location.lastFix)
                     }

@@ -302,6 +302,13 @@ struct NoticeBar: View {
     var place: String?
     /// For one row, where the text would be cut short.
     var shortText: String?
+    /// Tapping the text opens what it's about (the plan's place), as the
+    /// list's banner does; the hint says what happens. Before the other
+    /// optional parameters, so a trailing closure is always `action`: after
+    /// them, Swift 6 would hand it to this one and every bar's button would
+    /// do nothing (QA fourteenth pass).
+    var textAction: (() -> Void)?
+    var textHint: String?
     var actionTitle: String?
     /// What VoiceOver hears for the action, where its title alone doesn't
     /// say what it acts on ("Rate", "Directions"). Voice Control still
@@ -310,13 +317,9 @@ struct NoticeBar: View {
     /// Floating on its own (Undo): readable text, not fine print.
     var prominent = false
     /// Over a map: one row, with the short text where the whole doesn't fit,
-    /// on two lines at the largest sizes rather than cut short. VoiceOver
-    /// hears the whole text.
+    /// wrapped at the largest sizes rather than cut short. VoiceOver hears
+    /// the whole text.
     var oneRow = false
-    /// Tapping the text opens what it's about (the plan's place), as the
-    /// list's banner does; the hint says what happens.
-    var textAction: (() -> Void)?
-    var textHint: String?
     var action: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -329,10 +332,14 @@ struct NoticeBar: View {
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.s))
         layout {
             if let textAction {
-                Button(action: textAction) { content.contentShape(.rect) }
+                // As tall as the bar, so the row beside the action takes the
+                // tap, not just the line of text (UX fourteenth pass).
+                Button(action: textAction) { content.frame(minHeight: oneRow && actionTitle != nil ? 44 : nil).contentShape(.rect) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(text)
                     .accessibilityHint(textHint ?? "")
+                    // Voice Control answers to the place's name too.
+                    .accessibilityInputLabels(place.map { [$0, text] } ?? [text])
             } else {
                 content
             }
@@ -360,15 +367,18 @@ struct NoticeBar: View {
                     ViewThatFits(in: .horizontal) {
                         message(text).lineLimit(1)
                         message(shortText).lineLimit(1)
-                        // "How was 12th Stre..." on an SE at the largest size (QA thirteenth pass).
-                        message(shortText).lineLimit(2)
+                        // Wrapped, at its full height even where the header
+                        // is offered less: "Your plan: Brooklyn Ice..." on an
+                        // SE at accessibility sizes (QA thirteenth and
+                        // fourteenth passes).
+                        message(shortText).fixedSize(horizontal: false, vertical: true)
                     }
                     // The short form is all VoiceOver would hear.
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(text)
                     .accessibilityAddTraits(.isStaticText)
                 } else {
-                    message(text).lineLimit(oneRow ? 1 : nil)
+                    message(text).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .font(prominent ? .subheadline : .footnote)
