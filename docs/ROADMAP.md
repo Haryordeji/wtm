@@ -42,6 +42,7 @@ Exit: one real group decides with WTM on two different weekends, and we know wha
 - Invite links, and a link preview for the vote page.
 - Better venue categories from Foursquare's open data (being evaluated) or a paid source.
 - A curated house list for new users and thin neighborhoods.
+- Subway, ferry or cab times for picks past a walk. Ranking and cards count walks only (D-040, D-044), and a place's directions hand the trip to Maps. Needs transit data or a directions service, which would learn where people are: ask first.
 - Precomputed candidates or a spatial index, when traffic needs it.
 - A learned ranking model, once events give enough signal (D-013, D-016).
 - A shared cache and job runner, once there's more than one server.

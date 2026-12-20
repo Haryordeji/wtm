@@ -38,12 +38,12 @@ WhatsTheMove/WhatsTheMove/
     SeenPicks.swift        picks shown in the last 7 days with nothing done, kept on the phone and sent as X-WTM-Seen (D-035)
     CheckInReminder.swift  next-day local notification, offered before the system prompt
     PlanActions.swift      your commitment tonight, switch wording, leaving; the server holds one per night (D-026)
-    Directions.swift       directions in Apple Maps: walking within about a 25-minute walk, Maps' choice beyond
+    Directions.swift       directions in Apple Maps: walking within about a 25-minute walk (the server's walk where the screen has one, D-044), Maps' choice beyond
   Design/
     Theme.swift            colors (light and dark), spacing, radii, venue-name font (D-024)
     Components.swift       button styles, Chip, Avatar, ReasonRow, HoursText, NoticeBar, state views
   Features/
-    Tonight/   TonightView, PickCard, TonightMap (numbered pins over a swipeable card row, one card per pin; crowded picks are numbered discs until there's room, each at the nearest spot within 48 points (96 where nothing nearer is clear) clear of pins, controls, your dot (where the phone draws it) and the other discs, and only the selected pin is named, where it fits, D-038; the first view keeps your dot clear of the selected balloon, keeping three picks; every framing aimed at the selected pick, and every swipe, ends with the least move that shows its balloon whole and clear of the controls (`leastMove`, `clearing`), or zooms out to a pin off the map, with what's in view on a map 254 points tall or more and only the pick and you on a shorter one; "Show all" is at the end of the area row in TonightView while picks are out of view (`outOfView`, `showAllRequest`), except on a map under 112 points, which centers the selected pick about a kilometer across; nothing is framed into one under 40; a landed view is held as its camera; a hide holds the view while Undo shows (in the top bar's place, or floating over the cards, over a short map above the Maps logo), with no animation over the map; a bar that loads before anyone touches the map frames the first view again, D-037), AreaPicker, CheckInCard (and CheckInSheet, the card over the map)
+    Tonight/   TonightView, PickCard, TonightMap (numbered pins over a swipeable card row, one card per pin; crowded picks are numbered discs until there's room, each at the nearest spot within 48 points (96 where nothing nearer is clear) clear of pins, controls, your dot (where the phone draws it) and the other discs, and only the selected pin is named, where it fits, D-038; the first view keeps your dot clear of the selected balloon, keeping three picks; every framing aimed at the selected pick, and every swipe, ends with the least move that shows its balloon whole and clear of the controls (`leastMove`, `clearing`, stepping out up to twice as wide where no move fits), or zooms out to a pin off the map, with what's in view on a map 254 points tall or more and only the pick and you on a shorter one, where a pan also keeps your dot in view or zooms out instead; "Show all" is at the end of the area row in TonightView while picks are out of view (`outOfView`, `showAllRequest`), except on a map under 112 points, which centers the selected pick about a kilometer across and offers "Show list" there instead (`sliver`, D-045); the row's area name falls back to its short form when the whole won't fit beside "Show all", and keeps that form while "Show all" is away, shrinking to 85% before a cut; nothing is framed into one under 40; a view is held as its camera once the map has landed on it (`landed`); a hide holds the view while Undo shows (in the top bar's place, or floating over the cards, over a short map above the Maps logo), with no animation over the map; a bar that loads before anyone touches the map frames the first view again, and a held view follows the selected pick when a bar takes room at the top (`refollow`, only where its balloon as drawn no longer shows whole, `shows(balloonAt:)`; into a sliver, the view stays), D-037), AreaPicker, CheckInCard (and CheckInSheet, the card over the map)
     Venue/     VenueDetailView, RateSheet (rating, tags, reports)
     Friends/   FriendsView, AddFriendsView, FriendListView, PersonView
     Group/     NewGroupVoteView, GroupVoteView
@@ -78,7 +78,7 @@ src/
   services/
     social-graph.service.ts     friends, blocks, visibility (D-015)
     plan.service.ts             one commitment per night: releaseTonight, after locking the person's row (D-026)
-    venue-view.service.ts       the venue shape every endpoint returns, with hours; areas; the borough a point is in
+    venue-view.service.ts       the venue shape every endpoint returns, with hours; areas
     recommendation/
       engine.ts                 gather candidates and signals, score, diversify, shape the response
       scoring.ts                pure: components, hours and history adjustments, reasons and their pruning
@@ -86,8 +86,12 @@ src/
       diversify.ts, taste.ts    MMR re-rank; vibe vectors
   constants/recommendation.ts   every weight and threshold
   constants/taste.ts            vibes, venue features, rating and tag keys
+  constants/borough-outlines.ts each borough's land (NYC City Planning, water excluded, simplified to 20 m;
+                                generated by prisma/build-borough-outlines.ts), for which side of the
+                                water a point is on (D-044)
+  constants/areas.ts            neighborhoods' short names (Bed-Stuy, LES), served with the areas (D-045)
   utils/                        geo, hours, http (requestLocation, input checks, errors), jwt, password,
-                                prisma, rate limits, venue matching (for reseeds), water (walks over bridges, D-044)
+                                prisma, rate limits, venue matching (for reseeds), water (a point's borough, walks over bridges, D-044)
   jobs/retention.job.ts         hourly: events and served lists go after 90 days, vote anchors after voting,
                                 plans and votes 30 days after their night (D-016, D-027, D-031, D-035)
   web/pick-page.ts              the group vote page (D-020)
@@ -109,7 +113,7 @@ scripts/
 | --- | --- |
 | Status | `GET /status` (public): minimum app version, service area |
 | Auth | `POST /auth/register` (20 per hour per IP), `POST /auth/login` (50 per 15 min per IP, 10 per 15 min per number and IP, 100 an hour per number, D-032), public |
-| Reference | `GET /meta`: vibes, categories, venue tags, areas (per borough), service area |
+| Reference | `GET /meta`: vibes, categories, venue tags, areas (per borough, with a `shortName` where one is shorter), service area |
 | Me | `GET`, `PATCH`, `DELETE /users/me`; `GET /users/me/lists`; `GET /users/me/blocks` |
 | People | `GET /users/search`, `GET /users/:id`, `POST` and `DELETE /users/:id/block` |
 | Friends | `GET /friends`, `POST /friends/requests`, `POST /friends/:id/accept`, `DELETE /friends/:id` |
@@ -139,7 +143,7 @@ Errors are `{ error: { message, code } }`. Codes the app may meet: `INVALID_INPU
 
 ### Location (D-012, D-023)
 
-The app sends `X-WTM-Location: lat,lng`, rounded to 3 decimals, only on requests that rank by distance. `requestLocation(req)` reads it; nothing stores or logs it. Without it, a request names an `area` (neighborhood slug). A group vote is anchored to a neighborhood: the area chosen, or the nearest one to the location header; only that area's center is stored, and walk times are from it, so the public page can't place the organizer. Plans say where you're going, never where you are. Tonight requests also carry `X-WTM-Seen: venueId:count,...`, the places this phone showed in the last 7 days with nothing done about them; `requestSeen(req)` reads it for that ranking only, and nothing stores or logs it (D-035).
+The app sends `X-WTM-Location: lat,lng`, rounded to 3 decimals, only on requests that rank by distance. `requestLocation(req)` reads it; nothing stores or logs it. Without it, a request names an `area` (neighborhood slug). A group vote is anchored to a neighborhood: the area chosen, or the nearest one on foot to the location header; only that area's center is stored, and walk times are from it, so the public page can't place the organizer. Plans say where you're going, never where you are. Tonight requests also carry `X-WTM-Seen: venueId:count,...`, the places this phone showed in the last 7 days with nothing done about them; `requestSeen(req)` reads it for that ranking only, and nothing stores or logs it (D-035).
 
 ### Recommendation engine (D-013, D-025)
 
@@ -147,7 +151,7 @@ The app sends `X-WTM-Location: lat,lng`, rounded to 3 decimals, only on requests
 2. **Signals**: friends' loves, likes, saves and plans (weighted by taste affinity, aged); anonymous friends-of-friends (counted only from 3 people); in every anonymous count (friends of friends, popularity, fans' vibes, co-engagement, group votes), someone who rated a place meh is a meh there, even after saving it; the viewer's taste vector against the venue's (category, features and fans' vibes); co-engagement ("fans of X love it too"); city popularity; category by time of night; distance on foot (below); data quality; how often the phone says it showed the pick lately with nothing done (Tonight only, D-035).
 3. **Score**: a weighted sum of eight components with weights per mode, then multipliers for hours (unknown hours cost more as the night gets later), reach (tonight only: past a 20-minute walk from the anchor the score shrinks, to half by 50 minutes, unless a friend is going there or it's your plan, D-040), the viewer's own history and fatigue. Tonight, a place no walk reaches is dropped on the same terms (D-044).
 
-   Walks are a straight line times 1.3 at 80 m a minute (`utils/geo.util.ts`), except between boroughs, where they go over the best walkable bridge between them (`utils/water.util.ts`, D-044): nothing walks to Staten Island or between Brooklyn and the Bronx, and Brooklyn and Queens count as one side. The anchor's borough is a chosen area's, or that of most of the five venues nearest it within 800 m (`boroughAround`). Search and a place's page show the same walk and the distance along it.
+   Walks are a straight line times 1.3 at 80 m a minute (`utils/geo.util.ts`), except between boroughs, where they go over the best walkable bridge between them (`utils/water.util.ts`, D-044): nothing walks to Staten Island, and Brooklyn and Queens count as one side that shares its bridges. The anchor's borough is a chosen area's, or the one whose land it's on, else the one with land within 150 m (`boroughAt`); outside the city and farther out on the water it has none, and walks stay straight lines. A walk is computed from the distance as shown, rounded, so the two agree. Search and a place's page show the same walk and the distance along it, and search lists places no walk reaches after those it reaches, within each name match (a name starting with the search still comes first).
 4. **Diversity**: an MMR re-rank so the list isn't ten of the same kind on one block (plain "bar" counts as a kind, D-029).
 5. **Reasons**: from the components that moved the score, strongest first. A reason shared by 40% or more of the list is dropped, except one fallback; at most three stay. Venue facts fill in when nothing personal applies. A taste reason names at most two shared vibes, and "late nights" only when it's the only one (the card shows the hours). With a vibe chip, the crowd line ("Popular with people into wine", reason kind `crowd`) needs at least 3 people into that vibe who loved, liked or saved the place, net of those who rated it meh (`VIBE_FILTER.CROWD_REASON_MIN_PEOPLE`). A place that's in the list on its crowd's word always carries it, high: the 40% rule never drops it, and it comes right after tonight's plans (yours or a friend's), ahead of the rest, since the app shows a card's first one to three. A tagged place gets it only when nothing else is left to say. When the first pick has no reason but one of the next two does, that one moves up; on a vibe chip, a tagged place counts as having one (D-039). No scores leave the server.
 6. **Response**: picks with venue, hours, distance and walk, reasons, friends involved, and the viewer's state; plus `availableVibes` (chips with at least 3 places within 2.5 km tonight).
