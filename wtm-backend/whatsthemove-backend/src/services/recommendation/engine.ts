@@ -9,7 +9,8 @@
 import { randomUUID } from 'crypto';
 import { Prisma, RatingValue } from '@prisma/client';
 import prisma from '../../utils/prisma.util';
-import { boundingBox, distanceMeters, LatLng, walkMinutes } from '../../utils/geo.util';
+import { boundingBox, distanceMeters, LatLng } from '../../utils/geo.util';
+import { howFar } from '../../utils/water.util';
 import { hoursStatus, HoursStatus } from '../../utils/hours.util';
 import { categoryLabel, isValidCategory, VIBE_KEYS, VenueCategory } from '../../constants/taste';
 import { RecommendationMode, SEARCH, SIMILAR, SOCIAL, TASTE, VIBE_FILTER } from '../../constants/recommendation';
@@ -17,6 +18,7 @@ import { getViewerGraph, ViewerGraph } from '../social-graph.service';
 import { tasteAffinity, TasteVector, userTasteVector, venueFeatureKeys, venueTasteVector, WeightedVenue } from './taste';
 import { CandidateSignals, crowdReason, FriendSignal, hoursFit, netPeople, nightContext, NightPhase, openThisEvening, promoteTopReason, pruneCommonReasons, Reason, scoreCandidate, ScoringContext, ViewerVenueState } from './scoring';
 import { diversify } from './diversify';
+import { boroughAround } from '../venue-view.service';
 
 // ---------------------------------------------------------------------------
 // Public types (the API response shape)
@@ -122,6 +124,7 @@ const venueSelect = {
   longitude: true,
   weeklyHours: true,
   dataQuality: true,
+  borough: true,
 } as const;
 
 type CandidateVenue = Prisma.VenueGetPayload<{ select: typeof venueSelect }>;
@@ -205,6 +208,9 @@ export async function recommend(input: RecommendInput): Promise<{
     }
   }
   const candidateIds = candidates.map((v) => v.id);
+  // Which side of the water walks start on (B-50): a chosen area's borough,
+  // or the one most places around the anchor are in.
+  const side = input.anchor ? input.area?.borough ?? (await boroughAround(input.anchor)) : null;
 
   // 2. The viewer and their graph.
   const [viewer, graph] = await Promise.all([
@@ -360,6 +366,7 @@ export async function recommend(input: RecommendInput): Promise<{
   const scored: Array<{
     venue: CandidateVenue;
     distanceM: number | null;
+    walk: number | null;
     hours: ReturnType<typeof hoursStatus>;
     score: number;
     reasons: Reason[];
@@ -381,10 +388,14 @@ export async function recommend(input: RecommendInput): Promise<{
     const category: VenueCategory = isValidCategory(v.category) ? v.category : 'bar';
     const a = agg.get(v.id)!;
     const venueTaste = venueTasteVector(category, v.features, a.fanVibes, a.fans.size);
-    const distanceM = input.anchor ? distanceMeters(input.anchor, { lat: v.latitude, lng: v.longitude }) : null;
+    // On foot: over a bridge where a river's in the way, with no walk where
+    // none gets there (B-50).
+    const far = input.anchor ? howFar(input.anchor, side, { lat: v.latitude, lng: v.longitude }, v.borough) : null;
+    const distanceM = far?.meters ?? null;
+    const noWalk = far !== null && far.walkMinutes === null;
     const hours = hoursStatus(v.weeklyHours, at);
     const opensThisEvening = night.phase === 'ahead' ? openThisEvening(v.weeklyHours, at) : null;
-    if (vibeCounts && distanceM !== null && distanceM <= VIBE_FILTER.CHIP_RADIUS_M && !hoursFit(ctx, hours, opensThisEvening).excluded) {
+    if (vibeCounts && distanceM !== null && !noWalk && distanceM <= VIBE_FILTER.CHIP_RADIUS_M && !hoursFit(ctx, hours, opensThisEvening).excluded) {
       for (const key of VIBE_KEYS) if ((venueTaste[key] ?? 0) >= VIBE_FILTER.MIN_EVIDENCE) vibeCounts.set(key, (vibeCounts.get(key) ?? 0) + 1);
     }
     // A vibe chip ("Wine bars") keeps places with real evidence of that vibe,
@@ -421,6 +432,7 @@ export async function recommend(input: RecommendInput): Promise<{
       features: v.features,
       venueTaste,
       distanceM: distanceM ?? 0,
+      noWalk,
       dataQuality: v.dataQuality,
       hours,
       openThisEvening: opensThisEvening,
@@ -448,6 +460,7 @@ export async function recommend(input: RecommendInput): Promise<{
     scored.push({
       venue: v,
       distanceM,
+      walk: far?.walkMinutes ?? null,
       hours,
       score: result.score,
       reasons: result.reasons,
@@ -497,7 +510,7 @@ export async function recommend(input: RecommendInput): Promise<{
       longitude: r.venue.longitude,
     },
     distanceMeters: r.distanceM === null ? null : Math.round(r.distanceM),
-    walkMinutes: r.distanceM === null ? null : walkMinutes(r.distanceM),
+    walkMinutes: r.walk,
     hours: r.hours,
     reasons: r.reasons.map(({ kind, text, vibe }) => (vibe ? { kind, text, vibe } : { kind, text })),
     social: {

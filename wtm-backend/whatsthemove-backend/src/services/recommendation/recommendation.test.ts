@@ -232,6 +232,18 @@ test("reach: a friend's love across town doesn't beat a match around the corner"
   assert.ok(planned.score > across.score);
 });
 
+test('reach: no walk across the water, no pick tonight, unless the night is decided (B-50)', () => {
+  // Staten Island from Bay Ridge: as the crow flies it's close.
+  const across = candidate({ distanceM: 2000, noWalk: true });
+  assert.equal(scoreCandidate(ctx(), across).excluded, true);
+  assert.equal(scoreCandidate(ctx(), candidate({ distanceM: 2000 })).excluded, false);
+  const going = { ...across.signals, friends: [friend('going', 'Sam', 0.5, 0)] };
+  assert.equal(scoreCandidate(ctx(), { ...across, signals: going }).excluded, false);
+  assert.equal(scoreCandidate(ctx(), { ...across, viewer: { saved: false, rating: null, planned: true } }).excluded, false);
+  // Exploring isn't about tonight.
+  assert.equal(scoreCandidate(ctx({ mode: 'explore' }), across).excluded, false);
+});
+
 test('score: your own meh buries a place', () => {
   const a = scoreCandidate(ctx(), candidate());
   const b = scoreCandidate(ctx(), candidate({ viewer: { saved: false, rating: 'meh', planned: false } }));

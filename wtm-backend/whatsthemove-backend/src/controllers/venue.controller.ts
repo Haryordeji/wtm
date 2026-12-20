@@ -5,12 +5,12 @@ import { Request, Response } from 'express';
 import { RatingValue } from '@prisma/client';
 import prisma, { lockPerson } from '../utils/prisma.util';
 import { bodyString, fail, handler, isUuid, paramId, queryString, requestLocation, requireUserId } from '../utils/http.util';
-import { distanceMeters, walkMinutes } from '../utils/geo.util';
+import { howFar } from '../utils/water.util';
 import { hoursStatus } from '../utils/hours.util';
 import { DISMISS_REASONS, isValidVenueTag, REPORT_KINDS, TAG_MIN_PEOPLE, VENUE_TAGS } from '../constants/taste';
 import { recommend } from '../services/recommendation/engine';
 import { getBlockedIds } from '../services/social-graph.service';
-import { venueSummary, venueSummarySelect, weeklySchedule } from '../services/venue-view.service';
+import { boroughAround, venueSummary, venueSummarySelect, weeklySchedule } from '../services/venue-view.service';
 import { logEvent } from './event.controller';
 import { openTonight } from '../services/recommendation/scoring';
 
@@ -31,25 +31,29 @@ export const searchVenues = handler('Search venues', async (req: Request, res: R
   const anchor = anchorFrom(req);
   // Matched literally: "%" and "_" would be wildcards in the ILIKE behind "contains".
   const term = q.replace(/[\\%_]/g, '\\$&');
-  const rows = await prisma.venue.findMany({
-    where: { active: true, name: { contains: term, mode: 'insensitive' } },
-    select: venueSummarySelect,
-    take: 60,
-  });
+  const [rows, side] = await Promise.all([
+    prisma.venue.findMany({
+      where: { active: true, name: { contains: term, mode: 'insensitive' } },
+      select: { ...venueSummarySelect, borough: true },
+      take: 60,
+    }),
+    anchor ? boroughAround(anchor) : null,
+  ]);
   const now = new Date();
   const ranked = rows
     .map((v) => {
-      const d = anchor ? distanceMeters(anchor, { lat: v.latitude, lng: v.longitude }) : null;
+      // On foot, as lists count it: over a bridge where a river's in the way (B-50).
+      const far = anchor ? howFar(anchor, side, { lat: v.latitude, lng: v.longitude }, v.borough) : null;
       const starts = v.name.toLowerCase().startsWith(q.toLowerCase()) ? 0 : 1;
-      return { v, d, starts };
+      return { v, far, starts };
     })
-    .sort((a, b) => a.starts - b.starts || (a.d ?? 0) - (b.d ?? 0) || a.v.name.localeCompare(b.v.name))
+    .sort((a, b) => a.starts - b.starts || (a.far?.meters ?? 0) - (b.far?.meters ?? 0) || a.v.name.localeCompare(b.v.name))
     .slice(0, 25);
   res.json({
-    venues: ranked.map(({ v, d }) => ({
+    venues: ranked.map(({ v, far }) => ({
       venue: venueSummary(v),
-      distanceMeters: d === null ? null : Math.round(d),
-      walkMinutes: d === null ? null : walkMinutes(d),
+      distanceMeters: far === null ? null : Math.round(far.meters),
+      walkMinutes: far?.walkMinutes ?? null,
       hours: hoursStatus(v.weeklyHours, now),
     })),
   });

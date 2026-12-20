@@ -31,7 +31,7 @@ export function boundingBox(center: LatLng, radiusM: number) {
 
 // Straight-line distance understates walking on a street grid; 1.3 is a common
 // Manhattan detour factor (assumption). 80 m/min is an ordinary walking pace.
-const DETOUR_FACTOR = 1.3;
+export const DETOUR_FACTOR = 1.3;
 const WALK_M_PER_MIN = 80;
 
 export const walkMinutes = (meters: number): number =>

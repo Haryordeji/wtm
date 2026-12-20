@@ -69,7 +69,11 @@ export interface CandidateInput {
   // The venue's own features from its data (not category-implied, not fans').
   features: string[];
   venueTaste: TasteVector;
+  // On foot, over a bridge where a river's in the way (B-50).
   distanceM: number;
+  // Across water no walk gets to: Staten Island from the rest of the city,
+  // the Bronx from Brooklyn (`utils/water.util`).
+  noWalk?: boolean;
   dataQuality: number;
   hours: HoursStatus;
   // Open at some point between 4pm and 4am; needed when the phase is 'ahead'.
@@ -356,9 +360,11 @@ export function scoreCandidate(ctx: ScoringContext, c: CandidateInput): Scored {
   score *= factor;
 
   // Tonight is a place you can get to, unless the night is already decided:
-  // a friend going there, or your own plan.
+  // a friend going there, or your own plan. One no walk reaches isn't a pick
+  // tonight at all (B-50).
   const decided = c.viewer.planned || c.signals.friends.some((f) => f.kind === 'going');
   if (ctx.mode === 'tonight' && !decided) score *= reachFactor(c.distanceM);
+  const unreachable = ctx.mode === 'tonight' && !decided && c.noWalk === true;
 
   // The viewer's own history.
   if (c.viewer.saved) score += ADJUST.OWN_SAVED_BONUS;
@@ -401,5 +407,5 @@ export function scoreCandidate(ctx: ScoringContext, c: CandidateInput): Scored {
   if (context) reasons.push(context);
   reasons.sort((a, b) => b.strength - a.strength);
 
-  return { score, components, reasons, excluded };
+  return { score, components, reasons, excluded: excluded || unreachable };
 }

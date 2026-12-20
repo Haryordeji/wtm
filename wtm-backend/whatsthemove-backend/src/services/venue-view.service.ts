@@ -4,6 +4,8 @@
 import prisma from '../utils/prisma.util';
 import { categoryLabel } from '../constants/taste';
 import { formatClock, isWeeklyHours } from '../utils/hours.util';
+import { boundingBox, LatLng } from '../utils/geo.util';
+import { boroughAt, SIDE_RADIUS_M } from '../utils/water.util';
 
 export const venueSummarySelect = {
   id: true,
@@ -148,6 +150,17 @@ export async function getAreas(): Promise<Area[]> {
 
 // Every area slug from a request (recommendations ?area=, a group pick's
 // area) resolves here, against the same list /meta returns.
+// The borough a point is in, from the venues around it: which side of the
+// water a walk from there starts on (B-50). Null where no venue is near.
+export async function boroughAround(point: LatLng): Promise<string | null> {
+  const box = boundingBox(point, SIDE_RADIUS_M);
+  const venues = await prisma.venue.findMany({
+    where: { active: true, latitude: { gte: box.minLat, lte: box.maxLat }, longitude: { gte: box.minLng, lte: box.maxLng } },
+    select: { latitude: true, longitude: true, borough: true },
+  });
+  return boroughAt(point, venues);
+}
+
 export async function findArea(slug: string): Promise<Area | null> {
   return (await getAreas()).find((a) => a.slug === slug) ?? null;
 }
