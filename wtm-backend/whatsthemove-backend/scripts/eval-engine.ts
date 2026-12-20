@@ -50,7 +50,9 @@ const TIMES: Array<[string, string]> = [
 const PERSONAL = /^(friends_|own_|similar|circle|taste)/;
 const personal = (r: { kind: string }) => PERSONAL.test(r.kind);
 const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}%` : '-');
-const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : 0);
+// "-" where there's nothing to measure (a list with no walks), not 0.
+const median = (xs: number[]) => (xs.length ? String([...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]) : '-');
+const max = (xs: number[]) => (xs.length ? String(Math.max(...xs)) : '-');
 
 async function row(userId: string, label: string, at: Date, vibe: string | null = null) {
   const { items } = await recommend({ userId, mode: 'tonight', anchor: ANCHOR, vibe, limit: 10, at });
@@ -64,7 +66,7 @@ async function row(userId: string, label: string, at: Date, vibe: string | null 
     pct(count((i) => i.reasons.some((r) => r.kind.startsWith('friends_'))), n).padStart(8),
     pct(count((i) => i.hours.state !== 'unknown'), n).padStart(6),
     // Places no walk reaches (kept because the night is decided) aren't near.
-    String(median(items.flatMap((i) => (i.walkMinutes === null ? [] : [i.walkMinutes])))).padStart(5),
+    median(items.flatMap((i) => (i.walkMinutes === null ? [] : [i.walkMinutes]))).padStart(5),
     String(new Set(items.map((i) => i.venue.category)).size).padStart(6),
   ].join(' ');
 }
@@ -89,7 +91,7 @@ async function areaRows(userId: string, at: Date) {
         String(n).padStart(3),
         pct(venues.filter((v) => v.borough === area.borough).length, n).padStart(8),
         pct(venues.filter((v) => v.neighborhood === area.name.split(',')[0]).length, n).padStart(7),
-        (median(items.map((i) => i.distanceMeters ?? 0)) / 1000).toFixed(1).padStart(5),
+        (items.length ? (Number(median(items.map((i) => i.distanceMeters ?? 0))) / 1000).toFixed(1) : '-').padStart(5),
       ].join(' ')
     );
   }
@@ -112,7 +114,7 @@ async function groupRows(memberIds: string[], at: Date) {
   const farthest = rows.map((r) => r.walks[r.walks.length - 1] ?? 0);
   const over = rows.filter((r) => (r.walks[r.walks.length - 1] ?? 0) > 15).sort((a, b) => b.walks[b.walks.length - 1] - a.walks[a.walks.length - 1]);
   const lines = [
-    `${rows.length} areas; farthest option: median ${median(farthest)} min, max ${Math.max(...farthest)} min; over 15 min in ${over.length}; under 3 options in ${rows.filter((r) => r.walks.length < 3).length}; taste reason on ${pct(tasteReasons, options)}`,
+    `${rows.length} areas; farthest option: median ${median(farthest)} min, max ${max(farthest)} min; over 15 min in ${over.length}; under 3 options in ${rows.filter((r) => r.walks.length < 3).length}; taste reason on ${pct(tasteReasons, options)}`,
     ['area'.padEnd(28), 'walks (min)'].join(' '),
     ...over.map((r) => [r.name.padEnd(28), r.walks.join(', ')].join(' ')),
   ];
@@ -139,7 +141,7 @@ async function topRows(userId: string, at: Date) {
     const walks = rows.flatMap((r) => (r.walk === null ? [] : [r.walk]));
     const far = rows.filter((r) => minutes(r) > 20 && !r.plan).sort((a, b) => minutes(b) - minutes(a));
     const noWalk = rows.filter((r) => r.walk === null).length;
-    lines.push(`${label}: #1 a median ${median(walks)} min walk, max ${Math.max(...walks)}${noWalk ? `, no walk in ${noWalk}` : ''}; past 20 min with no plan there in ${far.length} of ${rows.length}`);
+    lines.push(`${label}: #1 a median ${median(walks)} min walk, max ${max(walks)}${noWalk ? `, no walk in ${noWalk}` : ''}; past 20 min with no plan there in ${far.length} of ${rows.length}`);
     for (const r of far) lines.push(`  ${r.name.padEnd(26)} ${r.walk === null ? 'no walk' : `${r.walk} min`}`);
   }
   return lines;
