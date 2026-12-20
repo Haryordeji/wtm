@@ -20,9 +20,9 @@ extension Venue {
         item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: walk ? MKLaunchOptionsDirectionsModeWalking : MKLaunchOptionsDirectionsModeDefault])
     }
 
-    /// A 25-minute walk as the API counts one: a straight line times 1.3,
-    /// at 80 meters a minute (`geo.util.ts`).
-    static let walkableMeters = 25.0 * 80 / 1.3
+    /// Up to what a card calls a 25-minute walk: a straight line times 1.3,
+    /// at 80 meters a minute, rounded (`geo.util.ts`).
+    static let walkableMeters = 25.5 * 80 / 1.3
 
     /// The place on Apple Maps' own map, for a look around before deciding.
     func openInMaps() {
