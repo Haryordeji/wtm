@@ -154,8 +154,12 @@ struct TonightView: View {
                     if covered { try? await Task.sleep(for: .milliseconds(600)) }
                 }
                 await loadCheckIns()
-                // The reminder's own place: Friday's and Saturday's can both be open.
-                let reminded = checkIns.first { $0.venue.id == CheckInRequests.shared.venueId } ?? checkIns.first
+                // The reminder's own place: Friday's and Saturday's can both be
+                // open. One rated since opens nothing: another night's question
+                // isn't what was tapped, and was counted as the reminder's (QA
+                // fifteenth pass). Debug launches name no place.
+                let wanted = CheckInRequests.shared.venueId
+                let reminded = wanted == nil ? checkIns.first : checkIns.first { $0.venue.id == wanted }
                 if requested { remindedVenueId = reminded?.venue.id }
                 if requested, mapShown, let reminded { openCheckIn(reminded) }
                 #if DEBUG

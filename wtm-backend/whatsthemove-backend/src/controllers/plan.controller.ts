@@ -136,32 +136,43 @@ export const leavePlan = handler('Leave plan', async (req: Request, res: Respons
   res.status(204).end();
 });
 
-// Plans and joins from last night that the person hasn't rated yet: the
-// next-day "How was it?" prompt. Only the most recent night.
+// Plans and joins from last night whose place the person hasn't rated since
+// making the plan (or joining it): the next-day "How was it?" prompt. A
+// rating from before is about another visit. It was "any rating in the last
+// 36 hours", so a place rated that afternoon wasn't asked about, while the
+// quality report counted the night as unanswered (QA fifteenth pass, B-51).
 export const getCheckIns = handler('Get check-ins', async (req: Request, res: Response) => {
   const userId = requireUserId(req);
   const now = new Date();
   const since = new Date(now.getTime() - 36 * 3600_000);
   const [own, joined] = await Promise.all([
-    prisma.plan.findMany({ where: { userId, expiresAt: { lte: now, gt: since } }, select: { venue: { select: venueSummarySelect }, expiresAt: true } }),
+    prisma.plan.findMany({ where: { userId, expiresAt: { lte: now, gt: since } }, select: { venue: { select: venueSummarySelect }, expiresAt: true, createdAt: true } }),
     prisma.planJoin.findMany({
       where: { userId, plan: { expiresAt: { lte: now, gt: since } } },
-      select: { plan: { select: { venue: { select: venueSummarySelect }, expiresAt: true } } },
+      select: { createdAt: true, plan: { select: { venue: { select: venueSummarySelect }, expiresAt: true } } },
     }),
   ]);
   // Newest night first: the bar asks about it first, and a place planned on
   // two nights is asked about once, for the later one.
-  const candidates = [...own, ...joined.map((j) => j.plan)].sort((a, b) => b.expiresAt.getTime() - a.expiresAt.getTime());
+  const candidates = [
+    ...own.map((p) => ({ venue: p.venue, expiresAt: p.expiresAt, plannedAt: p.createdAt })),
+    ...joined.map((j) => ({ venue: j.plan.venue, expiresAt: j.plan.expiresAt, plannedAt: j.createdAt })),
+  ].sort((a, b) => b.expiresAt.getTime() - a.expiresAt.getTime());
   const venueIds = Array.from(new Set(candidates.map((c) => c.venue.id)));
   const rated = await prisma.rating.findMany({
-    where: { userId, venueId: { in: venueIds }, updatedAt: { gt: since } },
-    select: { venueId: true },
+    where: { userId, venueId: { in: venueIds } },
+    select: { venueId: true, updatedAt: true },
   });
-  const done = new Set(rated.map((r) => r.venueId));
+  const ratedAt = new Map(rated.map((r) => [r.venueId, r.updatedAt]));
   const seen = new Set<string>();
   res.json({
     checkIns: candidates
-      .filter((c) => !done.has(c.venue.id) && !seen.has(c.venue.id) && seen.add(c.venue.id))
+      .filter((c) => {
+        if (seen.has(c.venue.id)) return false;
+        seen.add(c.venue.id);
+        const at = ratedAt.get(c.venue.id);
+        return !at || at <= c.plannedAt;
+      })
       .map((c) => ({ venue: venueSummary(c.venue), night: c.expiresAt })),
   });
 });

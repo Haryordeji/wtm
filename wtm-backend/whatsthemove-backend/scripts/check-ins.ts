@@ -32,8 +32,9 @@ export function weekOf(endedAt: Date): string {
 
 // Nights whose 36 hours are still running are counted apart, as `open`. A
 // rating answers a night when it was made after the plan and within 36 hours
-// of the night's end. Ratings keep only their first and latest times, so one
-// changed again after that, having been made before the plan, is missed.
+// of the night's end, which is also when GET /check-ins stops asking.
+// Ratings keep only their first and latest times, so one changed again after
+// that, having been made before the plan, is missed.
 export function tallyCheckIns(nights: Night[], ratings: RatingRow[], events: RateEvent[], now: Date): { weeks: Week[]; open: number } {
   const rated = new Map(ratings.map((r) => [`${r.userId} ${r.venueId}`, r]));
   const weeks = new Map<string, Week>();
