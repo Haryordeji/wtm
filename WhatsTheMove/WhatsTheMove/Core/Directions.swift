@@ -11,12 +11,20 @@ import MapKit
 extension Venue {
     /// Walking where it's a walk from where you are, else the way you set
     /// Maps to go: a friend's plan across the river isn't a walk (UX
-    /// twelfth pass). Unknown, Maps decides.
-    func openDirections(from here: CLLocation?) {
+    /// twelfth pass). The server's walk where the screen has one, since it
+    /// knows the water (D-044): a distance with no walk is across it, where
+    /// a straight line under 1.6 km read as a walk. Else that straight line.
+    /// Unknown, Maps decides.
+    func openDirections(from here: CLLocation?, walkMinutes: Int? = nil, distanceMeters: Int? = nil) {
         let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
         item.name = name
-        let away = here?.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
-        let walk = away.map { $0 <= Self.walkableMeters } ?? false
+        let walk: Bool
+        if distanceMeters != nil {
+            walk = (walkMinutes ?? .max) <= 25
+        } else {
+            let away = here?.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
+            walk = away.map { $0 <= Self.walkableMeters } ?? false
+        }
         item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: walk ? MKLaunchOptionsDirectionsModeWalking : MKLaunchOptionsDirectionsModeDefault])
     }
 
