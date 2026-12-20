@@ -62,6 +62,9 @@ struct TonightMap<Notice: View>: View {
     /// The bar over the cards changed the map's height: follow the selected
     /// pick again once the map has settled (`follow`).
     @State private var refollow = false
+    /// A pick was hidden on a short map: once Undo's bar has landed, frame
+    /// every pick again instead (`follow` leaves a short map alone).
+    @State private var refitAll = false
     /// A new list was just framed: its first selection mustn't be followed
     /// from the old list's view.
     @State private var reframed = false
@@ -126,12 +129,21 @@ struct TonightMap<Notice: View>: View {
         .onMapCameraChange(frequency: .onEnd) { _ in
             countOutOfView(proxy)
             declutter(selected: selection) { proxy.convert($0, to: .local) }
-            // After Undo's bar came or went: the pick selected after a hide
+            // After Undo's bar came: the pick selected after a hide
             // was followed before the map lost the bar's height, and could
             // end up on the Maps logo (UX thirteenth pass).
             if refollow, let id = selection, let pick = shown.first(where: { $0.id == id }) {
                 refollow = false
-                follow(pick, proxy: proxy)
+                // A short map frames every pick again in what the bar leaves:
+                // there they all fit by design, and one under Undo's bar
+                // brought "Show all" over the new selection on an iPhone SE
+                // (UX fourteenth pass).
+                if refitAll {
+                    refitAll = false
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { frameAll(selected: id) }
+                } else {
+                    follow(pick, proxy: proxy)
+                }
             }
         }
         // The open map: the size excludes what the controls and cards cover,
@@ -156,7 +168,11 @@ struct TonightMap<Notice: View>: View {
                     .overlay(alignment: .top) {
                         VStack(spacing: 0) { notice }
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                if height != noticeHeight, mapSize.width > 0 { refollow = true }
+                                // Only as it comes: more room hides no pin, and
+                                // following as it went pulled back a map you'd
+                                // panned away (QA fourteenth pass).
+                                if height > noticeHeight, mapSize.width > 0 { refollow = true }
+                                if height < noticeHeight { refitAll = false }
                                 holdContent(height - noticeHeight, proxy)
                                 noticeHeight = height
                             }
@@ -197,6 +213,7 @@ struct TonightMap<Notice: View>: View {
             // one, the pick that moves into its place is selected, not #1.
             if new.count == old.count - 1, removed.count == 1, added.isEmpty {
                 hiddenId = removed.first
+                refitAll = !isRoomy
                 // Hold the view as it is: Undo's bar pads the map's bottom, and
                 // MapKit would refit a framed rect into what's left.
                 if let camera = live.camera { position = .camera(camera) }
@@ -214,6 +231,7 @@ struct TonightMap<Notice: View>: View {
             // so its card and pin show where it went back.
             if new.count == old.count + 1, removed.isEmpty, let back = added.first, added.count == 1, back == hiddenId {
                 hiddenId = nil
+                refitAll = false
                 selection = back
                 countOutOfView(proxy)
                 declutter(selected: selection) { proxy.convert($0, to: .local) }
@@ -249,13 +267,51 @@ struct TonightMap<Notice: View>: View {
         // Only on a roomy map: a shorter one (any iPhone SE, or a bar and
         // large text) shows them all, so nothing covers the selected pin
         // (QA twelfth pass: 145 points tall on an SE with a bar).
-        guard isRoomy, near.count >= 3, near.count < shown.count else {
+        guard isRoomy else {
             frameAll(selected: id)
             return
         }
-        var points = near.map { (point: MKMapPoint($0.venue.coordinate), rise: $0.id == id ? PinRoom.selectedBalloon : PinRoom.balloon) }
-        if let here { points.append((MKMapPoint(here), PinRoom.dot)) }
-        place(framing(points, least: leastWidth, top: PinRoom.top), leftOut: shown.count - near.count, selected: id)
+        func rect(_ picks: [Pick], least: Double) -> MKMapRect {
+            var points = picks.map { (point: MKMapPoint($0.venue.coordinate), rise: $0.id == id ? PinRoom.selectedBalloon : PinRoom.balloon) }
+            if let here { points.append((MKMapPoint(here), PinRoom.dot)) }
+            return framing(points, least: least, top: picks.count < shown.count || showsUser ? PinRoom.top : PinRoom.bare)
+        }
+        var framed = near.count >= 3 ? near : shown
+        var best = rect(framed, least: leastWidth)
+        // Your dot clear of the selected balloon, which MapKit draws over
+        // it: with #1 a few minutes' walk south of you, the first view hid
+        // where you are (UX fourteenth pass). Zooming in parts them, so the
+        // farthest picks go behind "Show all" until it clears, keeping three,
+        // and the map may come closer than its usual kilometer, to 750 m
+        // (the West Village cleared at 990). Where even that doesn't (a pick
+        // about three minutes due south), the pin is about where you are
+        // anyway. Not on a short map: "Show all" would cover the selected pin
+        // there (B-52).
+        if showsUser, let here, let pin = shown.first(where: { $0.id == id })?.venue.coordinate, covers(best, pin: pin, dot: here) {
+            var fewer = framed.sorted { ($0.walkMinutes ?? .max) < ($1.walkMinutes ?? .max) }
+            while fewer.count > 3, let farthest = fewer.lastIndex(where: { $0.id != id }) {
+                fewer.remove(at: farthest)
+                let tighter = rect(fewer, least: leastWidth * 0.75)
+                if !covers(tighter, pin: pin, dot: here) {
+                    (framed, best) = (fewer, tighter)
+                    break
+                }
+            }
+        }
+        place(best, leftOut: shown.count - framed.count, selected: id)
+    }
+
+    /// Whether the selected pin's balloon would hide your dot with the map
+    /// showing `rect`: the dot's center within 10 points of the balloon's
+    /// round head (68 across, its center 48 above the pin's point), or on
+    /// its stem.
+    private func covers(_ rect: MKMapRect, pin: CLLocationCoordinate2D, dot: CLLocationCoordinate2D) -> Bool {
+        guard mapSize.width > 0 else { return false }
+        let scale = rect.width / mapSize.width
+        let p = MKMapPoint(pin), d = MKMapPoint(dot)
+        let dx = (d.x - p.x) / scale, dy = (d.y - p.y) / scale
+        let head = PinRoom.selectedWidth / 2
+        return hypot(dx, dy + 14 + head) < head + 10 || (abs(dx) < 12 && dy > -16 && dy < 8)
     }
 
     /// Every pick, the selected one with room for its big balloon and the
@@ -357,7 +413,9 @@ struct TonightMap<Notice: View>: View {
         // at its place. A search with no such limit carried two discs about
         // 100 points east, past your location (UX thirteenth pass).
         let r = PinRoom.ring / 2
-        var blocks = obstacles
+        // The controls with 8 points around them: a disc just beside "Show
+        // all 10" read as its badge (UX fourteenth pass).
+        var blocks = controls(in: open).map { $0.insetBy(dx: -8, dy: -8) } + (youBox.map { [$0] } ?? [])
         for pin in kept {
             blocks.append(pin.rect)
             let c = PinRoom.clear
@@ -366,23 +424,25 @@ struct TonightMap<Notice: View>: View {
         var moved: [String: CGSize] = [:], drawn: [CGRect] = []
         for pick in crowded {
             let home = CGRect(x: pick.point.x - r, y: pick.point.y - r, width: 2 * r, height: 2 * r)
-            let reachable = PinRoom.offsets.filter { way in
+            func reachable(_ way: CGSize, acrossYou: Bool) -> Bool {
                 let at = home.offsetBy(dx: way.width, dy: way.height)
                 guard open.contains(at), !blocks.contains(where: { $0.intersects(at) }) else { return false }
-                // Not across your location: no step of the way through its
+                // Not across your location: no part of the way through its
                 // dot. A place under the dot moves off it the nearest way,
                 // or every way would start inside it and the disc would stay
                 // on the dot (QA thirteenth pass).
-                guard let youBox, way != .zero, !youBox.contains(pick.point) else { return true }
-                return !(1...8).contains { step in
-                    youBox.contains(CGPoint(x: pick.point.x + way.width * Double(step) / 8, y: pick.point.y + way.height * Double(step) / 8))
-                }
+                guard !acrossYou, let youBox, way != .zero, !youBox.contains(pick.point) else { return true }
+                return !passes(from: pick.point, by: way, over: youBox)
             }
-            let free = reachable.first { way in !drawn.contains { $0.insetBy(dx: -2, dy: -2).intersects(home.offsetBy(dx: way.width, dy: way.height)) } }
-            let beside = reachable.first { way in
-                drawn.allSatisfy { hypot($0.midX - pick.point.x - way.width, $0.midY - pick.point.y - way.height) >= PinRoom.overlap }
+            func spot(_ ways: [CGSize], acrossYou: Bool = false) -> CGSize? {
+                let clear = ways.filter { reachable($0, acrossYou: acrossYou) }
+                return clear.first { way in !drawn.contains { $0.insetBy(dx: -2, dy: -2).intersects(home.offsetBy(dx: way.width, dy: way.height)) } }
+                    ?? clear.first { way in drawn.allSatisfy { hypot($0.midX - pick.point.x - way.width, $0.midY - pick.point.y - way.height) >= PinRoom.overlap } }
             }
-            let found = free ?? beside ?? .zero
+            // Farther, then across your location, only where nothing nearer
+            // will do: left at its place, a disc sat under the selected
+            // balloon, out of sight, on an iPhone SE (QA fourteenth pass).
+            let found = spot(PinRoom.offsets) ?? spot(PinRoom.farther) ?? spot(PinRoom.offsets + PinRoom.farther, acrossYou: true) ?? .zero
             let placed = home.offsetBy(dx: found.width, dy: found.height)
             if found != .zero { moved[pick.id] = found }
             drawn.append(placed)
@@ -401,6 +461,24 @@ struct TonightMap<Notice: View>: View {
         if moved != shifts { shifts = moved }
         if off != offMap { offMap = off }
         if fits != nameFits { nameFits = fits }
+    }
+
+    /// Whether a disc moving straight from `start` by `way` passes over
+    /// `box` anywhere on the way: exact, where eight samples along it missed
+    /// a corner (QA fourteenth pass).
+    private func passes(from start: CGPoint, by way: CGSize, over box: CGRect) -> Bool {
+        var enters = 0.0, leaves = 1.0
+        for (p, q) in [(-way.width, start.x - box.minX), (way.width, box.maxX - start.x), (-way.height, start.y - box.minY), (way.height, box.maxY - start.y)] {
+            if p == 0 {
+                if q < 0 { return false }
+            } else if p < 0 {
+                enters = max(enters, q / p)
+            } else {
+                leaves = min(leaves, q / p)
+            }
+            if enters > leaves { return false }
+        }
+        return true
     }
 
     /// Undo's bar pads the map's bottom as it comes and goes, which keeps the
@@ -441,11 +519,6 @@ struct TonightMap<Notice: View>: View {
         }.count
     }
 
-    /// The part of the map to show so every point's balloon fits in the open
-    /// map below the top's controls, whatever the zoom, and never closer
-    /// than `least` (map points) across. MapKit fits a `.rect` to the open
-    /// map: the rect returned is all of it at the chosen scale, so it lands
-    /// as computed.
     /// What's drawn over the open map: the Maps logo and legal link at the
     /// bottom left, "Show all" centered at the top while it shows, and the
     /// location button at the top right.
@@ -461,6 +534,11 @@ struct TonightMap<Notice: View>: View {
     /// the map leaves it short.
     private var topRoom: Double { leftOut > 0 || showsUser ? PinRoom.top : PinRoom.bare }
 
+    /// The part of the map to show so every point's balloon fits in the open
+    /// map below the top's controls, whatever the zoom, and never closer
+    /// than `least` (map points) across. MapKit fits a `.rect` to the open
+    /// map: the rect returned is all of it at the chosen scale, so it lands
+    /// as computed.
     private func framing(_ points: [(point: MKMapPoint, rise: Double)], least: Double, top: Double) -> MKMapRect {
         let box = points.reduce(MKMapRect.null) { $0.union(MKMapRect(origin: $1.point, size: MKMapSize(width: 0, height: 0))) }
         let width = mapSize.width, height = mapSize.height
@@ -475,6 +553,12 @@ struct TonightMap<Notice: View>: View {
         // controls), then the controls' (pins there turn into discs). It
         // framed ten picks a kilometer apart 4 km across on an iPhone SE
         // with a bar (QA twelfth pass).
+        // Across, each point keeps its own room at the sides: the selected
+        // balloon is 68 wide, and with the others' 36 it touched the screen's
+        // edge (UX thirteenth pass). Taken before a short map gives up its
+        // height, or it was 2 points from the edge there (QA fourteenth
+        // pass).
+        let sides = points.map { $0.rise >= PinRoom.selectedBalloon ? PinRoom.selectedWidth / 2 + 8 : PinRoom.side }
         var top = top, points = points
         let spread = { height - PinRoom.bottom - top - (points.map(\.rise).max() ?? 0) }
         if spread() < PinRoom.spread { points = points.map { ($0.point, min($0.rise, PinRoom.balloon)) } }
@@ -484,11 +568,7 @@ struct TonightMap<Notice: View>: View {
         // bottom's, never under 40 points, or all the map has above the
         // bottom's room where that's less (65 points tall in all on an SE at
         // large accessibility sizes with a bar: one pick landed above it).
-        // Across, each point keeps its own room at the sides: the selected
-        // balloon is 68 wide, and with the others' 36 it touched the screen's
-        // edge (UX thirteenth pass).
         let leastRoom = min(40, max(1, height - PinRoom.bottom))
-        let sides = points.map { $0.rise >= PinRoom.selectedBalloon ? PinRoom.selectedWidth / 2 + 8 : PinRoom.side }
         var scale = least / width
         for (i, p) in points.enumerated() {
             for (j, q) in points.enumerated() where p.point.x > q.point.x {
@@ -547,6 +627,23 @@ struct TonightMap<Notice: View>: View {
         let open = CGRect(origin: .zero, size: mapSize)
         // Not yet placed (the map is mid-change): don't guess.
         guard let point = proxy.convert(pick.venue.coordinate, to: .local) else { return }
+        // Off the map (past an edge, or under the cards), not just under a
+        // control: zoom out to it with what's in view, and you if you are,
+        // so a far pick shows how far it is. Panning parked a 37-minute pick
+        // in a corner, with you and most picks out of view (UX fourteenth
+        // pass).
+        if !open.contains(point) {
+            func inView(_ coordinate: CLLocationCoordinate2D) -> Bool {
+                proxy.convert(coordinate, to: .local).map(open.contains) ?? false
+            }
+            var points = shown.filter { $0.id != pick.id && inView($0.venue.coordinate) }.map { (point: MKMapPoint($0.venue.coordinate), rise: PinRoom.balloon) }
+            points.append((MKMapPoint(pick.venue.coordinate), PinRoom.selectedBalloon))
+            if showsUser, let here, inView(here) { points.append((MKMapPoint(here), PinRoom.dot)) }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) {
+                position = .rect(framing(points, least: widthNow(proxy, open: open), top: topRoom))
+            }
+            return
+        }
         let margin = 8.0, gap = 4.0, lowest = open.maxY - PinRoom.bottom
         let controls = controls(in: open), roomy = isRoomy
         func balloon(_ at: CGPoint) -> CGRect {
@@ -567,7 +664,10 @@ struct TonightMap<Notice: View>: View {
         if roomy {
             xs += [margin - shape.minX, open.maxX - margin - shape.maxX]
             ys += [-shape.minY]
-            for control in controls where control.intersects(shape) {
+            // Every control showing, not only those over the balloon now: a
+            // move clear of one could end under another, and the least move
+            // was missed (QA fourteenth pass).
+            for control in controls {
                 xs += [control.minX - gap - shape.maxX, control.maxX + gap - shape.minX]
                 ys += [control.maxY + gap - shape.minY, control.minY - gap - point.y]
             }
@@ -582,15 +682,8 @@ struct TonightMap<Notice: View>: View {
         guard let move, abs(move.width) <= open.width / 2, abs(move.height) <= open.height / 2 else {
             let from = MKMapPoint(camera.centerCoordinate), to = MKMapPoint(pick.venue.coordinate)
             // Out, never in: at least as wide as the view now.
-            var now = 0.0
-            if let left = proxy.convert(CGPoint(x: 0, y: open.midY), from: .local),
-               let right = proxy.convert(CGPoint(x: open.maxX, y: open.midY), from: .local) {
-                // Across the screen, which on a turned map isn't west to east.
-                let l = MKMapPoint(left), r = MKMapPoint(right)
-                now = hypot(r.x - l.x, r.y - l.y)
-            }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) {
-                position = .rect(framing([(from, 0), (to, PinRoom.selectedBalloon)], least: now, top: topRoom))
+                position = .rect(framing([(from, 0), (to, PinRoom.selectedBalloon)], least: widthNow(proxy, open: open), top: topRoom))
             }
             return
         }
@@ -604,6 +697,15 @@ struct TonightMap<Notice: View>: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
             position = .camera(MapCamera(centerCoordinate: center, distance: camera.distance, heading: camera.heading, pitch: camera.pitch))
         }
+    }
+
+    /// How wide the map shows now, in map points across the screen, which on
+    /// a turned map isn't west to east.
+    private func widthNow(_ proxy: MapProxy, open: CGRect) -> Double {
+        guard let left = proxy.convert(CGPoint(x: 0, y: open.midY), from: .local),
+              let right = proxy.convert(CGPoint(x: open.maxX, y: open.midY), from: .local) else { return 0 }
+        let l = MKMapPoint(left), r = MKMapPoint(right)
+        return hypot(r.x - l.x, r.y - l.y)
     }
 
     #if DEBUG
@@ -725,9 +827,13 @@ private enum PinRoom {
 
     /// Ways a disc can move, nearest first: rings 4 points apart out to
     /// `reach`, about 8 points between tries on a ring, level ones first.
-    static let offsets: [CGSize] = {
-        var all: [CGSize] = [.zero]
-        for ring in stride(from: 4.0, through: reach, by: 4.0) {
+    static let offsets: [CGSize] = [.zero] + rings(from: 4, through: reach)
+    /// Out to twice that, for a disc with nowhere nearer.
+    static let farther = rings(from: reach + 4, through: 2 * reach)
+
+    private static func rings(from first: Double, through last: Double) -> [CGSize] {
+        var all: [CGSize] = []
+        for ring in stride(from: first, through: last, by: 4.0) {
             let count = max(8, Int((2 * .pi * ring / 8).rounded()))
             let around = (0..<count).map { k -> CGSize in
                 let angle = Double(k) / Double(count) * 2 * .pi
@@ -736,5 +842,5 @@ private enum PinRoom {
             all += around.sorted { abs($0.height) < abs($1.height) }
         }
         return all
-    }()
+    }
 }
