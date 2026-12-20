@@ -89,11 +89,12 @@ struct TonightView: View {
         NavigationStack(path: $path) {
             Group {
                 if showingMap, let response, !response.items.isEmpty {
-                    TonightMap(picks: response.items, listKey: loadedKey ?? "", requestId: response.requestId, ranks: servedRanks, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location", anchor: response.anchor.coordinate) { pick in
+                    TonightMap(picks: response.items, listKey: loadedKey ?? "", requestId: response.requestId, ranks: servedRanks, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location", anchor: response.anchor.coordinate, undoShowing: hidden != nil) { pick in
                         path.append(pick.venue)
                     } notice: {
+                        // With a bar on top, Undo takes its place (`mapNotices`).
                         // Over a map, text stops growing where the map's other text does (D-033).
-                        undoBar(overMap: true).dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                        if mapBars.isEmpty { undoBar(.overCards).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
                     }
                     .safeAreaInset(edge: .top) { mapHeader }
                 } else if mapShown {
@@ -108,7 +109,7 @@ struct TonightView: View {
             // Undo after hiding a place from its page. The map shows it just
             // above its cards instead.
             .safeAreaInset(edge: .bottom) {
-                if !mapShown { undoBar(overMap: false) }
+                if !mapShown { undoBar(.screenBottom) }
             }
             .animation(reduceMotion ? nil : .spring(duration: 0.3), value: hidden?.venue.id)
             .navigationTitle("Tonight")
@@ -457,7 +458,15 @@ struct TonightView: View {
     /// ones), "How was it?" and your plan (which first depends on the time of
     /// day), why the picks aren't from where you are, and the evening-ahead
     /// note that explains "Opens at 5pm". The list shows them all.
+    @ViewBuilder
     private var mapNotices: some View {
+        // Undo takes the bar's place while it shows: one bar over the map.
+        // Stacked, the two left an iPhone SE at accessibility sizes no map,
+        // which then zoomed out to the continent (UX sixteenth pass). With no
+        // bar on top it floats above the cards.
+        if hidden != nil, !mapBars.isEmpty {
+            undoBar(.mapTop)
+        } else {
         ForEach(mapBars.prefix(1), id: \.self) { bar in
             switch bar {
             case .refresh:
@@ -499,26 +508,37 @@ struct TonightView: View {
                 }
             }
         }
+        }
     }
+
+    /// Where Undo shows: at the bottom over the list, and over the map in
+    /// the place of the bar on top, or above the cards where there's none.
+    private enum UndoPlace { case screenBottom, overCards, mapTop }
 
     /// "Hidden X · Undo", floating above the tab bar: you come back from the
     /// venue page wherever you'd scrolled, so the top of the list may be
     /// off screen. Over the map it floats above the cards, in one row and at
-    /// their margins. Gone after 10 seconds (30 with VoiceOver).
+    /// their margins, or takes the place of the bar on top. Gone after 10
+    /// seconds (30 with VoiceOver).
     @ViewBuilder
-    private func undoBar(overMap: Bool) -> some View {
+    private func undoBar(_ at: UndoPlace) -> some View {
         if let hidden {
             let text = undoFailed ? "Couldn't bring back \(hidden.venue.name)." : "Hidden \(hidden.venue.name)"
+            let floating = at != .mapTop
             // One row over the map, so it doesn't take more of it (D-042).
-            NoticeBar(systemImage: undoFailed ? "exclamationmark.triangle" : "eye.slash", text: text, shortText: undoFailed ? "Couldn't bring it back" : "Hidden", actionTitle: undoFailed ? "Try again" : "Undo", prominent: true, oneRow: overMap) { undoHide(hidden) }
+            NoticeBar(systemImage: undoFailed ? "exclamationmark.triangle" : "eye.slash", text: text, shortText: undoFailed ? "Couldn't bring it back" : "Hidden", actionTitle: undoFailed ? "Try again" : "Undo", prominent: true, oneRow: at != .screenBottom) { undoHide(hidden) }
                 // An edge, so it reads as floating over the cards in dark mode too.
-                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Color(.separator), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
-                .padding(.horizontal, overMap ? Space.xl : Space.l)
-                .padding(.bottom, Space.s)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Color(.separator), lineWidth: floating ? 0.5 : 0))
+                .shadow(color: .black.opacity(floating ? 0.15 : 0), radius: 12, y: 4)
+                .padding(.horizontal, at == .overCards ? Space.xl : at == .screenBottom ? Space.l : 0)
+                .padding(.bottom, floating ? Space.s : 0)
+                .transition(floating ? .move(edge: .bottom).combined(with: .opacity) : .opacity)
                 .task(id: hidden.venue.id) {
-                    let place = overMap ? "just above the cards" : "at the bottom of the screen"
+                    let place = switch at {
+                    case .screenBottom: "at the bottom of the screen"
+                    case .overCards: "just above the cards"
+                    case .mapTop: "at the top of the map"
+                    }
                     AccessibilityNotification.Announcement(undoFailed ? "\(text) Try again is \(place)." : "\(text). Undo is \(place).").post()
                     // Cancelled means the bar was rebuilt (list to map, say), not
                     // that time ran out: leave it for the new bar's own timer.
