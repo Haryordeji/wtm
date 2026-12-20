@@ -47,6 +47,10 @@ struct TonightView: View {
     @State private var debugVenueId: String?
     /// The place just hidden from the list, for Undo.
     @State private var hidden: HiddenPick?
+    /// Picks out of the map's view, for "Show all" in the area row, and a
+    /// count of its taps for the map to act on (`TonightMap`).
+    @State private var mapOutOfView = 0
+    @State private var showAllRequest = 0
     #if DEBUG
     @State private var debugHid = false
     @State private var debugApplied = false
@@ -89,7 +93,7 @@ struct TonightView: View {
         NavigationStack(path: $path) {
             Group {
                 if showingMap, let response, !response.items.isEmpty {
-                    TonightMap(picks: response.items, listKey: loadedKey ?? "", requestId: response.requestId, ranks: servedRanks, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location", anchor: response.anchor.coordinate, undoShowing: hidden != nil) { pick in
+                    TonightMap(picks: response.items, listKey: loadedKey ?? "", requestId: response.requestId, ranks: servedRanks, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location", anchor: response.anchor.coordinate, outOfView: $mapOutOfView, showAllRequest: showAllRequest) { pick in
                         path.append(pick.venue)
                     } notice: {
                         // With a bar on top, Undo takes its place (`mapNotices`).
@@ -111,7 +115,12 @@ struct TonightView: View {
             .safeAreaInset(edge: .bottom) {
                 if !mapShown { undoBar(.screenBottom) }
             }
-            .animation(reduceMotion ? nil : .spring(duration: 0.3), value: hidden?.venue.id)
+            // Not over the map: Undo in a bar's place changes the header's
+            // height, and animated, that left MapKit's camera reading a
+            // different height from the map's own, so the view zoomed out
+            // 1.6 times while Undo showed and in again after (QA seventeenth
+            // pass; an iPhone 17 Pro at AX1, the zoom measured with a probe).
+            .animation(reduceMotion || mapShown ? nil : .spring(duration: 0.3), value: hidden?.venue.id)
             .navigationTitle("Tonight")
             .navigationBarTitleDisplayMode(showingMap ? .inline : .automatic)
             .toolbar { toolbar }
@@ -310,6 +319,30 @@ struct TonightView: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
+    /// The map's "Show all", at the end of the area row while picks are out
+    /// of the map's view: on the map it covered the selected balloon on a
+    /// small phone, and without it there a short map's numbers with gaps
+    /// read as missing picks (UX seventeenth pass). Here it takes none of
+    /// the map's height. Only the symbol where the row is tight.
+    private var showAll: some View {
+        let count = min(response?.items.count ?? 0, 10)
+        return Button {
+            showAllRequest += 1
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                Label("Show all \(count)", systemImage: "arrow.up.left.and.arrow.down.right")
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.tint)
+            .lineLimit(1)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.rect)
+        }
+        .accessibilityLabel("Show all \(count)")
+        .accessibilityHint(mapOutOfView == 1 ? "Zooms the map out to the one out of view" : "Zooms the map out to the \(mapOutOfView) out of view")
+    }
+
     /// Where the map waits for its first picks: the area chosen, or where
     /// you are (none until the first fix), or the East Village.
     private var loadingCenter: CLLocationCoordinate2D? {
@@ -327,26 +360,29 @@ struct TonightView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: Space.m) {
-            Button {
-                showingAreaPicker = true
-            } label: {
-                HStack(spacing: Space.xs) {
-                    Image(systemName: areaSlug.isEmpty && !usedFallbackArea ? "location.fill" : "mappin.and.ellipse")
-                        .imageScale(.small)
-                    Text(anchorLabel)
-                        .font(.headline)
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.bold))
+            HStack(spacing: Space.s) {
+                Button {
+                    showingAreaPicker = true
+                } label: {
+                    HStack(spacing: Space.xs) {
+                        Image(systemName: areaSlug.isEmpty && !usedFallbackArea ? "location.fill" : "mappin.and.ellipse")
+                            .imageScale(.small)
+                        Text(anchorLabel)
+                            .font(.headline)
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.bold))
+                    }
+                    .foregroundStyle(.tint)
+                    .frame(minHeight: 44)
                 }
-                .foregroundStyle(.tint)
-                .frame(minHeight: 44)
-            }
-            .accessibilityLabel("Area: \(anchorLabel)")
-            .accessibilityHint("Choose where to look")
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .trailing) {
+                .accessibilityLabel("Area: \(anchorLabel)")
+                .accessibilityHint("Choose where to look")
+                .layoutPriority(1)
+                Spacer(minLength: 0)
                 if showsUpdating, response != nil {
                     ProgressView().accessibilityLabel("Updating picks")
+                } else if mapShown, mapOutOfView > 0 {
+                    showAll
                 }
             }
 
