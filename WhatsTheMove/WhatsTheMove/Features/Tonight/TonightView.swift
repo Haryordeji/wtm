@@ -51,6 +51,9 @@ struct TonightView: View {
     /// count of its taps for the map to act on (`TonightMap`).
     @State private var mapOutOfView = 0
     @State private var showAllRequest = 0
+    /// The map is a sliver (an iPhone SE at accessibility sizes with a bar
+    /// over it): the area row offers the list (`showList`).
+    @State private var mapIsSliver = false
     #if DEBUG
     @State private var debugHid = false
     @State private var debugApplied = false
@@ -93,7 +96,7 @@ struct TonightView: View {
         NavigationStack(path: $path) {
             Group {
                 if showingMap, let response, !response.items.isEmpty {
-                    TonightMap(picks: response.items, listKey: loadedKey ?? "", requestId: response.requestId, ranks: servedRanks, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location", anchor: response.anchor.coordinate, outOfView: $mapOutOfView, showAllRequest: showAllRequest) { pick in
+                    TonightMap(picks: response.items, listKey: loadedKey ?? "", requestId: response.requestId, ranks: servedRanks, showsUser: areaSlug.isEmpty && !usedFallbackArea, showsWalk: response.anchor.kind == "location", anchor: response.anchor.coordinate, outOfView: $mapOutOfView, sliver: $mapIsSliver, showAllRequest: showAllRequest) { pick in
                         path.append(pick.venue)
                     } notice: {
                         // With a bar on top, Undo takes its place (`mapNotices`).
@@ -355,9 +358,33 @@ struct TonightView: View {
             Spacer(minLength: 0)
             if showsUpdating, response != nil {
                 ProgressView().accessibilityLabel("Updating picks")
+            } else if mapShown, mapIsSliver {
+                showList.fixedSize()
             } else if mapShown, mapOutOfView > 0 {
                 showAll(form).fixedSize()
             }
+        }
+    }
+
+    /// On a sliver of map, the list, where "Show all" would be: the map has
+    /// room for a kilometer around the selected pick and little else, and
+    /// nothing pointed to the list (UX nineteenth pass; B-52). The toolbar's
+    /// button does the same, as a symbol.
+    private var showList: some View {
+        Button {
+            withAnimation { showingMap = false }
+        } label: {
+            Text("Show list")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tint)
+                .lineLimit(1)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+        }
+        .accessibilityHint("The map is small at this text size")
+        // Held, it shows large, as "Show all" does.
+        .accessibilityShowsLargeContentViewer {
+            Label("Show list", systemImage: "list.bullet")
         }
     }
 
@@ -388,6 +415,8 @@ struct TonightView: View {
             .contentShape(.rect)
         }
         .accessibilityLabel("Show all \(count)")
+        // Voice Control: the words it shows, too.
+        .accessibilityInputLabels(["Show all", "Show all \(count)"])
         .accessibilityHint(mapOutOfView == 1 ? "Zooms the map out to the one out of view" : "Zooms the map out to the \(mapOutOfView) out of view")
         // Held, it shows large: the text over the map stops growing at AX1.
         .accessibilityShowsLargeContentViewer {
