@@ -15,6 +15,9 @@ struct CheckInCard: View {
     let checkIn: CheckIn
     /// On a card of its own in the list; bare in the sheet, which is its card.
     var framed = true
+    /// Where it's rated, so `npm run quality` can count check-ins by surface
+    /// (B-51): the list's card, the map's sheet, or after a reminder tap.
+    var surface = "tonight"
     let done: () -> Void
 
     @State private var rating: Rating?
@@ -150,9 +153,7 @@ struct CheckInCard: View {
     private func rate(_ value: Rating) {
         Task {
             do {
-                // Where it was rated, so check-ins can be counted by surface: the
-                // list's card, or the map's sheet. "lists" is the You tab's.
-                try await APIClient.shared.send("PUT", "venues/\(checkIn.venue.id)/rating", body: ["value": value.rawValue, "surface": framed ? "tonight" : "map"])
+                try await APIClient.shared.send("PUT", "venues/\(checkIn.venue.id)/rating", body: ["value": value.rawValue, "surface": surface])
                 rating = value
                 // Once the thanks is on screen: VoiceOver can't move to it before.
                 Task {
@@ -193,12 +194,13 @@ struct CheckInCard: View {
 /// card sits on it.
 struct CheckInSheet: View {
     let checkIn: CheckIn
+    var surface = "map"
     let done: () -> Void
     @State private var height: CGFloat = 240
 
     var body: some View {
         ScrollView {
-            CheckInCard(checkIn: checkIn, framed: false, done: done)
+            CheckInCard(checkIn: checkIn, framed: false, surface: surface, done: done)
                 .padding(.horizontal, Space.xl)
                 .padding(.top, Space.xl)
                 .padding(.bottom, Space.l)

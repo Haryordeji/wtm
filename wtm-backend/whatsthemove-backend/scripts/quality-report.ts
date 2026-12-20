@@ -19,9 +19,16 @@
 // which were on screen). Lists keep reasons by rank, not places (D-031), so
 // an action counts by the rank it carries; actions without one (older app
 // builds, or not from a list) are left out.
+//
+// Last, the next-day check-ins by week (B-51): nights that ended, per person
+// who planned or joined, the share whose place got a rating within 36 hours,
+// and where each came from (the map's sheet, the list's card, after a
+// reminder tap, the place's page). Plans go 30 days after their night, so
+// longer windows undercount.
 
 import 'dotenv/config';
 import prisma from '../src/utils/prisma.util';
+import { tallyCheckIns, WHERE } from './check-ins';
 
 const days = Number(process.argv[2] ?? 28);
 const ACTIONS = ['open', 'save', 'plan', 'dismiss'] as const;
@@ -33,6 +40,11 @@ const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}%` : '-'
 async function main() {
   if (!Number.isFinite(days) || days <= 0) throw new Error('Days must be a positive number');
   const since = new Date(Date.now() - days * 86_400_000);
+  await listsReport(since);
+  await checkInReport(since);
+}
+
+async function listsReport(since: Date) {
   const lists = await prisma.servedList.findMany({
     where: { createdAt: { gte: since } },
     select: { id: true, mode: true, phase: true, items: true },
@@ -109,6 +121,42 @@ async function main() {
   for (const [kind, n] of [...reasonShown].sort((a, b) => b[1] - a[1])) {
     console.log([kind.padEnd(26), String(n).padStart(6), pct(reasonActed.get(kind) ?? 0, n).padStart(7)].join(' '));
   }
+}
+
+async function checkInReport(since: Date) {
+  const now = new Date();
+  const ended = { expiresAt: { gte: since, lte: now } };
+  const [plans, joins] = await Promise.all([
+    prisma.plan.findMany({ where: ended, select: { userId: true, venueId: true, createdAt: true, expiresAt: true } }),
+    prisma.planJoin.findMany({ where: { plan: ended }, select: { userId: true, createdAt: true, plan: { select: { venueId: true, expiresAt: true } } } }),
+  ]);
+  const nights = [
+    ...plans.map((p) => ({ userId: p.userId, venueId: p.venueId, plannedAt: p.createdAt, endedAt: p.expiresAt })),
+    ...joins.map((j) => ({ userId: j.userId, venueId: j.plan.venueId, plannedAt: j.createdAt, endedAt: j.plan.expiresAt })),
+  ];
+  console.log('\nCheck-ins: nights that ended, per person who planned or joined, and ratings of the place within 36 hours');
+  if (!nights.length) {
+    console.log('No plans ended in that time.');
+    return;
+  }
+  const people = Array.from(new Set(nights.map((n) => n.userId)));
+  const [ratings, events] = await Promise.all([
+    prisma.rating.findMany({
+      where: { userId: { in: people }, venueId: { in: Array.from(new Set(nights.map((n) => n.venueId))) } },
+      select: { userId: true, venueId: true, createdAt: true, updatedAt: true },
+    }),
+    // From two days earlier: a plan can be made, and rated, before its night ends in the window.
+    prisma.event.findMany({
+      where: { type: 'rate', userId: { in: people }, createdAt: { gte: new Date(since.getTime() - 2 * 86_400_000) } },
+      select: { userId: true, surface: true, createdAt: true },
+    }),
+  ]);
+  const { weeks, open } = tallyCheckIns(nights, ratings, events, now);
+  console.log(['week of'.padEnd(10), 'ended', 'rated', ...WHERE].join('  '));
+  for (const w of weeks) {
+    console.log([w.week.padEnd(10), String(w.ended).padStart(5), pct(w.rated, w.ended).padStart(5), ...WHERE.map((k) => String(w.where[k]).padStart(k.length))].join('  '));
+  }
+  if (open) console.log(open === 1 ? '1 more night is still inside its 36 hours.' : `${open} more nights are still inside their 36 hours.`);
 }
 
 main()

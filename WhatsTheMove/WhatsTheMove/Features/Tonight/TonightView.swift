@@ -39,7 +39,10 @@ struct TonightView: View {
     @State private var showingGroupVote = false
     @State private var checkIns: [CheckIn] = []
     /// "How was it?" from the map: the card, in a sheet.
-    @State private var ratingCheckIn: CheckIn?
+    @State private var ratingCheckIn: OpenCheckIn?
+    /// The place the last check-in reminder tapped was about: rated before
+    /// the app goes to the background, it counts as the reminder's (B-51).
+    @State private var remindedVenueId: String?
     @State private var path = NavigationPath()
     @State private var debugVenueId: String?
     /// The place just hidden from the list, for Undo.
@@ -152,16 +155,17 @@ struct TonightView: View {
                 }
                 await loadCheckIns()
                 // The reminder's own place: Friday's and Saturday's can both be open.
-                if requested, mapShown {
-                    ratingCheckIn = checkIns.first { $0.venue.id == CheckInRequests.shared.venueId } ?? checkIns.first
-                }
+                let reminded = checkIns.first { $0.venue.id == CheckInRequests.shared.venueId } ?? checkIns.first
+                if requested { remindedVenueId = reminded?.venue.id }
+                if requested, mapShown, let reminded { openCheckIn(reminded) }
                 #if DEBUG
-                if DebugLaunch.sheet == "checkIn" { ratingCheckIn = checkIns.first }
+                if DebugLaunch.sheet == "checkIn", let first = checkIns.first { openCheckIn(first) }
                 #endif
             }
             .task(id: session.changeCounter) { await loadPlan() }
             // Coming back to the app later in the night: show tonight as it is now.
             .onChange(of: scenePhase) { _, phase in
+                if phase == .background { remindedVenueId = nil }
                 guard phase == .active, let loadedAt, Date().timeIntervalSince(loadedAt) > 15 * 60 || !hoursHold else { return }
                 Task {
                     await load()
@@ -182,6 +186,12 @@ struct TonightView: View {
                 if DebugLaunch.showsMap || DebugLaunch.tab != nil { showingMap = DebugLaunch.showsMap }
                 showingGroupVote = DebugLaunch.sheet == "groupVote"
                 showingAreaPicker = DebugLaunch.sheet == "area"
+                if DebugLaunch.reminderTap {
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        CheckInRequests.shared.bump(venueId: nil)
+                    }
+                }
                 if DebugLaunch.roundTrip {
                     Task {
                         try? await Task.sleep(for: .seconds(4))
@@ -208,9 +218,9 @@ struct TonightView: View {
             .onChange(of: mapShown) { _, shown in
                 if !shown { ratingCheckIn = nil }
             }
-            .sheet(item: $ratingCheckIn, onDismiss: { Task { await loadCheckIns() } }) { checkIn in
-                CheckInSheet(checkIn: checkIn) {
-                    checkIns.removeAll { $0.id == checkIn.id }
+            .sheet(item: $ratingCheckIn, onDismiss: { Task { await loadCheckIns() } }) { open in
+                CheckInSheet(checkIn: open.checkIn, surface: open.surface) {
+                    checkIns.removeAll { $0.id == open.checkIn.id }
                     ratingCheckIn = nil
                 }
             }
@@ -263,7 +273,7 @@ struct TonightView: View {
                     PlanBanner(plan: myPlan) { path.append(myPlan.venue) }
                 }
                 ForEach(checkIns) { checkIn in
-                    CheckInCard(checkIn: checkIn) {
+                    CheckInCard(checkIn: checkIn, surface: checkIn.venue.id == remindedVenueId ? "reminder" : "tonight") {
                         withAnimation { checkIns.removeAll { $0.id == checkIn.id } }
                     }
                 }
@@ -450,8 +460,8 @@ struct TonightView: View {
                 }
             case .checkIn:
                 if let checkIn = checkIns.first {
-                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", place: checkIn.venue.name, shortText: "How was \(checkIn.venue.name)?", actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", oneRow: true, textAction: { ratingCheckIn = checkIn }, textHint: "Opens the check-in") {
-                        ratingCheckIn = checkIn
+                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", place: checkIn.venue.name, shortText: "How was \(checkIn.venue.name)?", actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", oneRow: true, textAction: { openCheckIn(checkIn) }, textHint: "Opens the check-in") {
+                        openCheckIn(checkIn)
                     }
                 }
             case .plan:
@@ -719,6 +729,20 @@ struct TonightView: View {
         if let result: CheckInsResponse = try? await APIClient.shared.get("check-ins") {
             checkIns = result.checkIns.filter { !SkippedCheckIns.contains($0) }
         }
+    }
+
+    /// A check-in in the sheet over the map, and where its rating counts.
+    private struct OpenCheckIn: Identifiable {
+        let checkIn: CheckIn
+        let surface: String
+        var id: String { checkIn.id }
+    }
+
+    /// The surface goes in the sheet's item: the sheet builds its content
+    /// from the view as last drawn, and the map draws nothing that reads
+    /// `remindedVenueId`, so a reminder tap made just before was missed (B-51).
+    private func openCheckIn(_ checkIn: CheckIn) {
+        ratingCheckIn = OpenCheckIn(checkIn: checkIn, surface: checkIn.venue.id == remindedVenueId ? "reminder" : "map")
     }
 
     private func update(venueId: String, _ change: (inout Pick) -> Void) {

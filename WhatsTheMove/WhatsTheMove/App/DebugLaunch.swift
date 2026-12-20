@@ -51,6 +51,9 @@ enum DebugLaunch {
     static var roundTrip: Bool { defaults.bool(forKey: "wtmRoundTrip") }
     /// Tonight hides its first pick (or the map's -wtmMapPick) two seconds in, with Undo (nothing is sent).
     static var showsHidden: Bool { defaults.bool(forKey: "wtmHidden") }
+    /// Tonight acts as if a check-in reminder, about its first check-in, was
+    /// tapped two seconds in.
+    static var reminderTap: Bool { defaults.bool(forKey: "wtmReminder") }
     /// Signed out: "signUp" or "signIn" opens that screen.
     static var welcomeRoute: String? { defaults.string(forKey: "wtmWelcome") }
     /// Onboarding: "location" or "favorites" starts at that step.

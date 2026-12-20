@@ -192,7 +192,8 @@ export const REASONS = {
 
 export const EVENTS = {
   TYPES: ['impression', 'open', 'save', 'unsave', 'rate', 'dismiss', 'plan', 'join', 'share', 'directions'] as const,
-  SURFACES: ['tonight', 'map', 'explore', 'friends', 'venue', 'search', 'profile', 'onboarding', 'lists', 'group'] as const,
+  // "reminder": a check-in rated after its reminder was tapped (B-51).
+  SURFACES: ['tonight', 'map', 'explore', 'friends', 'venue', 'search', 'profile', 'onboarding', 'lists', 'group', 'reminder'] as const,
   MAX_BATCH: 100,
   RETENTION_DAYS: 90,
 };
