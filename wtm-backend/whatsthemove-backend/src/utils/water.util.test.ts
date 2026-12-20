@@ -85,12 +85,25 @@ test('the same borough, Brooklyn and Queens, or an unknown side: the straight li
 test('how far a place is: the way over the bridge and its walk, or as the crow flies and no walk', () => {
   const bridge = howFar(dumbo, 'Brooklyn', nurseBettie, 'Manhattan');
   assert.equal(bridge.meters, onFootMeters(dumbo, 'Brooklyn', nurseBettie, 'Manhattan'));
-  assert.equal(bridge.walkMinutes, walkMinutes(bridge.meters));
+  assert.equal(bridge.walkMinutes, walkMinutes(Math.round(bridge.meters)));
   assert.deepEqual(howFar(bayRidge, 'Brooklyn', stGeorge, 'Staten Island'), { meters: distanceMeters(bayRidge, stGeorge), walkMinutes: null });
-  assert.deepEqual(howFar(dumbo, 'Brooklyn', greenpoint, 'Brooklyn'), { meters: distanceMeters(dumbo, greenpoint), walkMinutes: walkMinutes(distanceMeters(dumbo, greenpoint)) });
+  const land = distanceMeters(dumbo, greenpoint);
+  assert.deepEqual(howFar(dumbo, 'Brooklyn', greenpoint, 'Brooklyn'), { meters: land, walkMinutes: walkMinutes(Math.round(land)) });
 });
 
-test('a point is in the borough whose outline it is in', () => {
+test('a walk is the walk of the distance as shown, rounded to the meter', () => {
+  // 1,999.6 m shows as 2,000 m: a 33-minute walk, not the 32 of the unrounded meters.
+  assert.equal(walkMinutes(1999.6), 32);
+  assert.equal(walkMinutes(2000), 33);
+  for (let k = 0; k < 200; k++) {
+    const to = { lat: 40.7 + ((k * 37) % 100) / 2000, lng: -73.99 + ((k * 61) % 100) / 2000 };
+    const far = howFar(dumbo, 'Brooklyn', to, k % 2 ? 'Manhattan' : 'Brooklyn');
+    assert.equal(far.walkMinutes, walkMinutes(Math.round(far.meters)));
+  }
+});
+
+test('a point is in the borough whose land it is on, or the nearest within 150 m', () => {
+  // Points as the app sends them, rounded to 3 decimals.
   const sides: Array<[string, { lat: number; lng: number }, string | null]> = [
     ['East Village', { lat: 40.7265, lng: -73.9815 }, 'Manhattan'],
     ['Grand Street by the FDR', { lat: 40.713, lng: -73.978 }, 'Manhattan'],
@@ -103,6 +116,21 @@ test('a point is in the borough whose outline it is in', () => {
     ['Clifton, Staten Island', { lat: 40.618, lng: -74.07 }, 'Staten Island'],
     ['Hoboken', { lat: 40.745, lng: -74.03 }, null],
     ['Exchange Place, Jersey City', { lat: 40.716, lng: -74.033 }, null],
+    ['Upper New York Bay', { lat: 40.66, lng: -74.05 }, null],
+    // On the shores, where Manhattan's legal line runs (the QA review of 107a66d).
+    ['Empire Stores, Dumbo', { lat: 40.704, lng: -73.995 }, 'Brooklyn'],
+    ['Pier 2, Brooklyn Bridge Park', { lat: 40.7, lng: -73.999 }, 'Brooklyn'],
+    ['Domino Park, Williamsburg', { lat: 40.715, lng: -73.969 }, 'Brooklyn'],
+    ['North 6th Street pier, Williamsburg', { lat: 40.721, lng: -73.965 }, 'Brooklyn'],
+    ['Hunters Point South Park', { lat: 40.742, lng: -73.962 }, 'Queens'],
+    ['Hallets Point, Astoria', { lat: 40.776, lng: -73.937 }, 'Queens'],
+    ['Roberto Clemente State Park', { lat: 40.855, lng: -73.921 }, 'Bronx'],
+    ['Harlem River Drive at 155th Street', { lat: 40.83, lng: -73.935 }, 'Manhattan'],
+    ['The Battery', { lat: 40.703, lng: -74.017 }, 'Manhattan'],
+    // Filed with the side you'd walk from.
+    ['Roosevelt Island, whose walkway goes to Astoria', { lat: 40.762, lng: -73.95 }, 'Queens'],
+    ['Marble Hill, on the mainland', { lat: 40.876, lng: -73.91 }, 'Bronx'],
+    ['Randalls Island', { lat: 40.792, lng: -73.925 }, 'Manhattan'],
   ];
   for (const [name, point, borough] of sides) assert.equal(boroughAt(point), borough, name);
 });
@@ -116,4 +144,8 @@ test('far from any place, a walk across the water still goes over a bridge, or i
   const grandStreet = { lat: 40.713, lng: -73.978 };
   const deuxChats = { lat: 40.7109, lng: -73.9677 };
   assert.ok(howFar(grandStreet, boroughAt(grandStreet), deuxChats, 'Brooklyn').walkMinutes! >= 40);
+  // From Dumbo's waterfront, the Lower East Side is over the Manhattan Bridge, not 12 minutes away.
+  const empireStores = { lat: 40.704, lng: -73.995 };
+  const jeremys = { lat: 40.7077, lng: -74.0021 }; // South Street
+  assert.ok(howFar(empireStores, boroughAt(empireStores), jeremys, 'Manhattan').walkMinutes! >= 25);
 });

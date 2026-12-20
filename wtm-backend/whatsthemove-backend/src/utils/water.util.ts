@@ -11,11 +11,11 @@
 // ferry two Bay Ridge bars across the Narrows said 74 and 94 minutes.
 //
 // Every venue has a borough, from its postcode or city
-// (`prisma/build-venue-data.ts`), and a point takes the borough whose outline
-// it's in. A side of the water is a borough, except that Brooklyn and Queens
-// share Long Island: a walk between them is a straight line, and each can use
-// the other's bridges. A walk between two sides goes over the best walkable
-// crossing between them.
+// (`prisma/build-venue-data.ts`), and a point takes the borough whose land
+// it's on (`boroughAt`). A side of the water is a borough, except that
+// Brooklyn and Queens share Long Island: a walk between them is a straight
+// line, and each can use the other's bridges. A walk between two sides goes
+// over the best walkable crossing between them.
 //
 // Distances here are in the app's straight-line terms, the ones
 // `walkMinutes` turns into time on the streets: a walk over a bridge is the
@@ -108,16 +108,61 @@ function inRing(point: LatLng, ring: number[][]): boolean {
   return inside;
 }
 
-// The borough a point is in, by its outline (`constants/borough-outlines`).
-// Null outside the city (New Jersey, Westchester), where walks stay straight
-// lines. Venues around a point said this at first, but most of Staten Island,
-// south Brooklyn by the Narrows and the Bronx by the Harlem River have none
-// within 800 m, or only across the water (the QA and architecture reviews).
-export function boroughAt(point: LatLng): string | null {
-  for (const [borough, polygons] of Object.entries(BOROUGH_OUTLINES)) {
-    if (polygons.some(([outer, ...holes]) => inRing(point, outer) && !holes.some((hole) => inRing(point, hole)))) return borough;
+// How far a point is from a ring's edge, in meters (flat at city scale).
+function metersToRing(point: LatLng, ring: number[][]): number {
+  const kx = 111320 * Math.cos((point.lat * Math.PI) / 180);
+  const ky = 110540;
+  let best = Infinity;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const ax = (ring[j][0] - point.lng) * kx;
+    const ay = (ring[j][1] - point.lat) * ky;
+    const dx = (ring[i][0] - point.lng) * kx - ax;
+    const dy = (ring[i][1] - point.lat) * ky - ay;
+    const t = dx === 0 && dy === 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy)));
+    best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
   }
-  return null;
+  return best;
+}
+
+// A point off the shore by up to this much is on the nearest land: a pier
+// under 1,000 m², a bank where the outline is simplified (by up to 20 m), or
+// the app's rounding to 3 decimals, which moves a point up to about 70 m.
+const SHORE_REACH_M = 150;
+
+const LAND = Object.entries(BOROUGH_OUTLINES).flatMap(([borough, polygons]) =>
+  polygons.map(([outer, ...holes]) => ({
+    borough,
+    outer,
+    holes,
+    // [west, south, east, north]
+    box: outer.reduce((b, [lng, lat]) => [Math.min(b[0], lng), Math.min(b[1], lat), Math.max(b[2], lng), Math.max(b[3], lat)], [Infinity, Infinity, -Infinity, -Infinity]),
+  }))
+);
+
+// The borough whose land a point is on (`constants/borough-outlines`), or the
+// one with land nearest it within 150 m. Null elsewhere: outside the city
+// (New Jersey, Westchester) and out on the water, where walks stay straight
+// lines. Land, not legal lines: Manhattan's run along the Brooklyn, Queens and
+// Bronx shores, so from Dumbo's waterfront the Lower East Side read as a
+// 12-minute walk (the QA review of 107a66d). Before that, venues around a
+// point said which side it was on, but most of Staten Island has none within
+// 800 m (the QA and architecture reviews of d85bd32).
+export function boroughAt(point: LatLng): string | null {
+  const inBox = (box: number[], pad: number) => point.lng >= box[0] - pad && point.lat >= box[1] - pad && point.lng <= box[2] + pad && point.lat <= box[3] + pad;
+  for (const land of LAND) {
+    if (inBox(land.box, 0) && inRing(point, land.outer) && !land.holes.some((hole) => inRing(point, hole))) return land.borough;
+  }
+  // 150 m is under 0.002 degrees of latitude or longitude here.
+  let nearest: string | null = null;
+  let best = SHORE_REACH_M;
+  for (const land of LAND) {
+    if (!inBox(land.box, 0.002)) continue;
+    for (const ring of [land.outer, ...land.holes]) {
+      const d = metersToRing(point, ring);
+      if (d <= best) [best, nearest] = [d, land.borough];
+    }
+  }
+  return nearest;
 }
 
 // How far a place is, as the app shows it: the distance along the way and the
