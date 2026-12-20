@@ -90,20 +90,30 @@ test('how far a place is: the way over the bridge and its walk, or as the crow f
   assert.deepEqual(howFar(dumbo, 'Brooklyn', greenpoint, 'Brooklyn'), { meters: distanceMeters(dumbo, greenpoint), walkMinutes: walkMinutes(distanceMeters(dumbo, greenpoint)) });
 });
 
-test('a point is in the borough most of the venues around it are in', () => {
-  // About 11 m per 0.0001 degree of latitude.
-  const venue = (dLat: number, borough: string | null) => ({ latitude: dumbo.lat + dLat, longitude: dumbo.lng, borough });
-  assert.equal(boroughAt(dumbo, [venue(0.001, 'Brooklyn'), venue(0.002, 'Brooklyn'), venue(0.0005, 'Manhattan')]), 'Brooklyn');
-  // A tie goes to the nearest.
-  assert.equal(boroughAt(dumbo, [venue(0.002, 'Brooklyn'), venue(0.0005, 'Manhattan')]), 'Manhattan');
-  // Only the five nearest vote, and only within 800 m (0.0072 degrees is about 800 m).
-  assert.equal(
-    boroughAt(dumbo, [venue(0.001, 'Manhattan'), venue(0.0011, 'Manhattan'), venue(0.0012, 'Manhattan'), venue(0.002, 'Brooklyn'), venue(0.0021, 'Brooklyn'), venue(0.0022, 'Brooklyn'), venue(0.0023, 'Brooklyn')]),
-    'Manhattan'
-  );
-  // With none that close, the nearest within 3 km (0.009 degrees is about 1 km).
-  assert.equal(boroughAt(dumbo, [venue(0.009, 'Brooklyn'), venue(0.02, 'Manhattan')]), 'Brooklyn');
-  assert.equal(boroughAt(dumbo, [venue(0.03, 'Brooklyn')]), null);
-  assert.equal(boroughAt(dumbo, [venue(0.001, null)]), null);
-  assert.equal(boroughAt(dumbo, []), null);
+test('a point is in the borough whose outline it is in', () => {
+  const sides: Array<[string, { lat: number; lng: number }, string | null]> = [
+    ['East Village', { lat: 40.7265, lng: -73.9815 }, 'Manhattan'],
+    ['Grand Street by the FDR', { lat: 40.713, lng: -73.978 }, 'Manhattan'],
+    ['Kent Avenue, Williamsburg', { lat: 40.721, lng: -73.962 }, 'Brooklyn'],
+    ['Gantry Plaza, Long Island City', { lat: 40.7454, lng: -73.9586 }, 'Queens'],
+    ['1st Avenue and 116th Street', { lat: 40.796, lng: -73.933 }, 'Manhattan'],
+    ['Exterior Street, by the Harlem River', { lat: 40.817, lng: -73.93 }, 'Bronx'],
+    ['University Heights', { lat: 40.864, lng: -73.911 }, 'Bronx'],
+    ['Fort Hamilton, by the Narrows', { lat: 40.608, lng: -74.026 }, 'Brooklyn'],
+    ['Clifton, Staten Island', { lat: 40.618, lng: -74.07 }, 'Staten Island'],
+    ['Hoboken', { lat: 40.745, lng: -74.03 }, null],
+    ['Exchange Place, Jersey City', { lat: 40.716, lng: -74.033 }, null],
+  ];
+  for (const [name, point, borough] of sides) assert.equal(boroughAt(point), borough, name);
+});
+
+test('far from any place, a walk across the water still goes over a bridge, or is none', () => {
+  // Fort Hamilton has no place within 800 m: Staten Island across the Narrows is no walk.
+  const fortHamilton = { lat: 40.608, lng: -74.026 };
+  const theCoupe = { lat: 40.6288, lng: -74.0797 }; // Stapleton
+  assert.equal(howFar(fortHamilton, boroughAt(fortHamilton), theCoupe, 'Staten Island').walkMinutes, null);
+  // From Grand Street by the FDR, Williamsburg is over the bridge, not 15 minutes away.
+  const grandStreet = { lat: 40.713, lng: -73.978 };
+  const deuxChats = { lat: 40.7109, lng: -73.9677 };
+  assert.ok(howFar(grandStreet, boroughAt(grandStreet), deuxChats, 'Brooklyn').walkMinutes! >= 40);
 });

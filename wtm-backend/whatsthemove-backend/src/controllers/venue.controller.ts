@@ -5,12 +5,12 @@ import { Request, Response } from 'express';
 import { RatingValue } from '@prisma/client';
 import prisma, { lockPerson } from '../utils/prisma.util';
 import { bodyString, fail, handler, isUuid, paramId, queryString, requestLocation, requireUserId } from '../utils/http.util';
-import { howFar } from '../utils/water.util';
+import { boroughAt, howFar } from '../utils/water.util';
 import { hoursStatus } from '../utils/hours.util';
 import { DISMISS_REASONS, isValidVenueTag, REPORT_KINDS, TAG_MIN_PEOPLE, VENUE_TAGS } from '../constants/taste';
 import { recommend } from '../services/recommendation/engine';
 import { getBlockedIds } from '../services/social-graph.service';
-import { boroughAround, venueSummary, venueSummarySelect, weeklySchedule } from '../services/venue-view.service';
+import { venueSummary, venueSummarySelect, weeklySchedule } from '../services/venue-view.service';
 import { logEvent } from './event.controller';
 import { openTonight } from '../services/recommendation/scoring';
 
@@ -34,14 +34,12 @@ export const searchVenues = handler('Search venues', async (req: Request, res: R
   const anchor = anchorFrom(req);
   // Matched literally: "%" and "_" would be wildcards in the ILIKE behind "contains".
   const term = q.replace(/[\\%_]/g, '\\$&');
-  const [rows, side] = await Promise.all([
-    prisma.venue.findMany({
-      where: { active: true, name: { contains: term, mode: 'insensitive' } },
-      select: { ...venueSummarySelect, borough: true },
-      take: 60,
-    }),
-    anchor ? boroughAround(anchor) : null,
-  ]);
+  const rows = await prisma.venue.findMany({
+    where: { active: true, name: { contains: term, mode: 'insensitive' } },
+    select: { ...venueSummarySelect, borough: true },
+    take: 60,
+  });
+  const side = anchor ? boroughAt(anchor) : null;
   const now = new Date();
   const ranked = rows
     .map((v) => {

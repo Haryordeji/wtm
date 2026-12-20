@@ -11,8 +11,8 @@
 // ferry two Bay Ridge bars across the Narrows said 74 and 94 minutes.
 //
 // Every venue has a borough, from its postcode or city
-// (`prisma/build-venue-data.ts`), and a point takes the borough of the venues
-// around it. A side of the water is a borough, except that Brooklyn and Queens
+// (`prisma/build-venue-data.ts`), and a point takes the borough whose outline
+// it's in. A side of the water is a borough, except that Brooklyn and Queens
 // share Long Island: a walk between them is a straight line, and each can use
 // the other's bridges. A walk between two sides goes over the best walkable
 // crossing between them.
@@ -24,6 +24,7 @@
 // by 1.3, as within a borough, not the length of a path.
 
 import { DETOUR_FACTOR, distanceMeters, LatLng, walkMinutes } from './geo.util';
+import { BOROUGH_OUTLINES } from '../constants/borough-outlines';
 
 interface Crossing {
   name: string;
@@ -44,6 +45,9 @@ const at = (lat: number, lng: number): LatLng => ({ lat, lng });
 // bridge off. Newtown Creek, between Brooklyn and Queens, has bridges a few
 // blocks apart, so a straight line serves there. The Verrazzano has no
 // walkway, so nothing reaches Staten Island on foot: no crossing, no walk.
+// Walks happen at night: the Wards Island footbridge and the Randall's
+// Island Connector are open around the clock; no hours are posted for the
+// RFK's walkways (assumed open).
 export const CROSSINGS: Crossing[] = [
   // To Brooklyn.
   { name: 'Brooklyn Bridge', between: ['Manhattan', 'Long Island'], path: [at(40.7114, -74.0037), at(40.7018, -73.9912)] },
@@ -63,21 +67,13 @@ export const CROSSINGS: Crossing[] = [
   { name: 'Madison Avenue Bridge', between: ['Manhattan', 'Bronx'], path: [at(40.8133, -73.9359), at(40.8133, -73.9321)] },
   { name: '145th Street Bridge', between: ['Manhattan', 'Bronx'], path: [at(40.8197, -73.9355), at(40.8197, -73.9317)] },
   { name: 'Macombs Dam Bridge', between: ['Manhattan', 'Bronx'], path: [at(40.829, -73.9395), at(40.829, -73.929)] },
-  { name: 'High Bridge', between: ['Manhattan', 'Bronx'], path: [at(40.8423, -73.9316), at(40.8423, -73.9267)] },
+  // Not the High Bridge, a park path that closes at night (7am to 10pm in
+  // NYC Parks' listing, 8pm before a 2022 pilot), when most of these walks are.
   { name: 'Washington Bridge', between: ['Manhattan', 'Bronx'], path: [at(40.8479, -73.9304), at(40.8443, -73.923)] },
   { name: 'University Heights Bridge', between: ['Manhattan', 'Bronx'], path: [at(40.8629, -73.9159), at(40.8629, -73.9141)] },
   // Inwood to Marble Hill, which is on the mainland (and has a Bronx postcode).
   { name: 'Broadway Bridge', between: ['Manhattan', 'Bronx'], path: [at(40.873, -73.9119), at(40.8743, -73.9103)] },
 ];
-
-// Venues within this of a point say which side of the water it's on: the
-// venue build places a venue with no address the same way. Where none is that
-// close, the nearest within `SIDE_FALLBACK_M` does: bars are inland of the
-// East River's banks, and with no side there a walk across stayed a straight
-// line (the architecture review: from Grand Street by the FDR, 188 places
-// across the river showed 10 to 38 minutes short).
-export const SIDE_RADIUS_M = 800;
-export const SIDE_FALLBACK_M = 3000;
 
 const length = (path: LatLng[]) => path.slice(1).reduce((sum, p, i) => sum + distanceMeters(path[i], p), 0);
 
@@ -101,28 +97,34 @@ export function onFootMeters(from: LatLng, fromBorough: string | null | undefine
   return Math.max(straight, best);
 }
 
-// The borough a point is in: the one most of the five venues nearest it,
-// within `SIDE_RADIUS_M`, are in, the nearest breaking a tie; else the
-// nearest venue's within `SIDE_FALLBACK_M`. Null where no venue is that
-// close, and walks from there stay straight lines.
-export function boroughAt(point: LatLng, venues: Array<{ latitude: number; longitude: number; borough: string | null }>): string | null {
-  const known = venues
-    .flatMap((v) => (v.borough ? [{ borough: v.borough, m: distanceMeters(point, { lat: v.latitude, lng: v.longitude }) }] : []))
-    .filter((x) => x.m <= SIDE_FALLBACK_M)
-    .sort((a, b) => a.m - b.m);
-  if (!known.length) return null;
-  const near = known.filter((x) => x.m <= SIDE_RADIUS_M).slice(0, 5);
-  if (!near.length) return known[0].borough;
-  const votes = new Map<string, number>();
-  for (const n of near) votes.set(n.borough, (votes.get(n.borough) ?? 0) + 1);
-  const most = Math.max(...votes.values());
-  return near.find((n) => votes.get(n.borough) === most)!.borough;
+// Whether a point is inside a ring of [lng, lat] points (ray casting).
+function inRing(point: LatLng, ring: number[][]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > point.lat !== yj > point.lat && point.lng < ((xj - xi) * (point.lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+// The borough a point is in, by its outline (`constants/borough-outlines`).
+// Null outside the city (New Jersey, Westchester), where walks stay straight
+// lines. Venues around a point said this at first, but most of Staten Island,
+// south Brooklyn by the Narrows and the Bronx by the Harlem River have none
+// within 800 m, or only across the water (the QA and architecture reviews).
+export function boroughAt(point: LatLng): string | null {
+  for (const [borough, polygons] of Object.entries(BOROUGH_OUTLINES)) {
+    if (polygons.some(([outer, ...holes]) => inRing(point, outer) && !holes.some((hole) => inRing(point, hole)))) return borough;
+  }
+  return null;
 }
 
 // How far a place is, as the app shows it: the distance along the way and the
 // walk, or as the crow flies and no walk where none gets there. A walk is
-// always the distance's (`walkMinutes`), so the two never disagree.
+// always the shown distance's (`walkMinutes` of the meters rounded as the
+// response rounds them), so the two never disagree.
 export function howFar(from: LatLng, fromBorough: string | null | undefined, to: LatLng, toBorough: string | null | undefined): { meters: number; walkMinutes: number | null } {
   const foot = onFootMeters(from, fromBorough, to, toBorough);
-  return Number.isFinite(foot) ? { meters: foot, walkMinutes: walkMinutes(foot) } : { meters: distanceMeters(from, to), walkMinutes: null };
+  return Number.isFinite(foot) ? { meters: foot, walkMinutes: walkMinutes(Math.round(foot)) } : { meters: distanceMeters(from, to), walkMinutes: null };
 }

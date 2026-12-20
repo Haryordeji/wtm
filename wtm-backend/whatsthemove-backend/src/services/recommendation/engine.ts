@@ -18,7 +18,6 @@ import { getViewerGraph, ViewerGraph } from '../social-graph.service';
 import { tasteAffinity, TasteVector, userTasteVector, venueFeatureKeys, venueTasteVector, WeightedVenue } from './taste';
 import { CandidateSignals, crowdReason, FriendSignal, hoursFit, netPeople, nightContext, NightPhase, openThisEvening, promoteTopReason, pruneCommonReasons, Reason, scoreCandidate, ScoringContext, ViewerVenueState } from './scoring';
 import { diversify } from './diversify';
-import { boroughAround } from '../venue-view.service';
 
 // ---------------------------------------------------------------------------
 // Public types (the API response shape)
@@ -209,9 +208,8 @@ export async function recommend(input: RecommendInput): Promise<{
   }
   const candidateIds = candidates.map((v) => v.id);
   // Which side of the water walks start on (D-044): a chosen area's borough,
-  // or the one the places around the anchor are in. Near you, those are
-  // among the candidates already (every place within 2.5 km or more).
-  const side = !input.anchor ? null : input.area?.borough ?? (input.venueIds ? await boroughAround(input.anchor) : boroughAt(input.anchor, candidates));
+  // or the one the anchor is in.
+  const side = !input.anchor ? null : input.area?.borough ?? boroughAt(input.anchor);
 
   // 2. The viewer and their graph.
   const [viewer, graph] = await Promise.all([
