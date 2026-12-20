@@ -2,6 +2,15 @@
 
 Dated log, newest first. Write one entry for every session that changed anything: what changed, how it was verified, what wasn't verified, and what's next. Keep entries short and put the details in commits and docs. For work before 2026-12-18, the per-phase notes are in `docs/archive/WORKLOG.md`.
 
+## 2026-12-19 (late night): Sixteenth review passes and B-52: one bar over the map, short maps open on the picks within a walk
+
+- Sixteenth passes (QA: fail, 8 of 11 criteria; UX: fix first, two must-fixes; `docs/reviews/`), both traced with a logging build. Fixes:
+  - Bars (`eb96d18`): the check-in's name-only form asks "How was it last night?" with Rate in words (a name and a star read as a favorite); last-resort cuts end in an ellipsis; over the map the location bars drop the area; no strip before a bar's action that takes no tap.
+  - Undo and the map (`a60635b`): over the map Undo takes the top bar's place (one bar, D-042), or floats above the cards, and over a short map instead of padding it; nothing is framed or followed in a map under 40 points (an SE at AX1 went to the continent); a short map frames its first view again once Undo goes; a bar that loads late frames a short map's first view again too; the dot search may keep only the selected pick (Sunnyside); on a sliver a pin pans to just above the cards; a pin just under a padding Undo pans; leaving the map ends its first view.
+- B-52 in part (`d19142a`, D-037): a short map (an iPhone SE) opens on the picks within a walk with no "Show all", and the dot search runs there: Harlem from 28 to 10 km across, Red Hook with a bar from 16 to 3.8 km, Sunnyside's dot clear at 750 m. A bigger phone frames as before. Left: the sliver (an SE at AX1 or larger with a two-line bar).
+- B-53 (`2cf4d06`): the venue build leaves out a brewery's corporate office, and was rebuilt with the implausible-hours rule: Sixpoint's office gone, Bar Felice's 6pm to 11:30am hours dropped; 1,830 venues, 924 with hours.
+- Commit messages that are off (not rewritten): `f5caf87`'s "a late bar frames again" was false on an SE (QA B2); `a60635b`'s "a short map frames every pick again after it" held until `d19142a`, which frames the first view instead.
+
 ## 2026-12-19 (night): Fifteenth review passes: bars over the map in two lines, slivers of map, check-ins ask about the night
 
 - Fifteenth passes (QA: fail, one regression; UX: fix first, two must-fixes; `docs/reviews/`). Both found that `ffc0888`'s unlimited wrapping left an iPhone SE at accessibility sizes a map a few points tall, which framing then fit to the East Coast or the Atlantic. Fixes:
