@@ -74,7 +74,10 @@ export const categoryLabel = (key: string): string =>
 export const FEATURE_FACTS: Partial<Record<Vibe, string>> = {
   live_music: 'Live music',
   outdoor: 'Outdoor seating',
-  games: 'Pool & darts', // the chip's name: one vibe, one name
+  // "or": a sport tag or a pool hall can mean either, and a darts-only bar
+  // shouldn't promise a pool table (UX fourteenth pass). The chip and the
+  // taste line say "pool & darts", the vibe's name.
+  games: 'Pool or darts',
   sports: 'Shows the game',
   karaoke: 'Karaoke',
   lgbtq: 'LGBTQ+ bar',

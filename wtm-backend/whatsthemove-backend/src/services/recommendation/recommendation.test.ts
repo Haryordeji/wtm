@@ -312,7 +312,7 @@ test('reasons: a fact already covered by a taste match is not repeated', () => {
 test("reasons: on a vibe chip, the chip's own fact is not a reason", () => {
   const venue = candidate({ category: 'bar', features: ['beer', 'games'], venueTaste: venueTasteVector('bar', ['beer', 'games'], {}, 0) });
   const r = scoreCandidate(ctx({ userTaste: userTasteVector(['wine'], []), vibe: 'beer' }), venue);
-  assert.deepEqual(r.reasons.map((x) => x.text), ['Pool & darts']);
+  assert.deepEqual(r.reasons.map((x) => x.text), ['Pool or darts']);
 });
 
 test('crowd: people vouching for a place, net of mehs', () => {
