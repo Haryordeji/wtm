@@ -15,8 +15,9 @@
 // takes the nearest land, `boroughAt`). Some pieces are filed with the borough
 // you'd walk from instead of their legal one: Manhattan's line runs along the
 // other boroughs' low-water marks, so piers built past it on the Brooklyn,
-// Queens and Bronx shores (Brooklyn Bridge Park's, Williamsburg's, Hunters
-// Point's) are Manhattan's in the source.
+// Queens and Bronx shores are Manhattan's in the source. Those that pass the
+// floor are all Brooklyn's (Brooklyn Bridge Park's, Williamsburg's); the rest
+// are left out, and a point on them takes the nearest land.
 
 import fs from 'fs';
 import path from 'path';
