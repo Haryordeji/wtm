@@ -82,13 +82,17 @@ struct PickCard: View {
                                 // "Matches your taste for…" on 33 of 69 cards
                                 // at AX1 (UX eighteenth pass).
                                 ViewThatFits(in: .horizontal) {
-                                    ForEach(reason.shorter, id: \.self) { ReasonRow(reason: reason, text: $0).lineLimit(1) }
+                                    ForEach(reason.onMap, id: \.self) { ReasonRow(reason: reason, text: $0).lineLimit(1) }
                                 }
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel(reason.text)
+                            } else if onMap {
+                                ReasonRow(reason: reason, text: reason.onMap[0])
+                                    .lineLimit(mapReasonLines)
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel(reason.text)
                             } else {
                                 ReasonRow(reason: reason)
-                                    .lineLimit(onMap ? mapReasonLines : nil)
                             }
                             // The faces of the people this reason names. At
                             // accessibility sizes the names in the text are enough.
@@ -151,15 +155,20 @@ struct PickCard: View {
 }
 
 private extension Reason {
-    /// Its words, then fewer where it has them, for a line that can't hold
-    /// them all: a taste reason's point is the vibes it names ("Your taste:
-    /// dive bars and pubs", then "Your taste: dive bars").
-    var shorter: [String] {
+    /// Its words on a map card, then fewer for a line that can't hold them.
+    /// A taste reason's point is the vibes it names, said one way on every
+    /// card ("Your taste: dive bars and pubs", then "Your taste: dive bars",
+    /// then "Taste: dive bars"): the strip read "Matches your taste for
+    /// cocktails" on one card and "Your taste: cocktails and live music" a
+    /// swipe away, and "Your taste: outdoor dri…" on an iPhone SE at AX1
+    /// (UX nineteenth pass). The list and the place's page keep the
+    /// sentence, and VoiceOver hears it everywhere.
+    var onMap: [String] {
         let prefix = "Matches your taste for "
         guard kind == "taste", text.hasPrefix(prefix) else { return [text] }
         let vibes = String(text.dropFirst(prefix.count))
         let first = vibes.components(separatedBy: " and ").first ?? vibes
-        return [text, "Your taste: \(vibes)"] + (first == vibes ? [] : ["Your taste: \(first)"])
+        return ["Your taste: \(vibes)"] + (first == vibes ? [] : ["Your taste: \(first)"]) + ["Taste: \(first)"]
     }
 }
 
