@@ -2,6 +2,17 @@
 
 Dated log, newest first. Write one entry for every session that changed anything: what changed, how it was verified, what wasn't verified, and what's next. Keep entries short and put the details in commits and docs. For work before 2026-12-18, the per-phase notes are in `docs/archive/WORKLOG.md`.
 
+## 2026-12-20 (early morning): Seventeenth review passes: "Show all" in the area row, the selected balloon kept whole, hides that keep the zoom
+
+- Seventeenth passes (QA: fail on one of 10 criteria, the sliver; UX: fix first, two must-fixes; `docs/reviews/`). Fixes:
+  - Map cards (`5dece8f`): at accessibility sizes the name and a lone reason keep to one line, since the row takes its tallest card's height: an SE at AX1 with a two-line bar had a 45-point map with the balloon cut, now 109 with it whole.
+  - Undo (`9949281`): VoiceOver hears "Undo hiding X".
+  - Map (`db6893c`, D-037, D-038, D-042): "Show all N" moved to the end of the area row, on every phone but a sliver, reversing `d19142a`'s short map with no "Show all". Every framing aimed at the selected pick, and every swipe, ends with the least move that shows its balloon whole and clear of the location button. Short maps give up the room at the top first. The first view keeps three picks. A far swipe on a short map zooms out to the pick and you only (Harlem: 34.9 km to at most 15.8). A landed view is held as its camera, so a late bar no longer widens a moved map. A floating Undo sits above the Maps logo. The hide has no spring over the map, and Undo's end no longer frames a short map again (8.4 km on an SE at AX1).
+- Found with a logging build, worth knowing before animating anything around the map: MapKit's camera distance is 1.867 times the visible width times the full map frame's height over width (a 30-degree vertical field of view: 4.06 on a 17 Pro, 3.32 on an SE). After the header's height changed inside an animation it read 2.53, as if the map were 545 points tall, until the height changed again, so cameras read or set meanwhile zoomed by 1.6 times. Unanimated changes, and animated padding at the bottom, keep the ratio.
+- Verified: target builds with no warnings in app code; the logging build on an SE and a 17 Pro (light and dark, default, AX1 and AX5): hides with and without a bar on both phones keep their width before, during and after Undo (Pro AX1 2,818 m, SE AX1 1,000 and 2,830 m, Pro default 2,616 m, SE default 3,371 m); a late bar after a swipe keeps 3,371 m and an untouched first view re-frames; the sliver at 109 points with the balloon whole (East Village and Red Hook at AX1, Red Hook at AX5); Harlem swipes to cards 3, 5, 7 and 9 with the balloon whole and the dot clear; "Show all 10" in the area row (the symbol alone where the row is full at AX1); the check-in bar's first view moved 22 points to clear the balloon; dumps: "Show all 10" with its hint, "Undo hiding Lucky".
+- Not verified: taps ("Show all", Undo, the location button ending the first view), a real device, a VoiceOver run.
+- Eighteenth passes (QA and UX) on `db6893c`: running.
+
 ## 2026-12-19 (late night): Sixteenth review passes and B-52: one bar over the map, short maps open on the picks within a walk
 
 - Sixteenth passes (QA: fail, 8 of 11 criteria; UX: fix first, two must-fixes; `docs/reviews/`), both traced with a logging build. Fixes:
