@@ -20,8 +20,11 @@ struct PickCard: View {
     /// On the map: the pin's number, so card and pin read as one. Map cards
     /// keep each fact to one line and take the row's height, so they come out
     /// nearly the same size, with no gap above a shorter one where a tap
-    /// reaches neither the card nor the map. VoiceOver hears the whole meta
-    /// line; a name past two lines is cut short for it too.
+    /// reaches neither the card nor the map. At accessibility sizes the name
+    /// and a lone reason keep to one line too: the row takes its tallest
+    /// card's height, and one card's two-line name and reason left an iPhone
+    /// SE's map 45 points tall (QA seventeenth pass), the other cards padded
+    /// (UX seventeenth pass). VoiceOver hears the whole text.
     var rank: Int?
 
     private var onMap: Bool { rank != nil }
@@ -41,7 +44,7 @@ struct PickCard: View {
                     .font(.venueName(style == .top ? .title2 : style == .compact ? .headline : .title3))
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(onMap ? (typeSize.isAccessibilitySize ? 2 : 1) : nil)
+                    .lineLimit(onMap ? 1 : nil)
                     .padding(.trailing, onMap ? 0 : 44) // room for the save button
                 Group {
                     if onMap {
@@ -74,9 +77,9 @@ struct PickCard: View {
                     ForEach(Array(pick.reasons.prefix(reasonLimit).enumerated()), id: \.offset) { index, reason in
                         HStack(spacing: Space.s) {
                             ReasonRow(reason: reason)
-                                // On the map a lone reason may take two lines:
-                                // the cards share the tallest one's height.
-                                .lineLimit(onMap ? (pick.reasons.prefix(reasonLimit).count == 1 ? 2 : 1) : nil)
+                                // On the map a lone reason may take two lines,
+                                // except at accessibility sizes (`rank`).
+                                .lineLimit(onMap ? (pick.reasons.prefix(reasonLimit).count == 1 && !typeSize.isAccessibilitySize ? 2 : 1) : nil)
                             // The faces of the people this reason names. At
                             // accessibility sizes the names in the text are enough.
                             if index == firstFriendReason, !typeSize.isAccessibilitySize {
