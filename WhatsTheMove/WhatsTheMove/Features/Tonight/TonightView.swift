@@ -346,6 +346,9 @@ struct TonightView: View {
                         // none out of view and bounced (QA eighteenth pass).
                         // The label has it whole.
                         .lineLimit(mapShown ? 1 : nil)
+                        // A little smaller before it's cut: "Crown Heig…" and
+                        // "Hell's Kitch…" on an SE at AX1 (UX twentieth pass).
+                        .minimumScaleFactor(mapShown ? 0.85 : 1)
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.bold))
                 }
@@ -354,6 +357,8 @@ struct TonightView: View {
             }
             .accessibilityLabel("Area: \(anchorLabel)")
             .accessibilityHint("Choose where to look")
+            // Voice Control: the short name it may show, too.
+            .accessibilityInputLabels(anchorLabel == shortAnchorLabel ? [anchorLabel, "Area"] : [anchorLabel, shortAnchorLabel, "Area"])
             .layoutPriority(form == .words ? 0 : 1)
             Spacer(minLength: 0)
             if showsUpdating, response != nil {
@@ -362,6 +367,18 @@ struct TonightView: View {
                 showList.fixedSize()
             } else if mapShown, mapOutOfView > 0 {
                 showAll(form).fixedSize()
+            } else if mapShown, name == nil, shortAnchorLabel != anchorLabel {
+                // Room for "Show all", unseen, so a name with a short form
+                // keeps one form as "Show all" comes and goes: "Meatpacking
+                // District" turned into "Meatpacking" and back as you swiped
+                // (UX twentieth pass).
+                Text("Show all")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .fixedSize()
+                    .hidden()
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -381,6 +398,10 @@ struct TonightView: View {
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(.rect)
         }
+        // Not the toolbar's "Show list", a few points above it: VoiceOver
+        // heard two of them (UX twentieth pass).
+        .accessibilityLabel("Show list instead")
+        .accessibilityInputLabels(["Show list instead", "Show list"])
         .accessibilityHint("The map is small at this text size")
         // Held, it shows large, as "Show all" does.
         .accessibilityShowsLargeContentViewer {
