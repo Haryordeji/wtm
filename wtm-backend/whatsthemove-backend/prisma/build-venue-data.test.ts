@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { duplicates, isPlausible, nameKey, parseHours } from './build-venue-data';
+import { duplicates, isOffice, isPlausible, nameKey, parseHours } from './build-venue-data';
 
 const MON = 0, THU = 3, FRI = 4, SAT = 5, SUN = 6;
 
@@ -101,4 +101,9 @@ test('only same-named places within 50 m merge, keeping the most complete', () =
     at('h', 'Tørst', 400), // same name, a block apart
   ]);
   assert.deepEqual([...dropped], ['a']);
+});
+
+test("a place whose name says it's an office is left out, a bar called The Office isn't", () => {
+  for (const name of ['Sixpoint Corporate Office', 'Acme Brewing Headquarters', 'Brewery Head Office']) assert.equal(isOffice(name), true, name);
+  for (const name of ['The Office', 'Office Bar', 'Knitting Factory', 'Other Half Brewing', 'Sixpoint Brewery at Brookfield Place']) assert.equal(isOffice(name), false, name);
 });

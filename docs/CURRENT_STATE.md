@@ -36,7 +36,7 @@ Last verified: 2026-12-19.
 
 ## Known issues
 
-- Venue data: 1,831 places from OpenStreetMap with kinds and closures from Foursquare's free open data (D-029). 925 have hours (late nights kept whole, D-034); the rest have none in either source. A third are still a plain "bar", and Foursquare's data is from February 2025. The next data build also stops trusting implausible hours (one place today, B-43).
+- Venue data: 1,830 places from OpenStreetMap with kinds and closures from Foursquare's free open data (D-029). 924 have hours (late nights kept whole, D-034); the rest have none in either source. A third are still a plain "bar", and Foursquare's data is from February 2025.
 - Reviews: six passes (QA, UX, architecture). The sixth found one must-fix (tags outliving a removed rating), now fixed (`docs/reviews/`). Nothing open from them.
 - Reasons with a vibe chip that isn't your taste are thin where few people have rated those places (most wine bars have no ratings): many picks in that list say nothing about why that one (B-46, needs B-21 or B-27).
 - No app icon: the asset catalog can't compile on this Mac until the iOS 26.5 runtime is installed (B-35), and App Store Connect rejects uploads without one.

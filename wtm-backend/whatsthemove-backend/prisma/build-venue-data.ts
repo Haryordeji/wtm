@@ -205,6 +205,12 @@ const osmCheckDate = (t: Record<string, string>): string =>
 const isCoffeeShop = (t: Record<string, string>): boolean =>
   /coffee_shop/.test(t.cuisine ?? '') && /\b(coffee|espresso|roasters?)\b/i.test(t.name ?? '');
 
+// A brewery's offices carry its craft tag too (Sixpoint Corporate Office in
+// Red Hook, B-53). Only a name that says so: most breweries mapped with no bar
+// tag are taprooms (Other Half, Grimm, Bronx Brewery), and "The Office" is a
+// bar name.
+export const isOffice = (name: string): boolean => /\b(corporate offices?|head ?offices?|headquarters)\b/i.test(name);
+
 // ---------------------------------------------------------------------------
 // Opening hours -> weekly [open, close] minutes, Mon..Sun.
 // We ask the parser for one ordinary week (13-20 April 2026: no US public
@@ -445,6 +451,7 @@ function main() {
     unnamed: 0,
     closed: 0,
     coffeeShops: 0,
+    offices: 0,
     closedPerFoursquare: 0,
     categoryFromFoursquare: 0,
     outside: 0,
@@ -457,7 +464,7 @@ function main() {
   const seen = new Set<string>();
   // Dropped places still vote on their neighbors' borough below: a closure
   // says nothing about where a postcode is.
-  type Draft = VenueRecord & { boroughGuess: Borough | null; drop: 'coffee_shop' | 'closed_per_foursquare' | null };
+  type Draft = VenueRecord & { boroughGuess: Borough | null; drop: 'coffee_shop' | 'office' | 'closed_per_foursquare' | null };
   const drafts: Draft[] = [];
 
   for (const el of elements) {
@@ -480,7 +487,9 @@ function main() {
     // Closed per Foursquare, unless a mapper has confirmed it in OSM since.
     const drop = isCoffeeShop(t)
       ? 'coffee_shop'
-      : fsq?.closed && !(osmCheckDate(t) > fsq.closed)
+      : isOffice(t.name)
+        ? 'office'
+        : fsq?.closed && !(osmCheckDate(t) > fsq.closed)
         ? 'closed_per_foursquare'
         : null;
     // OSM's specific categories are deliberate tags and stay. Foursquare only
@@ -554,6 +563,10 @@ function main() {
     }
     if (d.drop === 'coffee_shop') {
       stats.coffeeShops++;
+      continue;
+    }
+    if (d.drop === 'office') {
+      stats.offices++;
       continue;
     }
     if (d.drop === 'closed_per_foursquare') {

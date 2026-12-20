@@ -25,11 +25,11 @@ An iOS app that tells you and your friends where to go out tonight, and why: pic
 
 Backend, from `wtm-backend/whatsthemove-backend/` (needs `.env`; keys in `.env.example`):
 - `npx tsc --noEmit`: type-check.
-- `npm test`: unit tests (node:test, D-019): scoring, reasons, hours, taste, header parsing, the venue build's hours and duplicate checks (`prisma/*.test.ts`), and the quality report's check-in tally (`scripts/*.test.ts`).
+- `npm test`: unit tests (node:test, D-019): scoring, reasons, hours, taste, header parsing, the venue build's hours, duplicate and office checks (`prisma/*.test.ts`), and the quality report's check-in tally (`scripts/*.test.ts`).
 - `npm run quality` (add a number of days, default 28): what people did with served lists, by list and reason kind, then the next-day check-ins by week: nights ended, the share rated within 36 hours, and from where (B-51). Run with `NODE_ENV=test`.
 - `npm run dev`: API on http://localhost:3000. Needs Postgres with the `DATABASE_URL` database created and migrated.
 - `npx prisma migrate dev --name <name>`: create and apply a migration locally.
-- `npm run db:seed`: load the 1,831 venues from `prisma/data/nyc-venues.json` (OpenStreetMap, with Foursquare categories; never deletes, deactivates what's gone). `npm run db:seed -- --demo` also builds a fake social world (`demo_*` accounts; see `prisma/seed.ts`).
+- `npm run db:seed`: load the 1,830 venues from `prisma/data/nyc-venues.json` (OpenStreetMap, with Foursquare categories; never deletes, deactivates what's gone). `npm run db:seed -- --demo` also builds a fake social world (`demo_*` accounts; see `prisma/seed.ts`).
 - `npm run data:venues`: rebuild that JSON from OpenStreetMap plus the committed Foursquare matches (network; D-017, D-021, D-029; refreshing the matches: `prisma/foursquare/README.md`).
 - `BASE_URL=http://localhost:3000 npm run smoke`: end-to-end checks against a running server, including every privacy rule in D-015.
 - `npm run eval`: offline recommendation report (reason coverage, personal and friend reasons, known hours, walk times) for demo users at fixed times of the week, then group votes in every neighborhood (how far the options are), then the top pick in every neighborhood, near you and browsing (how far #1 is). Run with `NODE_ENV=test` to hide Prisma's query log. The demo world is dated from when it was seeded and the report's times are fixed, so numbers shift a few points between seeds: compare an engine change by running the report before and after on the same data, back to back.
