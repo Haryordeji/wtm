@@ -23,6 +23,9 @@ function anchorFrom(req: Request) {
   return requestLocation(req);
 }
 
+// Search's order by distance: on foot, then the places no walk reaches.
+const reach = (far: { meters: number; walkMinutes: number | null } | null) => (far === null ? 0 : far.walkMinutes === null ? Infinity : far.meters);
+
 // Name search, nearest first when a location is given.
 export const searchVenues = handler('Search venues', async (req: Request, res: Response) => {
   requireUserId(req);
@@ -47,7 +50,8 @@ export const searchVenues = handler('Search venues', async (req: Request, res: R
       const starts = v.name.toLowerCase().startsWith(q.toLowerCase()) ? 0 : 1;
       return { v, far, starts };
     })
-    .sort((a, b) => a.starts - b.starts || (a.far?.meters ?? 0) - (b.far?.meters ?? 0) || a.v.name.localeCompare(b.v.name))
+    // Nearest first, and a place no walk reaches after the ones you can walk to.
+    .sort((a, b) => a.starts - b.starts || reach(a.far) - reach(b.far) || a.v.name.localeCompare(b.v.name))
     .slice(0, 25);
   res.json({
     venues: ranked.map(({ v, far }) => ({

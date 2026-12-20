@@ -63,7 +63,8 @@ async function row(userId: string, label: string, at: Date, vibe: string | null 
     pct(count((i) => i.reasons.some(personal)), n).padStart(9),
     pct(count((i) => i.reasons.some((r) => r.kind.startsWith('friends_'))), n).padStart(8),
     pct(count((i) => i.hours.state !== 'unknown'), n).padStart(6),
-    String(median(items.map((i) => i.walkMinutes ?? 0))).padStart(5),
+    // Places no walk reaches (kept because the night is decided) aren't near.
+    String(median(items.flatMap((i) => (i.walkMinutes === null ? [] : [i.walkMinutes])))).padStart(5),
     String(new Set(items.map((i) => i.venue.category)).size).padStart(6),
   ].join(' ');
 }
@@ -128,18 +129,22 @@ async function topRows(userId: string, at: Date) {
     const browsed = await recommend({ userId, mode: 'tonight', anchor, area: { borough: area.borough }, limit: 10, at });
     for (const [list, out] of [[mine.items, near], [browsed.items, browsing]] as const) {
       const top = list[0];
-      if (top) out.push({ name: area.name, walk: top.walkMinutes ?? 0, plan: top.reasons.some((r) => r.kind === 'friends_going' || r.kind === 'own_planned') });
+      if (top) out.push({ name: area.name, walk: top.walkMinutes, plan: top.reasons.some((r) => r.kind === 'friends_going' || r.kind === 'own_planned') });
     }
   }
   const lines: string[] = [];
   for (const [label, rows] of [['near you at its center', near], ['browsing it', browsing]] as const) {
-    const far = rows.filter((r) => r.walk > 20 && !r.plan).sort((a, b) => b.walk - a.walk);
-    lines.push(`${label}: #1 a median ${median(rows.map((r) => r.walk))} min walk, max ${Math.max(...rows.map((r) => r.walk))}; past 20 min with no plan there in ${far.length} of ${rows.length}`);
-    for (const r of far) lines.push(`  ${r.name.padEnd(26)} ${r.walk} min`);
+    // No walk (null) counts as past any walk.
+    const minutes = (r: Top) => r.walk ?? Infinity;
+    const walks = rows.flatMap((r) => (r.walk === null ? [] : [r.walk]));
+    const far = rows.filter((r) => minutes(r) > 20 && !r.plan).sort((a, b) => minutes(b) - minutes(a));
+    const noWalk = rows.filter((r) => r.walk === null).length;
+    lines.push(`${label}: #1 a median ${median(walks)} min walk, max ${Math.max(...walks)}${noWalk ? `, no walk in ${noWalk}` : ''}; past 20 min with no plan there in ${far.length} of ${rows.length}`);
+    for (const r of far) lines.push(`  ${r.name.padEnd(26)} ${r.walk === null ? 'no walk' : `${r.walk} min`}`);
   }
   return lines;
 }
-type Top = { name: string; walk: number; plan: boolean };
+type Top = { name: string; walk: number | null; plan: boolean };
 
 async function main() {
   // A new account, one with friends, and one from the anonymous background.

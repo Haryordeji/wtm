@@ -21,11 +21,12 @@ import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import prisma from '../utils/prisma.util';
 import { endOfNight, hoursStatus } from '../utils/hours.util';
-import { distanceMeters, isInServiceArea } from '../utils/geo.util';
+import { isInServiceArea } from '../utils/geo.util';
+import { onFootMeters } from '../utils/water.util';
 import { bodyString, fail, handler, isUuid, paramId, requestLocation, requireUserId } from '../utils/http.util';
 import { RateLimiter } from '../utils/rate-limit.util';
 import { getBlockedIds, getFriendIds } from '../services/social-graph.service';
-import { Area, findArea, getAreas, venueSummary, venueSummarySelect } from '../services/venue-view.service';
+import { Area, boroughAround, findArea, getAreas, venueSummary, venueSummarySelect } from '../services/venue-view.service';
 import { groupOptions } from '../services/recommendation/group';
 import { releaseTonight } from '../services/plan.service';
 import { logEvent } from './event.controller';
@@ -202,8 +203,11 @@ async function resolveArea(req: Request, body: Record<string, unknown>): Promise
   const here = requestLocation(req);
   if (!here) return fail(400, 'ANCHOR_REQUIRED', 'Choose where to meet');
   if (!isInServiceArea(here)) fail(400, 'OUTSIDE_SERVICE_AREA', 'WTM only covers New York City for now');
+  // The nearest on foot: from Hunters Point, Long Island City (a 32-minute
+  // walk), not Murray Hill across the river (80, the architecture review).
+  const side = await boroughAround(here);
   const nearest = (await getAreas())
-    .map((a) => ({ a, d: distanceMeters(here, { lat: a.latitude, lng: a.longitude }) }))
+    .map((a) => ({ a, d: onFootMeters(here, side, { lat: a.latitude, lng: a.longitude }, a.borough) }))
     .sort((x, y) => x.d - y.d)[0];
   if (!nearest || nearest.d > NEAR_AREA_M) fail(422, 'NO_AREA_NEARBY', 'Choose a neighborhood to meet in');
   return nearest!.a;

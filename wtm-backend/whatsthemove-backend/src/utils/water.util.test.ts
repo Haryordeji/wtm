@@ -16,6 +16,9 @@ const murrayHill = { lat: 40.7479, lng: -73.9757 };
 const stGeorge = { lat: 40.6437, lng: -74.0736 }; // Staten Island, by the ferry
 const mottHaven = { lat: 40.8087, lng: -73.9235 }; // the Bronx
 const eastHarlem = { lat: 40.7986, lng: -73.9389 };
+const inwood = { lat: 40.871, lng: -73.915 }; // W 218th St and Broadway
+const keenans = { lat: 40.8792, lng: -73.9044 }; // Kingsbridge, the Bronx
+const boxStreet = { lat: 40.737, lng: -73.957 }; // the north end of Greenpoint
 
 const minutes = (m: number) => walkMinutes(m);
 
@@ -51,10 +54,25 @@ test('Randalls Island and the Harlem River are walkable', () => {
   assert.ok(onFootMeters(eastHarlem, 'Manhattan', mottHaven, 'Bronx') < 1.3 * distanceMeters(eastHarlem, mottHaven));
 });
 
-test('no walk to Staten Island, or from Brooklyn to the Bronx', () => {
+test('no walk to Staten Island', () => {
   assert.equal(onFootMeters(bayRidge, 'Brooklyn', stGeorge, 'Staten Island'), Infinity);
   assert.equal(onFootMeters(stGeorge, 'Staten Island', nurseBettie, 'Manhattan'), Infinity);
-  assert.equal(onFootMeters(greenpoint, 'Brooklyn', mottHaven, 'Bronx'), Infinity);
+  assert.equal(onFootMeters(mottHaven, 'Bronx', stGeorge, 'Staten Island'), Infinity);
+});
+
+test('Brooklyn and Queens share their bridges', () => {
+  // North Greenpoint to Murray Hill: over the Pulaski to the Queensboro, about
+  // 84 minutes, not round by the Williamsburg Bridge (about 134).
+  const north = minutes(onFootMeters(boxStreet, 'Brooklyn', murrayHill, 'Manhattan'));
+  assert.ok(north >= 75 && north <= 90, `Box Street to Murray Hill: ${north} min`);
+  // Brooklyn reaches the Bronx the long way, through Queens and Randalls Island.
+  const bronx = onFootMeters(greenpoint, 'Brooklyn', mottHaven, 'Bronx');
+  assert.ok(Number.isFinite(bronx) && bronx >= distanceMeters(greenpoint, mottHaven));
+});
+
+test('Inwood to Kingsbridge over the Broadway Bridge', () => {
+  const walk = minutes(onFootMeters(inwood, 'Manhattan', keenans, 'Bronx'));
+  assert.ok(walk <= minutes(distanceMeters(inwood, keenans)) + 3, `Inwood to Keenan's: ${walk} min`);
 });
 
 test('the same borough, Brooklyn and Queens, or an unknown side: the straight line', () => {
@@ -83,7 +101,9 @@ test('a point is in the borough most of the venues around it are in', () => {
     boroughAt(dumbo, [venue(0.001, 'Manhattan'), venue(0.0011, 'Manhattan'), venue(0.0012, 'Manhattan'), venue(0.002, 'Brooklyn'), venue(0.0021, 'Brooklyn'), venue(0.0022, 'Brooklyn'), venue(0.0023, 'Brooklyn')]),
     'Manhattan'
   );
-  assert.equal(boroughAt(dumbo, [venue(0.009, 'Brooklyn')]), null);
+  // With none that close, the nearest within 3 km (0.009 degrees is about 1 km).
+  assert.equal(boroughAt(dumbo, [venue(0.009, 'Brooklyn'), venue(0.02, 'Manhattan')]), 'Brooklyn');
+  assert.equal(boroughAt(dumbo, [venue(0.03, 'Brooklyn')]), null);
   assert.equal(boroughAt(dumbo, [venue(0.001, null)]), null);
   assert.equal(boroughAt(dumbo, []), null);
 });

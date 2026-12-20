@@ -10,7 +10,7 @@ import { randomUUID } from 'crypto';
 import { Prisma, RatingValue } from '@prisma/client';
 import prisma from '../../utils/prisma.util';
 import { boundingBox, distanceMeters, LatLng } from '../../utils/geo.util';
-import { howFar } from '../../utils/water.util';
+import { boroughAt, howFar } from '../../utils/water.util';
 import { hoursStatus, HoursStatus } from '../../utils/hours.util';
 import { categoryLabel, isValidCategory, VIBE_KEYS, VenueCategory } from '../../constants/taste';
 import { RecommendationMode, SEARCH, SIMILAR, SOCIAL, TASTE, VIBE_FILTER } from '../../constants/recommendation';
@@ -208,9 +208,10 @@ export async function recommend(input: RecommendInput): Promise<{
     }
   }
   const candidateIds = candidates.map((v) => v.id);
-  // Which side of the water walks start on (B-50): a chosen area's borough,
-  // or the one most places around the anchor are in.
-  const side = input.anchor ? input.area?.borough ?? (await boroughAround(input.anchor)) : null;
+  // Which side of the water walks start on (D-044): a chosen area's borough,
+  // or the one the places around the anchor are in. Near you, those are
+  // among the candidates already (every place within 2.5 km or more).
+  const side = !input.anchor ? null : input.area?.borough ?? (input.venueIds ? await boroughAround(input.anchor) : boroughAt(input.anchor, candidates));
 
   // 2. The viewer and their graph.
   const [viewer, graph] = await Promise.all([
