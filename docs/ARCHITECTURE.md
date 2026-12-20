@@ -78,7 +78,7 @@ src/
   services/
     social-graph.service.ts     friends, blocks, visibility (D-015)
     plan.service.ts             one commitment per night: releaseTonight, after locking the person's row (D-026)
-    venue-view.service.ts       the venue shape every endpoint returns, with hours
+    venue-view.service.ts       the venue shape every endpoint returns, with hours; areas; the borough a point is in
     recommendation/
       engine.ts                 gather candidates and signals, score, diversify, shape the response
       scoring.ts                pure: components, hours and history adjustments, reasons and their pruning
@@ -87,7 +87,7 @@ src/
   constants/recommendation.ts   every weight and threshold
   constants/taste.ts            vibes, venue features, rating and tag keys
   utils/                        geo, hours, http (requestLocation, input checks, errors), jwt, password,
-                                prisma, rate limits, venue matching (for reseeds)
+                                prisma, rate limits, venue matching (for reseeds), water (walks over bridges, D-044)
   jobs/retention.job.ts         hourly: events and served lists go after 90 days, vote anchors after voting,
                                 plans and votes 30 days after their night (D-016, D-027, D-031, D-035)
   web/pick-page.ts              the group vote page (D-020)
@@ -144,8 +144,10 @@ The app sends `X-WTM-Location: lat,lng`, rounded to 3 decimals, only on requests
 ### Recommendation engine (D-013, D-025)
 
 1. **Candidates**: venues within a radius of the anchor (3 km for tonight, widened to 6 km when thin; 2.5 km for explore; 6 km when filtering by a vibe near you). Browsing an area keeps to its borough, within 1.5 km of its center with or without a vibe, widening to 3 km when the area is sparse (D-028). Tonight has two phases (D-030): from 4pm to 4am it drops closed places and ones opening more than 3 hours out; from 4am to 4pm it means the evening ahead, keeping places open at any time from 4pm to 4am and scoring them as at prime time.
-2. **Signals**: friends' loves, likes, saves and plans (weighted by taste affinity, aged); anonymous friends-of-friends (counted only from 3 people); in every anonymous count (friends of friends, popularity, fans' vibes, co-engagement, group votes), someone who rated a place meh is a meh there, even after saving it; the viewer's taste vector against the venue's (category, features and fans' vibes); co-engagement ("fans of X love it too"); city popularity; category by time of night; distance; data quality; how often the phone says it showed the pick lately with nothing done (Tonight only, D-035).
-3. **Score**: a weighted sum of eight components with weights per mode, then multipliers for hours (unknown hours cost more as the night gets later), reach (tonight only: past a 20-minute walk from the anchor the score shrinks, to half by 50 minutes, unless a friend is going there or it's your plan, D-040), the viewer's own history and fatigue.
+2. **Signals**: friends' loves, likes, saves and plans (weighted by taste affinity, aged); anonymous friends-of-friends (counted only from 3 people); in every anonymous count (friends of friends, popularity, fans' vibes, co-engagement, group votes), someone who rated a place meh is a meh there, even after saving it; the viewer's taste vector against the venue's (category, features and fans' vibes); co-engagement ("fans of X love it too"); city popularity; category by time of night; distance on foot (below); data quality; how often the phone says it showed the pick lately with nothing done (Tonight only, D-035).
+3. **Score**: a weighted sum of eight components with weights per mode, then multipliers for hours (unknown hours cost more as the night gets later), reach (tonight only: past a 20-minute walk from the anchor the score shrinks, to half by 50 minutes, unless a friend is going there or it's your plan, D-040), the viewer's own history and fatigue. Tonight, a place no walk reaches is dropped on the same terms (D-044).
+
+   Walks are a straight line times 1.3 at 80 m a minute (`utils/geo.util.ts`), except between boroughs, where they go over the best walkable bridge between them (`utils/water.util.ts`, D-044): nothing walks to Staten Island or between Brooklyn and the Bronx, and Brooklyn and Queens count as one side. The anchor's borough is a chosen area's, or that of most of the five venues nearest it within 800 m (`boroughAround`). Search and a place's page show the same walk and the distance along it.
 4. **Diversity**: an MMR re-rank so the list isn't ten of the same kind on one block (plain "bar" counts as a kind, D-029).
 5. **Reasons**: from the components that moved the score, strongest first. A reason shared by 40% or more of the list is dropped, except one fallback; at most three stay. Venue facts fill in when nothing personal applies. A taste reason names at most two shared vibes, and "late nights" only when it's the only one (the card shows the hours). With a vibe chip, the crowd line ("Popular with people into wine", reason kind `crowd`) needs at least 3 people into that vibe who loved, liked or saved the place, net of those who rated it meh (`VIBE_FILTER.CROWD_REASON_MIN_PEOPLE`). A place that's in the list on its crowd's word always carries it, high: the 40% rule never drops it, and it comes right after tonight's plans (yours or a friend's), ahead of the rest, since the app shows a card's first one to three. A tagged place gets it only when nothing else is left to say. When the first pick has no reason but one of the next two does, that one moves up; on a vibe chip, a tagged place counts as having one (D-039). No scores leave the server.
 6. **Response**: picks with venue, hours, distance and walk, reasons, friends involved, and the viewer's state; plus `availableVibes` (chips with at least 3 places within 2.5 km tonight).

@@ -2,6 +2,13 @@
 
 Dated log, newest first. Write one entry for every session that changed anything: what changed, how it was verified, what wasn't verified, and what's next. Keep entries short and put the details in commits and docs. For work before 2026-12-18, the per-phase notes are in `docs/archive/WORKLOG.md`.
 
+## 2026-12-20 (morning): B-50, walks across the water go over a bridge
+
+- B-50 (D-044): a walk between boroughs now goes over the best walkable crossing between them (`utils/water.util.ts`: the three East River bridges, the Queensboro, Randalls and Wards Islands, eight Harlem River bridges, ends from OpenStreetMap through Nominatim); Brooklyn and Queens count as one side; nothing walks to Staten Island or between Brooklyn and the Bronx. Where you are takes the borough of most of the five places nearest you (`boroughAround`). Tonight drops a place no walk reaches unless the night is decided. Tonight's lists, chip counts, search, a place's page and Friends' places use the walk, and the distance along it.
+- Measured near you at all 59 neighborhoods' centers, before and after on the same data: picks across water shown 10 or more minutes short went from 5 to 0 (`demo_you`, Friday 10pm), 9 to 0 (Saturday 1am, when 7 of Dumbo's 10 were in Manhattan), 2 to 0 (`demo_new`), 3 to 0 (`demo_bg0`). The ones left show their whole walk (Dumbo's #1 Nurse Bettie, where Sam is going: 48 minutes, was 30). By the St. George ferry the list lost two Bay Ridge bars across the Narrows ("74" and "94" minutes). `npm run eval`: main lists unchanged; from the East Village, the Beer chip's median walk 24 to 10 minutes with reasons 60% to 40%; Karaoke and LGBTQ+ 10 points fewer reasons; group votes unchanged.
+- Verified: `npx tsc --noEmit`; `npm test` (100, 9 new: crossings, either direction, no walk, the same side, a point's borough, the shown distance and walk, and the exclusion in scoring); curl against a local server on the new code: Tonight from Dumbo (Nurse Bettie 48 minutes, 2,966 m), search from Greenpoint (Lucky 78 minutes, 4,783 m) matching its page, Johnny Pumps from St. George (no walk, 4,614 m as the crow flies), no location (no distance), a one-letter search and no token (200 empty, 401); its log had no errors or coordinates.
+- Not verified: smoke (it uses up the demo world's plans while the eighteenth passes run on it; run at the end of the session), the app's screens with the new walks.
+
 ## 2026-12-20 (early morning): Seventeenth review passes: "Show all" in the area row, the selected balloon kept whole, hides that keep the zoom
 
 - Seventeenth passes (QA: fail on one of 10 criteria, the sliver; UX: fix first, two must-fixes; `docs/reviews/`). Fixes:
