@@ -96,10 +96,12 @@ struct CheckInCard: View {
     private var didntGoBelow: Bool { typeSize.isAccessibilitySize || !framed }
 
     private var didntGo: some View {
+        // Under the buttons it's a choice of its own, centered and tinted
+        // like the app's other text buttons; beside the question, quieter.
         Button("Didn't go") { skip() }
-            .font(.footnote)
-            .foregroundStyle(Color.wtmSecondary)
-            .frame(minHeight: 44)
+            .font(didntGoBelow ? .subheadline.weight(.semibold) : .footnote)
+            .foregroundStyle(didntGoBelow ? Color.wtmAccent : Color.wtmSecondary)
+            .frame(maxWidth: didntGoBelow ? .infinity : nil, minHeight: 44)
             .contentShape(.rect)
             .accessibilityLabel("Didn't go to \(checkIn.venue.name)")
             .accessibilityInputLabels(["Didn't go"])

@@ -401,9 +401,17 @@ struct TonightView: View {
                 Task { await location.requestAccess() }
             }
         case .off:
-            // "Change" alone read as turning location on.
-            NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", actionTitle: "Change area", oneRow: overMap) {
-                showingAreaPicker = true
+            // Settings turns it back on; the area button above already
+            // changes the area (UX thirteenth pass). Under parental controls
+            // Settings can't, so there it's the area.
+            if location.access == .denied {
+                NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", actionTitle: "Settings", actionLabel: "Open Settings to turn on location", oneRow: overMap) {
+                    location.openSettings()
+                }
+            } else {
+                NoticeBar(systemImage: "location.slash", text: overMap ? "Location is off: East Village" : "Location is off, so these are in the East Village.", actionTitle: "Change area", oneRow: overMap) {
+                    showingAreaPicker = true
+                }
             }
         case .approximate:
             NoticeBar(systemImage: "location.circle", text: overMap ? "Your location is approximate" : "Your location is approximate, so distances may be off.", actionTitle: "Pick an area", oneRow: overMap) {
@@ -442,7 +450,7 @@ struct TonightView: View {
                 }
             case .checkIn:
                 if let checkIn = checkIns.first {
-                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", place: checkIn.venue.name, shortText: "How was \(checkIn.venue.name)?", actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", oneRow: true) {
+                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", place: checkIn.venue.name, shortText: "How was \(checkIn.venue.name)?", actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", oneRow: true, textAction: { ratingCheckIn = checkIn }, textHint: "Opens the check-in") {
                         ratingCheckIn = checkIn
                     }
                 }
@@ -454,7 +462,8 @@ struct TonightView: View {
                               text: myPlan.isMine ? "Your plan tonight: \(name)" : "You're in with \(myPlan.owner.firstName): \(name)",
                               place: name,
                               shortText: myPlan.isMine ? "Your plan: \(name)" : "In with \(myPlan.owner.firstName): \(name)",
-                              actionTitle: "Directions", actionLabel: "Directions to \(name)", oneRow: true) {
+                              actionTitle: "Directions", actionLabel: "Directions to \(name)", oneRow: true,
+                              textAction: { path.append(myPlan.venue) }, textHint: "Opens the place") {
                         EventLogger.shared.directions(venueId: myPlan.venue.id, surface: .map)
                         myPlan.venue.openDirections(from: location.lastFix)
                     }
@@ -762,9 +771,9 @@ private struct MapLoading: View {
             }
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, Space.l)
-            .frame(minHeight: 44)
-            .background(.regularMaterial, in: .capsule)
-            .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+            .padding(.vertical, Space.s)
+            // Not a capsule: those are for tapping (UX thirteenth pass).
+            .background(.regularMaterial, in: .rect(cornerRadius: Radius.control, style: .continuous))
             .padding(.top, Space.s)
             // Over a map, text stops growing where the map's other text does (D-033).
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)

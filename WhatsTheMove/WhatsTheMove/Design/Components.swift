@@ -309,9 +309,14 @@ struct NoticeBar: View {
     var actionLabel: String?
     /// Floating on its own (Undo): readable text, not fine print.
     var prominent = false
-    /// Over a map: one row at every size, the text cut short if it must be
-    /// (VoiceOver still reads all of it).
+    /// Over a map: one row, with the short text where the whole doesn't fit,
+    /// on two lines at the largest sizes rather than cut short. VoiceOver
+    /// hears the whole text.
     var oneRow = false
+    /// Tapping the text opens what it's about (the plan's place), as the
+    /// list's banner does; the hint says what happens.
+    var textAction: (() -> Void)?
+    var textHint: String?
     var action: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -323,21 +328,13 @@ struct NoticeBar: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.s))
         layout {
-            HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                Image(systemName: systemImage).foregroundStyle(Color.wtmSecondary).accessibilityHidden(true)
-                Group {
-                    if oneRow, let shortText {
-                        ViewThatFits(in: .horizontal) {
-                            message(text).lineLimit(1)
-                            message(shortText).lineLimit(1)
-                        }
-                    } else {
-                        message(text).lineLimit(oneRow ? 1 : nil)
-                    }
-                }
-                .font(prominent ? .subheadline : .footnote)
-                .foregroundStyle(prominent || place != nil ? Color.primary : Color.wtmSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if let textAction {
+                Button(action: textAction) { content.contentShape(.rect) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(text)
+                    .accessibilityHint(textHint ?? "")
+            } else {
+                content
             }
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
@@ -355,9 +352,35 @@ struct NoticeBar: View {
         .background(Color.wtmCard, in: .rect(cornerRadius: Radius.control, style: .continuous))
     }
 
-    /// The text, with the place's name set apart.
+    private var content: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            Image(systemName: systemImage).foregroundStyle(Color.wtmSecondary).accessibilityHidden(true)
+            Group {
+                if oneRow, let shortText {
+                    ViewThatFits(in: .horizontal) {
+                        message(text).lineLimit(1)
+                        message(shortText).lineLimit(1)
+                        // "How was 12th Stre..." on an SE at the largest size (QA thirteenth pass).
+                        message(shortText).lineLimit(2)
+                    }
+                    // The short form is all VoiceOver would hear.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(text)
+                    .accessibilityAddTraits(.isStaticText)
+                } else {
+                    message(text).lineLimit(oneRow ? 1 : nil)
+                }
+            }
+            .font(prominent ? .subheadline : .footnote)
+            .foregroundStyle(prominent || place != nil ? Color.primary : Color.wtmSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// The text, with the place's name set apart: its last mention, where
+    /// the texts put it, so a friend who shares its name stays plain.
     private func message(_ text: String) -> Text {
-        guard let place, let range = text.range(of: place) else { return Text(text) }
+        guard let place, let range = text.range(of: place, options: .backwards) else { return Text(text) }
         return Text(text[..<range.lowerBound]) + Text(place).fontWeight(.semibold) + Text(text[range.upperBound...])
     }
 }

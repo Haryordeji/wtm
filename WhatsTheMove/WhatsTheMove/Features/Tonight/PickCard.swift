@@ -20,7 +20,8 @@ struct PickCard: View {
     /// On the map: the pin's number, so card and pin read as one. Map cards
     /// keep each fact to one line and take the row's height, so they come out
     /// nearly the same size, with no gap above a shorter one where a tap
-    /// reaches neither the card nor the map. VoiceOver still reads it all.
+    /// reaches neither the card nor the map. VoiceOver hears the whole meta
+    /// line; a name past two lines is cut short for it too.
     var rank: Int?
 
     private var onMap: Bool { rank != nil }
@@ -44,13 +45,21 @@ struct PickCard: View {
                     .padding(.trailing, onMap ? 0 : 44) // room for the save button
                 Group {
                     if onMap {
-                        // One line that keeps the walk: the kind goes first, then the neighborhood.
-                        let place = pick.venue.neighborhood ?? pick.venue.kindAndPlace
+                        // One line that keeps the walk: the neighborhood goes
+                        // first, since the map shows where it is, then the kind
+                        // ("Pub · 14 min walk" where the neighborhood is long).
+                        let venue = pick.venue
+                        let kind = venue.category == "bar" ? nil : venue.categoryLabel
+                        let place = venue.neighborhood ?? venue.kindAndPlace
                         ViewThatFits(in: .horizontal) {
-                            metaLine(pick.venue.kindAndPlace)
+                            metaLine(venue.kindAndPlace)
+                            if let kind { metaLine(kind) }
                             metaLine(place)
                             metaLine(walk == nil ? place : "")
                         }
+                        // The line that fits is all VoiceOver would hear.
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel([venue.kindAndPlace, walk].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     } else {
                         metaLine(pick.venue.kindAndPlace)
                             .fixedSize(horizontal: false, vertical: true)
