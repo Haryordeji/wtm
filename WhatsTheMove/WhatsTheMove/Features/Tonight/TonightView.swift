@@ -9,6 +9,7 @@
 
 import SwiftUI
 import CoreLocation
+import MapKit
 
 struct TonightView: View {
     @Environment(Session.self) private var session
@@ -39,8 +40,6 @@ struct TonightView: View {
     @State private var checkIns: [CheckIn] = []
     /// "How was it?" from the map: the card, in a sheet.
     @State private var ratingCheckIn: CheckIn?
-    /// A check-in reminder was tapped; the map opens it once it's loaded.
-    @State private var checkInRequested = false
     @State private var path = NavigationPath()
     @State private var debugVenueId: String?
     /// The place just hidden from the list, for Undo.
@@ -74,7 +73,9 @@ struct TonightView: View {
         return voiceOverEnabled
     }
     private var isLoading: Bool { loadsInFlight > 0 }
-    private var mapShown: Bool { showingMap && !(response?.items.isEmpty ?? true) }
+    /// The map, or the map waiting for its first picks. An empty list, or a
+    /// first load that failed, shows the list.
+    private var mapShown: Bool { showingMap && (response.map { !$0.items.isEmpty } ?? (error == nil)) }
     /// Pull to refresh shows the system's spinner over the same list, so the
     /// list stays at full strength and the header's spinner stays hidden, but
     /// a new area or vibe chosen meanwhile still shows its load.
@@ -91,20 +92,12 @@ struct TonightView: View {
                         // Over a map, text stops growing where the map's other text does (D-033).
                         undoBar(overMap: true).dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     }
-                    // The same area and vibe controls as the list, over the map.
-                    // Text over a map stops growing at the first accessibility
-                    // size, or the controls and card would cover it; the list
-                    // and the venue page still grow all the way.
-                    .safeAreaInset(edge: .top) {
-                        VStack(alignment: .leading, spacing: Space.s) {
-                            header
-                            mapNotices
-                        }
-                            .padding(.horizontal, Space.l)
-                            .padding(.bottom, Space.s)
-                            .background(.bar)
-                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    }
+                    .safeAreaInset(edge: .top) { mapHeader }
+                } else if mapShown {
+                    // The map's first load: a map, so it doesn't open on the
+                    // list's placeholders and then jump (UX eleventh pass).
+                    MapLoading(center: loadingCenter, showsUser: areaSlug.isEmpty && location.access == .allowed)
+                        .safeAreaInset(edge: .top) { mapHeader }
                 } else {
                     list
                 }
@@ -143,17 +136,25 @@ struct TonightView: View {
                 if loadedKey == loadKey, error == nil, let loadedAt, Date().timeIntervalSince(loadedAt) < 15 * 60, hoursHold { return }
                 await load()
             }
-            // A check-in reminder tapped: the list has the card at the top,
-            // and the map opens it in a sheet.
-            .onChange(of: CheckInRequests.shared.count) {
-                checkInRequested = true
-                // A place's page would cover the card.
-                path = NavigationPath()
-            }
+            // A check-in reminder tapped, now or to launch the app: the list
+            // has the card at the top, and the map (or its first load) opens
+            // it in a sheet. A place's page or another sheet would cover it.
             .task(id: CheckInRequests.shared.count) {
+                let requested = CheckInRequests.shared.take()
+                if requested {
+                    path = NavigationPath()
+                    let covered = showingGroupVote || showingAreaPicker || showingFavorites
+                    showingGroupVote = false
+                    showingAreaPicker = false
+                    showingFavorites = false
+                    // One sheet at a time: wait for the other to go.
+                    if covered { try? await Task.sleep(for: .milliseconds(600)) }
+                }
                 await loadCheckIns()
-                if checkInRequested, showingMap { ratingCheckIn = checkIns.first }
-                checkInRequested = false
+                // The reminder's own place: Friday's and Saturday's can both be open.
+                if requested, mapShown {
+                    ratingCheckIn = checkIns.first { $0.venue.id == CheckInRequests.shared.venueId } ?? checkIns.first
+                }
                 #if DEBUG
                 if DebugLaunch.sheet == "checkIn" { ratingCheckIn = checkIns.first }
                 #endif
@@ -199,7 +200,9 @@ struct TonightView: View {
             .sheet(isPresented: $showingGroupVote) {
                 NewGroupVoteView(initialArea: areaSlug)
             }
-            .sheet(item: $ratingCheckIn) { checkIn in
+            // Swiped away after rating, the card's done isn't called: the
+            // server leaves rated check-ins out, so ask it again.
+            .sheet(item: $ratingCheckIn, onDismiss: { Task { await loadCheckIns() } }) { checkIn in
                 CheckInSheet(checkIn: checkIn) {
                     checkIns.removeAll { $0.id == checkIn.id }
                     ratingCheckIn = nil
@@ -223,9 +226,9 @@ struct TonightView: View {
         // The list offers it after the first pick.
         if mapShown {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showingGroupVote = true } label: {
-                    Label("Start a group vote", systemImage: "person.3")
-                }
+                // Words: a people glyph sits too close to the Friends tab's.
+                Button("Group vote") { showingGroupVote = true }
+                    .accessibilityHint("Starts a vote friends answer from a link")
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -264,6 +267,32 @@ struct TonightView: View {
             defer { refreshing = false }
             await load()
         }
+    }
+
+    /// The same area and vibe controls as the list, over the map, with the
+    /// most urgent of what the list has above its picks. Text over a map
+    /// stops growing at the first accessibility size, or the controls and
+    /// card would cover it; the list and the venue page still grow all the way.
+    private var mapHeader: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            header
+            mapNotices
+        }
+        .padding(.horizontal, Space.l)
+        .padding(.bottom, Space.s)
+        .background(.bar)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    /// Where the map waits for its first picks: the area chosen, or where
+    /// you are (none until the first fix), or the East Village.
+    private var loadingCenter: CLLocationCoordinate2D? {
+        if !areaSlug.isEmpty, let area = session.meta?.area(areaSlug) {
+            return CLLocationCoordinate2D(latitude: area.latitude, longitude: area.longitude)
+        }
+        if let fix = location.lastFix { return fix.coordinate }
+        if location.access == .allowed { return nil }
+        return session.meta?.area(Self.fallbackArea).map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
     }
 
     private var header: some View {
@@ -373,8 +402,11 @@ struct TonightView: View {
     private var mapBars: [MapBar] {
         var bars: [MapBar] = []
         if error != nil, response != nil { bars.append(.refresh) }
-        if !checkIns.isEmpty { bars.append(.checkIn) }
-        if myPlan != nil { bars.append(.plan) }
+        // By day, "How was it?" first; from the evening, tonight's plan
+        // (UX eleventh pass: check-ins stay open into the next night).
+        let checkIn: [MapBar] = checkIns.isEmpty ? [] : [.checkIn]
+        let plan: [MapBar] = myPlan == nil ? [] : [.plan]
+        bars += response?.isEveningAhead == true ? checkIn + plan : plan + checkIn
         if locationNote != nil { bars.append(.location) }
         if response?.notice != nil { bars.append(.ahead) }
         return bars
@@ -382,9 +414,9 @@ struct TonightView: View {
 
     /// Over the map, the most urgent one, in a row, so the map keeps its
     /// room on a small phone: a refresh that failed (the pins are the old
-    /// ones), "How was it?" (a tap to clear), your plan, why the picks aren't
-    /// from where you are, and the evening-ahead note that explains "Opens at
-    /// 5pm". The list shows them all.
+    /// ones), "How was it?" and your plan (which first depends on the time of
+    /// day), why the picks aren't from where you are, and the evening-ahead
+    /// note that explains "Opens at 5pm". The list shows them all.
     private var mapNotices: some View {
         ForEach(mapBars.prefix(1), id: \.self) { bar in
             switch bar {
@@ -394,13 +426,13 @@ struct TonightView: View {
                 }
             case .checkIn:
                 if let checkIn = checkIns.first {
-                    NoticeBar(systemImage: "bubble.left", text: "How was \(checkIn.venue.name)?", actionTitle: "Rate", oneRow: true) {
+                    NoticeBar(systemImage: "star.bubble", text: "How was \(checkIn.venue.name) \(checkIn.when)?", actionTitle: "Rate", actionLabel: "Rate \(checkIn.venue.name)", oneRow: true) {
                         ratingCheckIn = checkIn
                     }
                 }
             case .plan:
                 if let myPlan {
-                    NoticeBar(systemImage: "arrow.triangle.turn.up.right.diamond", text: myPlan.isMine ? "Your plan: \(myPlan.venue.name)" : "In with \(myPlan.owner.firstName): \(myPlan.venue.name)", actionTitle: "Directions", oneRow: true) {
+                    NoticeBar(systemImage: "calendar.badge.checkmark", text: myPlan.isMine ? "Your plan: \(myPlan.venue.name)" : "In with \(myPlan.owner.firstName): \(myPlan.venue.name)", actionTitle: "Directions", actionLabel: "Directions to \(myPlan.venue.name)", oneRow: true) {
                         EventLogger.shared.directions(venueId: myPlan.venue.id, surface: .map)
                         myPlan.venue.openWalkingDirections()
                     }
@@ -675,6 +707,35 @@ struct TonightView: View {
             } catch {
                 update(venueId: pick.venue.id) { $0.viewer.saved = !saving }
             }
+        }
+    }
+}
+
+/// The map while its first picks load: where they'll be, and a spinner. It
+/// moves to where you are when the first fix comes after it appears.
+private struct MapLoading: View {
+    let center: CLLocationCoordinate2D?
+    let showsUser: Bool
+    @State private var position: MapCameraPosition = .automatic
+
+    var body: some View {
+        Map(position: $position) {
+            if showsUser { UserAnnotation() }
+        }
+        .onChange(of: center.map { "\($0.latitude),\($0.longitude)" }, initial: true) {
+            if let center {
+                position = .region(MKCoordinateRegion(center: center, latitudinalMeters: 2000, longitudinalMeters: 2000))
+            } else if showsUser {
+                position = .userLocation(fallback: .automatic)
+            }
+        }
+        .mapStyle(.standard(pointsOfInterest: .excludingAll))
+        .overlay {
+            ProgressView()
+                .controlSize(.large)
+                .padding(Space.l)
+                .background(.regularMaterial, in: .rect(cornerRadius: Radius.control, style: .continuous))
+                .accessibilityLabel("Loading picks")
         }
     }
 }

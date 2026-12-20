@@ -41,15 +41,19 @@ extension ButtonStyle where Self == PrimaryButtonStyle {
 struct SecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     var fullWidth = false
+    /// Taller than a line (an icon over the words): a capsule that tall reads
+    /// as a blob, so the corners of the primary button.
+    var tall = false
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = tall ? AnyShape(.rect(cornerRadius: Radius.control, style: .continuous)) : AnyShape(.capsule)
         configuration.label
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color.primary)
-            .padding(.horizontal, Space.l)
+            .padding(.horizontal, tall ? Space.s : Space.l)
             .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44)
-            .background(Color(.secondarySystemFill), in: .capsule)
-            .contentShape(.capsule)
+            .background(Color(.secondarySystemFill), in: shape)
+            .contentShape(shape)
             .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
             .animation(.spring(duration: 0.2), value: configuration.isPressed)
     }
@@ -294,6 +298,10 @@ struct NoticeBar: View {
     let systemImage: String
     let text: String
     var actionTitle: String?
+    /// What VoiceOver hears for the action, where its title alone doesn't
+    /// say what it acts on ("Rate", "Directions"). Voice Control still
+    /// answers to the title.
+    var actionLabel: String?
     /// Floating on its own (Undo): readable text, not fine print.
     var prominent = false
     /// Over a map: one row at every size, the text cut short if it must be
@@ -323,6 +331,8 @@ struct NoticeBar: View {
                     .font((prominent ? Font.subheadline : .footnote).weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(.rect)
+                    .accessibilityLabel(actionLabel ?? actionTitle)
+                    .accessibilityInputLabels([actionTitle])
             }
         }
         .padding(.horizontal, Space.l)

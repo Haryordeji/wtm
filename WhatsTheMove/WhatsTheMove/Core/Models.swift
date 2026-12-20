@@ -317,8 +317,19 @@ struct MyLists: Codable {
 
 struct CheckIn: Codable, Hashable, Identifiable {
     let venue: Venue
+    /// When the plan ended: 5am after its night.
     let night: Date
     var id: String { venue.id }
+
+    /// Which night: "last night", or "on Friday" for the one before (a
+    /// check-in stays open 36 hours). Days run 5am to 5am, as nights do.
+    var when: String {
+        let calendar = Calendar.current
+        let evening = calendar.startOfDay(for: night.addingTimeInterval(-6 * 3600))
+        let today = calendar.startOfDay(for: Date().addingTimeInterval(-5 * 3600))
+        let days = calendar.dateComponents([.day], from: evening, to: today).day ?? 1
+        return days <= 1 ? "last night" : "on \(evening.formatted(.dateTime.weekday(.wide)))"
+    }
 }
 
 struct CheckInsResponse: Codable { let checkIns: [CheckIn] }

@@ -95,19 +95,33 @@ extension View {
 // MARK: - Opening the app from a reminder
 
 /// Counts taps on check-in reminders, so the tab bar can switch to Tonight and
-/// Tonight can load the check-in card, even when the app was only suspended.
+/// Tonight can load the check-in card, even when the app was only suspended,
+/// and keeps which place the last one was about.
 @MainActor @Observable
 final class CheckInRequests {
     static let shared = CheckInRequests()
     private(set) var count = 0
-    func bump() { count += 1 }
+    private(set) var venueId: String?
+    /// Taps Tonight has opened. A tap that launched the app comes before
+    /// Tonight is on screen, so it waits here (QA eleventh pass).
+    @ObservationIgnored private var opened = 0
+    func bump(venueId: String?) {
+        self.venueId = venueId
+        count += 1
+    }
+    /// Whether a tap is waiting to be opened; it counts as opened now.
+    func take() -> Bool {
+        defer { opened = count }
+        return count > opened
+    }
 }
 
 final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationDelegate()
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        await MainActor.run { CheckInRequests.shared.bump() }
+        let venueId = response.notification.request.content.userInfo["venueId"] as? String
+        await MainActor.run { CheckInRequests.shared.bump(venueId: venueId) }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {

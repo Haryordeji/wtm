@@ -11,7 +11,10 @@ import SwiftUI
 
 struct CheckInCard: View {
     @Environment(Session.self) private var session
+    @Environment(\.dynamicTypeSize) private var typeSize
     let checkIn: CheckIn
+    /// On a card of its own in the list; bare in the sheet, which is its card.
+    var framed = true
     let done: () -> Void
 
     @State private var rating: Rating?
@@ -22,22 +25,38 @@ struct CheckInCard: View {
     @State private var errorMessage: String?
 
     var body: some View {
+        if framed {
+            content.cardBackground()
+        } else {
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             if rating == nil {
-                Text("How was \(checkIn.venue.name)?")
-                    .font(.venueName(.headline))
-                    .accessibilityAddTraits(.isHeader)
-                // Three across, the icon over the words: side by side, equal
-                // widths cut "Loved it" short. Stacked when even that won't fit.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: Space.s) { ratingButtons(across: true) }
-                    VStack(spacing: Space.s) { ratingButtons(across: false) }
+                // "Didn't go" beside the question, so it takes no row of its
+                // own; under the buttons at accessibility sizes.
+                if typeSize.isAccessibilitySize {
+                    question
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+                        question
+                        Spacer(minLength: 0)
+                        didntGo
+                    }
                 }
-                Button("Didn't go") { skip() }
-                    .font(.footnote)
-                    .foregroundStyle(Color.wtmSecondary)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
+                // Three across, the icon over the words, at equal widths;
+                // stacked where they don't fit, and at accessibility sizes.
+                if typeSize.isAccessibilitySize {
+                    VStack(spacing: Space.s) { ratingButtons(across: false) }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: Space.s) { ratingButtons(across: true) }
+                        VStack(spacing: Space.s) { ratingButtons(across: false) }
+                    }
+                }
+                if typeSize.isAccessibilitySize { didntGo }
             } else if let venueTags = session.meta?.venueTags {
                 Text("Thanks. What was it like? (up to 5)")
                     .font(.headline)
@@ -60,8 +79,24 @@ struct CheckInCard: View {
                 Text(errorMessage).font(.footnote).foregroundStyle(Color.wtmError)
             }
         }
-        .cardBackground()
+        // VoiceOver hears the ratings before "Didn't go", wherever it sits.
+        .accessibilityElement(children: .contain)
         .sensoryFeedback(.success, trigger: rating)
+    }
+
+    private var question: some View {
+        Text("How was \(checkIn.venue.name) \(checkIn.when)?")
+            .font(.venueName(.headline))
+            .accessibilityAddTraits(.isHeader)
+            .accessibilitySortPriority(2)
+    }
+
+    private var didntGo: some View {
+        Button("Didn't go") { skip() }
+            .font(.footnote)
+            .foregroundStyle(Color.wtmSecondary)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
     }
 
     @ViewBuilder
@@ -72,11 +107,13 @@ struct CheckInCard: View {
             } label: {
                 Group {
                     if across {
-                        VStack(spacing: Space.xs) {
-                            Image(systemName: option.symbol).imageScale(.large)
-                            Text(option.title)
+                        // Each as wide as the widest, so the row fits only
+                        // where all three do at equal widths: measured by
+                        // their sum, "Loved it" was cut short (QA eleventh pass).
+                        ZStack {
+                            ForEach(Rating.allCases) { stacked($0).hidden().accessibilityHidden(true) }
+                            stacked(option)
                         }
-                        .padding(.vertical, Space.s)
                     } else {
                         Label(option.title, systemImage: option.symbol)
                     }
@@ -85,10 +122,19 @@ struct CheckInCard: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .buttonStyle(.secondaryWide)
+            .buttonStyle(SecondaryButtonStyle(fullWidth: true, tall: across))
             // Heard alone, "Loved it" doesn't say which place.
             .accessibilityHint("Rates \(checkIn.venue.name)")
+            .accessibilitySortPriority(1)
         }
+    }
+
+    private func stacked(_ option: Rating) -> some View {
+        VStack(spacing: Space.xs) {
+            Image(systemName: option.symbol).imageScale(.large)
+            Text(option.title)
+        }
+        .padding(.vertical, Space.s)
     }
 
     private func rate(_ value: Rating) {
@@ -131,7 +177,8 @@ struct CheckInCard: View {
 }
 
 /// The card in a sheet, from the map: as tall as the card, which grows once
-/// rated, to show what it was like.
+/// rated, to show what it was like. The sheet is the card's surface, so no
+/// card sits on it.
 struct CheckInSheet: View {
     let checkIn: CheckIn
     let done: () -> Void
@@ -139,14 +186,14 @@ struct CheckInSheet: View {
 
     var body: some View {
         ScrollView {
-            CheckInCard(checkIn: checkIn, done: done)
-                .padding(.horizontal, Space.l)
+            CheckInCard(checkIn: checkIn, framed: false, done: done)
+                .padding(.horizontal, Space.xl)
                 .padding(.top, Space.xl)
                 .padding(.bottom, Space.l)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .background(Color.wtmPage)
+        .presentationBackground(Color.wtmCard)
         .presentationDetents([.height(height)])
         .presentationDragIndicator(.visible)
     }
