@@ -42,7 +42,7 @@ export const VIBE_PHRASES: Record<Vibe, string> = {
   karaoke: 'karaoke',
   // The chip's own words, so one vibe has one name; "and" would read
   // "cocktails and pool and darts".
-  games: 'pool & darts',
+  games: 'pool\u00a0&\u00a0darts', // no-break spaces: no line starts with "&"
   lgbtq: 'LGBTQ+ spots',
   late_night: 'late nights',
 };
@@ -74,7 +74,7 @@ export const categoryLabel = (key: string): string =>
 export const FEATURE_FACTS: Partial<Record<Vibe, string>> = {
   live_music: 'Live music',
   outdoor: 'Outdoor seating',
-  games: 'Pool or darts',
+  games: 'Pool & darts', // the chip's name: one vibe, one name
   sports: 'Shows the game',
   karaoke: 'Karaoke',
   lgbtq: 'LGBTQ+ bar',
