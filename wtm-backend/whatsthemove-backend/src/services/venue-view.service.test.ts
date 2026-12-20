@@ -68,3 +68,12 @@ test('areas: sorted by borough, biggest first', () => {
   const areas = buildAreas([g('A', 'Queens', 9), g('B', 'Brooklyn', 9), g('C', 'Brooklyn', 30)], 8);
   assert.deepEqual(areas.map((a) => a.name), ['C', 'B', 'A']);
 });
+
+test('an area has its short name where New Yorkers use one, and a name with its borough added has none', () => {
+  const areas = buildAreas([g('Bedford-Stuyvesant', 'Brooklyn', 26), g('Lower East Side', 'Manhattan', 46), g('Lower East Side', 'Queens', 9), g('Williamsburg', 'Brooklyn', 92)], 8);
+  const by = (name: string) => areas.find((a) => a.name === name);
+  assert.equal(by('Bedford-Stuyvesant')?.shortName, 'Bed-Stuy');
+  assert.equal(by('Lower East Side')?.shortName, 'LES');
+  assert.equal(by('Lower East Side, Queens')?.shortName, undefined);
+  assert.ok(!('shortName' in by('Williamsburg')!));
+});

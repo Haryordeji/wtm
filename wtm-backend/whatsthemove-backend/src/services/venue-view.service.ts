@@ -3,6 +3,7 @@
 
 import prisma from '../utils/prisma.util';
 import { categoryLabel } from '../constants/taste';
+import { AREA_SHORT_NAMES } from '../constants/areas';
 import { formatClock, isWeeklyHours } from '../utils/hours.util';
 
 export const venueSummarySelect = {
@@ -60,6 +61,8 @@ export function weeklySchedule(hours: unknown): Array<{ day: string; text: strin
 export interface Area {
   slug: string;
   name: string;
+  // The name New Yorkers use, where it's shorter (`constants/areas`).
+  shortName?: string;
   borough: string;
   latitude: number;
   longitude: number;
@@ -116,6 +119,7 @@ export function buildAreas(groups: NeighborhoodGroup[], minVenues = MIN_VENUES_P
     return {
       slug,
       name: c.name,
+      ...(AREA_SHORT_NAMES[c.name] ? { shortName: AREA_SHORT_NAMES[c.name] } : {}),
       borough: c.borough,
       latitude: Math.round(c.latitude * 1e5) / 1e5,
       longitude: Math.round(c.longitude * 1e5) / 1e5,

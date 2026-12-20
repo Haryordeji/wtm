@@ -505,6 +505,9 @@ struct Option: Codable, Hashable, Identifiable {
 struct Area: Codable, Hashable, Identifiable {
     let slug: String
     let name: String
+    /// The name New Yorkers use, where it's shorter ("Bed-Stuy"): for the
+    /// map's area row when the whole name won't fit.
+    let shortName: String?
     let borough: String
     let latitude: Double
     let longitude: Double

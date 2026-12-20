@@ -327,7 +327,7 @@ struct TonightView: View {
 
     /// The area control, and at the end of its row the map's "Show all" in
     /// one form (`showAll`), or the spinner while a new list loads.
-    private func areaRow(_ form: ShowAllForm) -> some View {
+    private func areaRow(_ form: ShowAllForm, name: String? = nil) -> some View {
         HStack(spacing: Space.s) {
             Button {
                 showingAreaPicker = true
@@ -335,7 +335,7 @@ struct TonightView: View {
                 HStack(spacing: Space.xs) {
                     Image(systemName: areaSlug.isEmpty && !usedFallbackArea ? "location.fill" : "mappin.and.ellipse")
                         .imageScale(.small)
-                    Text(anchorLabel)
+                    Text(name ?? anchorLabel)
                         .font(.headline)
                         // One line over the map: a long name wrapped as
                         // "Show all" came, which took 23 points of an iPhone
@@ -420,6 +420,10 @@ struct TonightView: View {
                 areaRow(.label)
                 areaRow(.count)
                 areaRow(.words)
+                // Over the map, then the name New Yorkers use: "Lower East…"
+                // and "Bedford-St…" made you work out where you were from
+                // the map (UX nineteenth pass). The list wraps the full one.
+                if mapShown, shortAnchorLabel != anchorLabel { areaRow(.words, name: shortAnchorLabel) }
             }
 
             // Only chips with enough places nearby tonight, so none is a dead end.
@@ -449,6 +453,18 @@ struct TonightView: View {
         }
         if let label = response?.anchor.label, !areaSlug.isEmpty { return label }
         return location.isApproximate ? "Near me (approximate)" : "Near me"
+    }
+
+    /// The area's short name where it has one ("Bed-Stuy", "LES"), for a
+    /// row that can't hold the whole. Near you, "approximate" is left to
+    /// the location notice, which says it.
+    private var shortAnchorLabel: String {
+        if let slug = usedFallbackArea ? Self.fallbackArea : (areaSlug.isEmpty ? nil : areaSlug),
+           let area = session.meta?.area(slug) {
+            return area.shortName ?? area.name
+        }
+        if response?.anchor.label != nil, !areaSlug.isEmpty { return anchorLabel }
+        return "Near me"
     }
 
     @ViewBuilder
